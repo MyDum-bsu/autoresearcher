@@ -293,7 +293,7 @@ class A4CheckTests(unittest.TestCase):
 
     def test_separate_process_generation_and_checking_are_byte_identical(self):
         # The first producer ran in setUpClass. A second independent process must match.
-        with tempfile.TemporaryDirectory(prefix=".p2b-test-", dir=ROOT) as tmp:
+        with tempfile.TemporaryDirectory(prefix=".p2b-test-") as tmp:
             certificate_path = Path(tmp) / "certificate.json"
             for name in NAMES:
                 path = ROOT / f"pilot/inputs/{name}.json"
@@ -318,7 +318,7 @@ class A4CheckTests(unittest.TestCase):
                 )
 
     def test_cli_invalid_inputs_have_nonzero_and_no_success_output(self):
-        with tempfile.TemporaryDirectory(prefix=".p2b-test-", dir=ROOT) as tmp:
+        with tempfile.TemporaryDirectory(prefix=".p2b-test-") as tmp:
             cert_path, manifest_path = Path(tmp) / "cert.json", Path(tmp) / "input.json"
             path = ROOT / "pilot/inputs/a4_printed.json"
             for text in (

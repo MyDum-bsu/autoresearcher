@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import pathlib
 import re
 import sys
@@ -23,32 +22,6 @@ def sha256_file(path: pathlib.Path) -> str:
 
 def _is_omitted_public_pdf(rel: str) -> bool:
     return rel.startswith("corpus/") and rel.lower().endswith(".pdf")
-
-
-def verify_migration() -> None:
-    manifest_path = ROOT / "legacy/migration-manifest-r1b.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assets = manifest["assets"]
-    if len(assets) != 423:
-        raise AssertionError(f"Expected 423 migrated assets, found {len(assets)}")
-    verified = 0
-    omitted_pdfs = 0
-    for item in assets:
-        rel = item["v2_path"]
-        expected = item["sha256"]
-        if not _HEX64.match(expected):
-            raise AssertionError(f"Invalid SHA-256 in manifest for {rel}")
-        p = ROOT / rel
-        if not p.is_file():
-            if _is_omitted_public_pdf(rel):
-                omitted_pdfs += 1
-                continue
-            raise AssertionError(f"Missing migrated asset: {rel}")
-        got = sha256_file(p)
-        if got != expected:
-            raise AssertionError(f"SHA-256 mismatch for {rel}")
-        verified += 1
-    print(f"MIGRATION SHA-256 OK: {verified} verified + {omitted_pdfs} omitted third-party PDFs (total {verified + omitted_pdfs}/423)")
 
 
 def verify_corpus() -> None:
@@ -85,14 +58,11 @@ def verify_corpus() -> None:
 
 
 def main() -> int:
-    mode = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if mode in ("migration", "all"):
-        verify_migration()
-    if mode in ("corpus", "all"):
-        verify_corpus()
-    if mode not in ("migration", "corpus", "all"):
-        print(f"Unknown mode: {mode}", file=sys.stderr)
+    mode = sys.argv[1] if len(sys.argv) > 1 else "corpus"
+    if mode not in ("all", "corpus"):
+        print(f"Unknown mode: {mode} (expected corpus or all)", file=sys.stderr)
         return 2
+    verify_corpus()
     return 0
 
 

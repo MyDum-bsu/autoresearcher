@@ -11,7 +11,7 @@
 
 Every scientific claim follows a strict **Falsify-First** and **Dual-Lock** discipline: conjectures must survive exact rational (`fractions.Fraction`) LP / Bellman / SymPy falsifiers and the executable `T1–T7` battery before proof synthesis; Lean 4 formalizations compile against an immutable `frozen_core` (`BridgeFormalV2.Model` / `Goals`) with **0 `sorry`** and standard axioms strictly `⊆ {propext, Classical.choice, Quot.sound}`; and every formalized track is paired with a 4-file Russian study pack in `research/guides/` for **LearnHarness v0.7.0** (human-only attestation).
 
-As of `research/autonomous-cycle-04`, the formal Lean 4 kernel contains **86 machine-checked declarations (0 `sorry`)** across 12 proof modules — the 55-declaration Run-01/v2 baseline plus **31 new zero-`sorry` declarations across 4 consecutive autonomous research cycles**: **O8 quantifier-gap** (7, Cycle 01), **O4/O7 multi-closure scheduling & supermodular synergy** (8, Cycle 02), **O1/O2/O5 & F3 full-rank shear refutation (`H-O1-1`), n-D diagonal ADR exactness & linear `Ω(n)` scaling** (8, Cycle 03), and the newly formalized **O2/O5 lifted & piecewise-affine decision rules, `Ω(d)` cross-polytope ratio, refutation of coordinate-separable lifting (`H-O2-1`), and single-feature diagonal-hinge restoration** track (`BridgeO2LiftedADR.lean`, 8 declarations, Cycle 04) — complemented by exact rational oracles (`M0`, `A4 r=67,104`), exact counterexamples (`D1`, `D2`, `E-rank1`, `A-S1`, `O8-sion-gap`, `O4-supermodular-synergy`, `O1-fullrank-shear-gap`, `O2-separable-lifting-gap`, `T2–T5`), and 5 Stage-2 **Run-02** frontier falsifiers.
+As of `research/autonomous-cycle-04`, the formal Lean 4 kernel contains **86 machine-checked declarations (0 `sorry`)** across 13 proof modules — the 55-declaration Run-01/v2 baseline plus **31 new zero-`sorry` declarations across 4 consecutive autonomous research cycles**: **O8 quantifier-gap** (7, Cycle 01), **O4/O7 multi-closure scheduling & supermodular synergy** (8, Cycle 02), **O1/O2/O5 & F3 full-rank shear refutation (`H-O1-1`), n-D diagonal ADR exactness & linear `Ω(n)` scaling** (8, Cycle 03), and the newly formalized **O2/O5 lifted & piecewise-affine decision rules, `Ω(d)` cross-polytope ratio, refutation of coordinate-separable lifting (`H-O2-1`), and single-feature diagonal-hinge restoration** track (`BridgeO2LiftedADR.lean`, 8 declarations, Cycle 04) — complemented by exact rational oracles (`M0`, `A4 r=67,104`), exact counterexamples (`D1`, `D2`, `E-rank1`, `A-S1`, `O8-sion-gap`, `O4-supermodular-synergy`, `O1-fullrank-shear-gap`, `O2-separable-lifting-gap`, `T2–T5`), and 5 Stage-2 **Run-02** frontier falsifiers.
 
 ---
 
@@ -151,7 +151,7 @@ As of `research/autonomous-cycle-04`, the formal Lean 4 kernel contains **86 mac
 
 ```bash
 # Python-гейты, точные оракулы, контрпримеры, батарея T1-T7 и Run-02 фальсификаторы (-B и -B -O):
-make verify-public-hygiene verify-migration verify-corpus verify-m0 verify-transfer \
+make verify-public-hygiene verify-corpus verify-m0 verify-transfer \
      verify-counterexamples verify-falsifiers verify-lean verify-literature \
      verify-discovery verify-remote verify-run02 verify-learn
 

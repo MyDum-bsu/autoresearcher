@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Executable T1-T7 falsification battery for ADR exactness conditions (R2 #1156).
+"""Executable T1-T7 falsification battery for ADR exactness conditions.
 
-Every instance is grounded in `research/literature/exactness-essay/` and `corpus/`,
-and solved from first principles using exact rational LP (`verification.oracles.exact_lp`)
-and exact symbolic arithmetic (`sympy`) — zero floating-point heuristics.
+The cases cite the primary models in `corpus/`. T1 also uses the scalar
+exactness and rotation identities in `verification/lean/AroProofs/Aroform.lean`.
+Values are checked by exact rational LP (`verification.oracles.exact_lp`) or
+symbolic arithmetic (`sympy`), without floating-point heuristics.
 
 Instances:
-  T1  Bridge-class 1D + 2D (§5 of essay; P3 in Aroform)     -> exact (gap = 0)
+  T1  Bridge-class 1D + 2D (P1-P3 in Aroform)               -> exact (gap = 0)
   T2  SOC temporal network on Euclidean ball ([XB17, §4.1]) -> not_exact
                                                                (full-matrix ADR=s vs (s+sqrt(s))/2)
   T3  Chen-Zhang N-vs-1 cross-polytope ([CZ09, p. 6])       -> not_exact for ADR (3 vs 1),
@@ -120,7 +121,7 @@ def _solve_vertex_aro(
 
 
 def run_t1() -> BatteryCaseResult:
-    """T1: 1D + 2D bridge-class exactness (Essay §5; P3 in Aroform)."""
+    """T1: scalar chord exactness and a two-dimensional sum-and-difference instance."""
     # 1D instance: y(zeta) >= max((1-zeta)*a + zeta*b, 0), y >= 0, zeta in [0, 1]
     a, b = Fraction(-1), Fraction(3)
     verts_1d = [(Fraction(0),), (Fraction(1),)]
@@ -166,8 +167,8 @@ def run_t1() -> BatteryCaseResult:
         case_id="T1",
         title="Bridge-class 1D & 2D (cube vertices)",
         anchor=(
-            "research/literature/exactness-essay/"
-            "2026-10-20-essay-exactness-and-open-problems.ru.md §5"
+            "verification/lean/AroProofs/Aroform.lean (P1-P3); "
+            "corpus/our_papers/A4_Дмитрук_2022.pdf (control model, physical pp. 2-4)"
         ),
         expected_verdict="exact",
         observed_verdict=observed,

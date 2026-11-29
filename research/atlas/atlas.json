@@ -341,7 +341,7 @@
       ],
       "sources": [
         "verification/lean/AroProofs/Aroform.lean",
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md"
+        "verification/falsifiers/battery_t1_t7.py"
       ]
     },
     {
@@ -401,7 +401,7 @@
       ],
       "sources": [
         "verification/lean/AroProofs/Aroform.lean",
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md"
+        "verification/falsifiers/battery_t1_t7.py"
       ]
     },
     {
@@ -487,7 +487,7 @@
         "research/guides/02-math-atlas/02-propositions-and-chains.md"
       ],
       "sources": [
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md"
+        "verification/falsifiers/battery_t1_t7.py"
       ]
     },
     {
@@ -798,7 +798,7 @@
         "research/guides/02-math-atlas/04-practice-and-attestation.md"
       ],
       "sources": [
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md",
+        "docs/ROADMAP.md",
         "corpus/our_papers/A2_Дмитрук_2018.pdf",
         "corpus/our_papers/A4_Дмитрук_2022.pdf",
         "corpus/our_papers/A5_Дмитрук_диссертация_2022.pdf"
@@ -827,7 +827,7 @@
         "research/guides/02-math-atlas/04-practice-and-attestation.md"
       ],
       "sources": [
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md",
+        "docs/ROADMAP.md",
         "corpus/07_Xu_Burer_2017.pdf",
         "corpus/24_Georghiou_Tsoukalas_Wiesemann_2025.pdf"
       ],
@@ -856,7 +856,7 @@
         "research/guides/02-math-atlas/04-practice-and-attestation.md"
       ],
       "sources": [
-        "research/literature/exactness-essay/2026-10-20-essay-exactness-and-open-problems.ru.md",
+        "docs/ROADMAP.md",
         "corpus/our_papers/A4_Дмитрук_2022.pdf",
         "research/counterexamples/O8-sion-gap/derivation.md"
       ],

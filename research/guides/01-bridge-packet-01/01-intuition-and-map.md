@@ -1,6 +1,6 @@
 # Пакет 01: Мост ОГУ ↔ двухэтапная ARO (F1/F2) — интуиция и карта
 
-> **Статус узла:** `formalized` (10 деклараций `BridgeFormalV2` скомпилированы в Lean 4 с чистыми аксиомами `{propext, Classical.choice, Quot.sound}`; независимый аудит — в [theorem-audit.json](../../../legacy/extracted/campaign/lean-audits/formal-v2/final-review/theorem-audit.json); финальную аттестацию `attested` ставит только владелец).
+> **Статус узла:** `formalized` (10 деклараций `BridgeFormalV2` скомпилированы в Lean 4 с чистыми аксиомами `{propext, Classical.choice, Quot.sound}`; перечень деклараций для проверки аксиом — в [Inventory.lean](../../../verification/lean/AroProofs/Inventory.lean); финальную аттестацию `attested` ставит только владелец).
 > **Опоры:** [A4_Дмитрук_2022.pdf](../../../corpus/our_papers/A4_Дмитрук_2022.pdf) (физ. с. 2–4), [A3_Костюкевич_Дмитрук_2021.pdf](../../../corpus/our_papers/A3_Костюкевич_Дмитрук_2021.pdf) (физ. с. 4), [02_BenTal_Goryashko_etal_2004.pdf](../../../corpus/02_BenTal_Goryashko_etal_2004.pdf) (физ. с. 3), [Model.lean](../../../verification/lean/BridgeFormalV2/Model.lean), [Goals.lean](../../../verification/lean/BridgeFormalV2/Goals.lean), исходный разбор [ogu-aro-01-foundation.md](../00-source-packet-01/ogu-aro-01-foundation.md).
 
 ---

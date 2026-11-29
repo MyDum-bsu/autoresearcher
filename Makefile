@@ -1,14 +1,10 @@
-.PHONY: verify verify-all verify-migration verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+.PHONY: verify verify-all verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
 
 PYTHON ?= python3
 
 verify: verify-claim
 
-verify-all: verify-migration verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
-
-verify-migration:
-	@$(PYTHON) -B verification/gates/verify_baseline.py migration
-	@$(PYTHON) -B -O verification/gates/verify_baseline.py migration
+verify-all: verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
 
 verify-corpus:
 	@$(PYTHON) -B verification/gates/verify_baseline.py corpus

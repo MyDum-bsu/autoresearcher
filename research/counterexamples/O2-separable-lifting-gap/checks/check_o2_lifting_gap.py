@@ -324,8 +324,13 @@ def main() -> None:
         "sympy_continuous_box_certificate": sympy_cert,
     }
     results_path = pathlib.Path(__file__).resolve().parents[1] / "results.json"
-    results_path.write_text(json.dumps(out, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(out, indent=2, sort_keys=True))
+    expected_text = json.dumps(out, indent=2, sort_keys=True) + "\n"
+    try:
+        if not results_path.exists() or results_path.read_bytes() != expected_text.encode("utf-8"):
+            results_path.write_text(expected_text, encoding="utf-8")
+    except OSError as exc:
+        print(f"Warning: results.json was not updated: {exc.strerror}", file=sys.stderr)
+    print(expected_text, end="")
 
 
 if __name__ == "__main__":

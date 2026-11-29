@@ -30,13 +30,18 @@ jobs:
       - name: Run public hygiene gate (-B and -O)
         run: make verify-public-hygiene
 
+      - name: Verify M0 and counterexamples in a read-only tree
+        run: |
+          candidate=$(mktemp -d)
+          git archive HEAD | tar -x -C "$candidate"
+          chmod -R a-w "$candidate"
+          trap 'chmod -R u+w "$candidate"' EXIT
+          make -C "$candidate" verify-m0 verify-counterexamples
+
       - name: Run Python deterministic verification suite
         run: |
-          make verify-migration
           make verify-corpus
-          make verify-m0
           make verify-transfer
-          make verify-counterexamples
           make verify-falsifiers
           make verify-lean
           make verify-literature

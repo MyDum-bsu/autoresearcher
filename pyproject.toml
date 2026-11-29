@@ -19,7 +19,7 @@ exclude = ["learn.tests*"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["corpus", "legacy", "thesis", "verification/lean", "research/literature/exactness-essay"]
+extend-exclude = ["corpus", "thesis", "verification/lean"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "ARG", "PTH"]

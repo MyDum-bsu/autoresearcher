@@ -63,4 +63,4 @@
 | `P8` | `BridgeFormalV2.Proofs.forward_policy`, `BridgeFormalV2.Proofs.reverse_policy` | `propext`, `Classical.choice`, `Quot.sound` |
 | `P9` | `BridgeFormalV2.Proofs.epigraph_equality` | `propext`, `Classical.choice`, `Quot.sound` |
 
-> Все 10 деклараций проверены статическим аудитом `make verify-lean` (0 `sorry`/`admit`/`axiom`) и историческим независимым replay в [theorem-audit.json](../../../legacy/extracted/campaign/lean-audits/formal-v2/final-review/theorem-audit.json); свежая перекомпиляция ядра запланирована в R2 (`#1156`).
+> Все 10 деклараций проверены статическим аудитом `make verify-lean` (0 `sorry`/`admit`/`axiom`). Полный перечень целей проверки аксиом приведён в [Inventory.lean](../../../verification/lean/AroProofs/Inventory.lean); для проверки в ядре используйте `make verify-lean-compile` и живой аудит `#print axioms` (`make verify-atlas`).

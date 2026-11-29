@@ -1,143 +1,90 @@
-# `autoresearcher` — Automated Research Discovery for Adaptive Robust Optimization
+# Autoresearcher: Optimal Guaranteed Control and Adaptive Robust Optimization
 
-**Formal Lean 4 Proofs · Exact Rational Falsifiers · Mathematical Atlas · LearnHarness Study Packs**
+## 2-Minute Reading Map
 
-[![Repository](https://img.shields.io/badge/GitHub-MyDum--bsu%2Fautoresearcher-blue)](https://github.com/MyDum-bsu/autoresearcher)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-
-`autoresearcher` (internal Python/Lean workspace `aro-discovery`) is an end-to-end, verifier-gated mathematical research repository investigating the formal bridge between **Optimal Guaranteed Control (OGU / Dmitruk school)** and **Two-Stage Adaptive Robust Optimization (ARO)** with fixed recourse, the **value of information under closure scheduling**, and **exactness boundaries of Affine Decision Rules (ADR/LDR)**.
-
-Every scientific claim in this repository is governed by a strict **Falsify-First** and **Dual-Lock** discipline: conjectures must survive exact rational LP / Bellman / SymPy falsifiers before proof synthesis, Lean 4 proofs are compiled against an immutable `frozen_core` with zero `sorry` and standard axioms only, and human-readable Russian study packs are generated for **LearnHarness v0.7.0** (with human-only attestation).
-
-> **Project Governance & Roadmaps (RU):** [CHARTER.md](CHARTER.md) · [research/problem-map.md](research/problem-map.md) · [research/atlas/ATLAS.md](research/atlas/ATLAS.md)
-
----
-
-## Verified Results at a Glance
-
-| Pillar | Metric / Artifact | Verification Status |
-|---|---|---|
-| **Lean 4 Formal Kernel** (`v4.35.0-rc2`) | **55 proved declarations** in [`AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) (**36 new** from Run-01 across F4, G2, O4, G1, O1 + 10 `BridgeFormalV2` F1/F2 + 5 `Aroform` P1–P3 + 4 `BridgeFormalV3` F3) | **0 `sorry`**, axioms strictly `⊆ {propext, Classical.choice, Quot.sound}`; `frozen_core` SHA-256 locked |
-| **Exact Counterexamples** | **`O8-sion-gap`** (minimax quantifier gap + continuous-box SymPy certificate), **`D1`**, **`D2`**, **`E-rank1`**, **`A-S1`** (38 exact checks) | Deterministic exact-rational & SymPy verifiers (`-B` and `-B -O`) |
-| **ADR Falsification Battery** | **`T1–T7`** executable falsification suite (`verification/falsifiers/`) | 7/7 battery checks + unit tests passing in `-B` and `-B -O` |
-| **Exact Rational Oracles** | **M0** finite reference & Bellman (36 tests) + **A4** closure certificates (`r=67`, `r=104`, 32 transfer controls) | Byte-identical in `-B` and `-B -O` |
-| **Mathematical Atlas & Blueprint** | **37 nodes, 60 edges** (`research/atlas/atlas.json`): `16 lean_proved`, `8 oracle_verified`, `8 falsified`, `5 open` | DAG integrity, live Lean signature audit, 9 negative controls |
-| **Russian Study Guides (`LearnHarness v0.7.0`)** | **7 structured 4-file study packs** in [`research/guides/`](research/guides/) (including 5 new Run-01 packs marked `unattested_draft`) + live HTTP API bridge (`learn/`) | Gate G5 (100% anchor-lint, LaTeX, Mermaid, RU style) + isolated E2E tests |
-
----
-
-## Lean 4 Proof Inventory (55 Declarations, 0 `sorry`)
-
-All 55 declarations are audited in [`verification/lean/AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) against the positive axiom allowlist `{propext, Classical.choice, Quot.sound}`:
-
-| Module / Track | Declarations | Mathematical Scope |
-|---|---:|---|
-| `BridgeFormalV2` (F1/F2) | 10 | Linear discrete dynamics expansion, prefix split, exogenous image `Ξ = L(W^r)`, Borel policy translation OGU ↔ 2-stage ARO, epigraph-level equality |
-| `AroProofs.Aroform` (P1–P3) | 5 | L1 rotation identity, monotonicity of infimum under policy inclusion, 1D ADR exactness, 2-path L2a identities |
-| `BridgeFormalV3` (F3) | 4 | Future-disturbance expansion, attained support, robust row tightening, exact support equivalence |
-| `BridgeF4CornerLP` + `BridgeF4ExtremeLP` (**F4**, Run-01) | 9 | Borel right-inverse selector over zonotope `Ξ`, finite vertex-LP & extreme-vertex-LP equivalence with ARO and source epigraphs |
-| `BridgeG2ConicSupport` (**G2**, Run-01) | 7 | General compact convex / conic support tightening, box/L1 cross-polytope/L2 SOC ball support, non-polyhedrality of 2D L2 ball |
-| `BridgeO4ClosureValue` (**O4**, Run-01) | 7 | Single-closure value of measurement: open-loop inclusion, zero-gain criteria, shared corner-LP characterization, strict gain iff corner separation |
-| `BridgeG1Multistage` (**G1**, Run-01) | 6 | Multi-closure `k ≥ 2` stage split, forward/reverse policies, history-policy epigraph equality, strict separation of Markov vs. history policies at `k = 2` |
-| `BridgeO1ADRExactness` (**O1**, Run-01) | 7 | Static ⊆ ADR ⊆ ARO inclusion, simplex ADR exactness, barycentric syzygy coupling, Chen–Zhang T3 gap, 1D exactness vs. 2D strict ADR gap |
-
----
-
-## Honest Open Frontiers
-
-We explicitly distinguish proved results from open mathematical frontiers (tracked in [`research/atlas/atlas.json`](research/atlas/atlas.json)):
-
-- **O8 (`conj-o8-quantifier-gap`, `open` + `ce-o8-sion-gap` `falsified`):** Exact counterexample establishes a strict minimax quantifier gap (`V_maxmin < V_minmax`) under non-convex/coupled constraints (including a continuous-box SymPy certificate). General sufficient regularity conditions closing the gap remain open.
-- **G2 (`gen-nonbox-conic-uncertainty`, `open`, partial coverage):** General compact convex support tightening and L1/L2 conic specializations are formalized in Lean 4; full finite-dimensional conic duality / spectrahedral lifting for arbitrary non-box uncertainty sets remains open.
-- **O4 (`conj-o4-closure-scheduling`, `open`, partial coverage):** Single-closure value-of-measurement foundation and strict-gain corner separation are formalized; optimal scheduling of closure time(s) `R` under general dynamics remains open.
-- **G1 (`gen-multistage-k-closures`, `open`, partial coverage):** Multi-stage `k ≥ 2` history-policy bridge and strict Markov-vs-history separation are proved; general finite-recourse reduction and optimal multi-closure scheduling remain open.
-- **O1 (`conj-o1-adr-exactness-char`, `open`, partial coverage):** Simplex exactness, syzygy coupling, 1D exactness, and 2D strict gap are proved in Lean 4; a complete necessary-and-sufficient geometric characterization of ADR exactness in dimension `≥ 2` remains open.
-
----
-
-## Russian Study Guides & LearnHarness v0.7.0 Integration
-
-Following the **No Black-Box Theorems** principle ([`CHARTER.md`](CHARTER.md)), every formalized track has a human-readable Russian study pack in [`research/guides/`](research/guides/) formatted to a strict 4-file standard (`01-intuition-and-map.md`, `02-propositions-and-chains.md`, `03-traps-and-counterexamples.md`, `04-practice-and-attestation.md`) and validated by Gate G5 (`make verify-guides`):
-
-- [`01-bridge-packet-01/`](research/guides/01-bridge-packet-01/) — OGU ↔ 2-Stage ARO Bridge Foundation (F1/F2 + D1/D2)
-- [`02-math-atlas/`](research/guides/02-math-atlas/) — Fundamental Mathematical Atlas & Lean 4 Blueprint
-- [`03-f4-vertex-lp-selector/`](research/guides/03-f4-vertex-lp-selector/) — F4: Finite Vertex-LP & Borel Selector *(Run-01, `unattested_draft`)*
-- [`04-g2-conic-support/`](research/guides/04-g2-conic-support/) — G2: Conic & Compact Convex Support Tightening *(Run-01, `unattested_draft`)*
-- [`05-o4-closure-value/`](research/guides/05-o4-closure-value/) — O4: Single-Closure Value of Measurement *(Run-01, `unattested_draft`)*
-- [`06-g1-multistage-bridge/`](research/guides/06-g1-multistage-bridge/) — G1: Multi-Stage `k ≥ 2` Bridge & Markov vs. History *(Run-01, `unattested_draft`)*
-- [`07-o1-adr-exactness/`](research/guides/07-o1-adr-exactness/) — O1: ADR Exactness, Simplex/Syzygy & 1D-vs-2D Dichotomy *(Run-01, `unattested_draft`)*
-
-> **Attestation Policy:** All 5 Run-01 study packs are intentionally marked `unattested_draft`. Promoting any result to `attested` is strictly a human-only action after manual mathematical review.
-
-The [`learn/`](learn/) package provides the `aro` CLI and HTTP API bridge for exporting study packs to **LearnHarness v0.7.0** (`POST /api/graph/import`, `POST /api/chats`).
-
----
-
-## Repository Layout
-
-| Directory | Purpose |
+| If you want to ... | Read ... |
 |---|---|
-| `verification/` | Trusted verification core: `lean/` (Lean 4 `v4.35.0-rc2`: `AroCore`, `AroProofs`, `BridgeFormalV2`, `BridgeFormalV3`, `Controls`, `V1Aroform`), `falsifiers/` (`T1–T7` battery + SymPy), `oracles/` (M0 + A4 `r=67,104`), `gates/` (G1–G5, Lean static/compile gates, public hygiene gate) |
-| `research/` | Git-native scientific memory: `atlas/` (37 nodes / 60 edges + Blueprint), `claims/`, `counterexamples/` (`D1`, `D2`, `E-rank1`, `A-S1`, `O8-sion-gap`), `discovery/` (managed discovery loop + `frozen_core` guard), `literature/` (radar & knowledge graph), `guides/` (Russian LearnHarness study packs) |
-| `corpus/` | Immutable primary literature library (24 ARO papers + A1–A5 Dmitruk school + 5 TeX sources + `MANIFEST.md` SHA-256 + `intake/` + `extra/`) |
-| `learn/` | Python package & isolated E2E tests for LearnHarness v0.7.0 HTTP API integration |
-| `thesis/` | Russian master's thesis outline & artifacts (`100%` anchor-lint) |
-| `pipeline/` | Darkfactory stage profiles and independent review rubrics |
-| `legacy/` | Read-only structured v1 reference archive (`extracted/`, `migration-manifest-r1b.json`) |
+| Identify the next paper and its open claims | [Publication roadmap](docs/ROADMAP.md) |
+| Compare models, information patterns and notions of exactness | [Unified mathematical foundation](docs/FOUNDATIONS.md) (planned in AR3-05); the [bridge correspondence](research/claims/bridge-transfer-v1/correspondence.md) is available now |
+| Inspect the statements checked by Lean | [Declaration inventory](verification/lean/AroProofs/Inventory.lean) |
+| Trace the dependencies of a result | [Mathematical atlas](research/atlas/ATLAS.md) |
+| Test a proposed condition for affine exactness | [T1-T7 falsification battery](verification/falsifiers/battery_t1_t7.py) |
+| Replay a case in which an assumption fails | [Counterexamples and certificates](research/counterexamples/) |
+| Identify a primary source by its file digest | [Corpus manifest](corpus/MANIFEST.md) |
 
----
+## 86-Theorem Verified Results Table
 
-## Quick Start & Reproducible Verification
+The Lean 4 inventory audits **86 declarations in 13 imported modules, with 0 `sorry`**. Counts link to the individual `#print axioms` commands; they count the public proof targets, not auxiliary lemmas. The axiom audit permits only `propext`, `Classical.choice` and `Quot.sound`.
 
-### Prerequisites
+| Track | Imported module | Declarations | What is proved |
+|---|---|---:|---|
+| F1/F2 | [BridgeF1F2](verification/lean/AroProofs/BridgeF1F2.lean) | [10](verification/lean/AroProofs/Inventory.lean#L16-L25) | Prefix and suffix dynamics, observation fibres, and translation of policies in both directions; the source and two-stage fixed-recourse problems have equal epigraph levels. |
+| P1-P3 | [Aroform](verification/lean/AroProofs/Aroform.lean) | [5](verification/lean/AroProofs/Inventory.lean#L28-L32) | Information monotonicity, the sum-and-difference norm identity, scalar affine exactness and two path identities. |
+| F3 | [BridgeF3Draft](verification/lean/AroProofs/BridgeF3Draft.lean) | [4](verification/lean/AroProofs/Inventory.lean#L35-L38) | An attained support bound eliminates future box disturbances from each robust row without relaxation. |
+| F4: corners | [BridgeF4CornerLP](verification/lean/AroProofs/BridgeF4CornerLP.lean) | [4](verification/lean/AroProofs/Inventory.lean#L41-L44) | A Borel right inverse and a policy construction identify the finite corner linear program (LP) with the adaptive and source epigraphs. |
+| F4: extreme points | [BridgeF4ExtremeLP](verification/lean/AroProofs/BridgeF4ExtremeLP.lean) | [5](verification/lean/AroProofs/Inventory.lean#L45-L49) | The zonotope has finitely many vertices; the extreme-vertex LP gives the same attainable levels as the corner LP. |
+| G2 | [BridgeG2ConicSupport](verification/lean/AroProofs/BridgeG2ConicSupport.lean) | [7](verification/lean/AroProofs/Inventory.lean#L52-L58) | Compact-set support tightening, box and conic special cases, and the obstruction to a finite vertex representation of the Euclidean disk. |
+| O4, part 1 | [BridgeO4ClosureValue](verification/lean/AroProofs/BridgeO4ClosureValue.lean) | [7](verification/lean/AroProofs/Inventory.lean#L61-L67) | A single observation cannot worsen optimal cost. A shared-corner LP characterizes strict gain; both zero-gain conditions and a strict witness are proved. |
+| G1 | [BridgeG1Multistage](verification/lean/AroProofs/BridgeG1Multistage.lean) | [6](verification/lean/AroProofs/Inventory.lean#L70-L75) | The policy translation extends to observation histories. A two-closure witness separates history from current-state policies. |
+| O1, part 1 | [BridgeO1ADRExactness](verification/lean/AroProofs/BridgeO1ADRExactness.lean) | [7](verification/lean/AroProofs/Inventory.lean#L78-L84) | Affine decision rules (ADR) are exact on a simplex. Affine dependence between vertices constrains recourse; scalar bridge exactness does not extend to every two-dimensional bridge. |
+| O8, Cycle 01 | [BridgeO8QuantifierGap](verification/lean/AroProofs/BridgeO8QuantifierGap.lean) | [7](verification/lean/AroProofs/Inventory.lean#L87-L93) | Causal, prefix-maximin and full-maximin levels form a hierarchy. A prefix gap can vanish while a full-information gap persists. |
+| O4/O7, Cycle 02 | [BridgeO4Scheduling](verification/lean/AroProofs/BridgeO4Scheduling.lean) | [8](verification/lean/AroProofs/Inventory.lean#L96-L103) | Inclusion orders the four two-date schedules, but neither singleton always dominates. Observations can be complements or substitutes. |
+| O1/O2/O5, Cycle 03 | [BridgeO1FullRankRecourse](verification/lean/AroProofs/BridgeO1FullRankRecourse.lean) | [8](verification/lean/AroProofs/Inventory.lean#L106-L113) | Support inequalities, exactness for diagonal bridge data, a full-rank shear with a strict ADR gap, and a family with a linearly growing additive gap. |
+| O2/O5 lifted ADR, Cycle 04 | [BridgeO2LiftedADR](verification/lean/AroProofs/BridgeO2LiftedADR.lean) | [8](verification/lean/AroProofs/Inventory.lean#L116-L123) | Lifted-rule inclusions and affine dependencies; a dimension-dependent cross-polytope gap; failure of separable rules on a square; exactness with one diagonal hinge on a two-dimensional box. |
+| **Total** | **13 modules** | **86** | **F4 contributes nine targets across its two modules.** |
 
-- **Python ≥ 3.12** with `pyyaml` and `sympy`:
-  ```bash
-  python3 -m pip install pyyaml sympy
-  ```
-- **Lean 4 (`v4.35.0-rc2`)** via [`elan`](https://github.com/leanprover/elan) *(required for `make verify-atlas`, `make verify-lean-compile`, and `make verify-claim`)*:
-  ```bash
-  cd verification/lean
-  lake exe cache get
-  LEAN_NUM_THREADS=1 lake build AroCore AroProofs BridgeFormalV2
-  ```
-  *(Setting `LEAN_NUM_THREADS=1` keeps peak RAM well within 8–13 GiB.)*
-- **Optional RU Technical-Style Linter** *(for full `make verify-guides` style checks)*: set `ARO_STYLE_LINTER=/path/to/lint_technical_style.py`, or run portable schema/anchor/LaTeX/Mermaid verification via `python3 -B verification/gates/verify_guides.py --no-style`.
+### Exact Oracles, Counterexamples and Falsifiers
 
-### Verification Commands
+These checks are distinct from the 86 declarations. A rational interval certifies its endpoints, not an exact optimum unless the endpoints coincide. A falsifier that passes on a finite family is not a proof on a larger class.
 
-All standalone Python gates (`verify-public-hygiene`, `verify-migration`, `verify-corpus`, `verify-m0`, `verify-transfer`, `verify-falsifiers`, `verify-lean`, `verify-atlas`, `verify-literature`, `verify-discovery`, `verify-guides`, `verify-learn`) execute in both standard (`python3 -B`) and optimized (`python3 -B -O`) modes so no gate relies on stripped `assert` statements; `verify-counterexamples` runs `O8-sion-gap` in both `-B` and `-O` (and legacy counterexamples in `-B`), `verify-claim` runs G2+G3 in `-B` and G2 + self-tests in `-O`, and `verify-lean-compile` invokes the Lean 4 compiler in `-B`:
+| Evidence | What the checker distinguishes |
+|---|---|
+| [M0](verification/oracles/m0/pilot/README.md) | Full policy enumeration versus an independent Bellman recursion on observation cells; exact primal and dual certificates for the open-loop A4 model. |
+| [A4, closures `r=67` and `r=104`](verification/oracles/wave4-a4-closures/outcome.md) | Four two-sided rational enclosures: two closure dates for each of the printed and reconstructed coefficient sets. The [transfer checker](research/claims/bridge-transfer-v1/check.py) replays 32 positive and negative controls. |
+| [D1](research/counterexamples/D1-baseline/) | Merging distinct disturbance prefixes at one observed state can destroy information needed for optimal continuation. |
+| [D2](research/counterexamples/D2-structured/) | Pairwise compatible continuations need not have a common feasible action. |
+| [E-rank1](research/counterexamples/E-rank1/) | Even when the residual constraint matrix has rank at most one, pairwise compatibility is vacuous in a singleton cell; its only prefix may have no feasible continuation. |
+| [A-S1](research/counterexamples/astra-probe-AS1/) | A positive boundary case: with coordinate-separable rank-two residual rows, the checker tests when individually feasible, pairwise compatible prefixes admit a common action. |
+| [O8-sion-gap](research/counterexamples/O8-sion-gap/) | A one-dimensional box instance separates causal cost (2) from maximin cost (0). |
+| [O4-supermodular-synergy](research/counterexamples/O4-supermodular-synergy/) | Two observations together yield a gain of 1 although neither alone yields a gain. Diminishing returns therefore fail in general. |
+| [O1-fullrank-shear-gap](research/counterexamples/O1-fullrank-shear-gap/) | An invertible recourse matrix does not ensure affine exactness: the adaptive cost is 5 and the best affine cost is 6. |
+| [O2-separable-lifting-gap](research/counterexamples/O2-separable-lifting-gap/) | Separable features preserve the strict gaps on the shear and rank-one examples. One interaction feature closes both. |
+| [T2-T5 counterexample family](verification/falsifiers/battery_t1_t7.py) | Four negative controls: a temporal network on a ball, a cross-polytope, a violated structural condition and a separating family. These cases are in the battery rather than a ninth counterexample directory. |
+| [T1-T7 battery](verification/falsifiers/battery_t1_t7.py) | T1, T6 and T7 test positive bridge, box and simplex instances alongside the four negative controls. |
+| [Run-02 falsifiers](research/discovery/run02/run02_falsify.py) | Five probes vary the schedule (O4), available memory (G1), uncertainty geometry (G2), recourse matrix (O1) and order of decisions (O8). The [manifest](research/discovery/run02/manifest.json) specifies the tested regimes. |
 
-```bash
-make verify-public-hygiene  # Security & hygiene audit across all tracked files (+ self-test)
-make verify-migration       # SHA-256 verification of all 423 migrated v1 reference assets (-B and -O)
-make verify-corpus          # SHA-256 verification of all 42 corpus/MANIFEST.md primary sources (-B and -O)
-make verify-m0              # 36 exact rational M0 finite-reference & Bellman tests (-B and -O)
-make verify-transfer        # 32 OGU -> ARO transfer controls (A4 r=67, r=104), -B/-O byte-identical
-make verify-counterexamples # Exact counterexamples D1, D2, E-rank1, A-S1 (38 checks), O8-sion-gap
-make verify-falsifiers      # Executable T1-T7 ADR falsification battery + exact_lp/SymPy unit tests
-make verify-lean            # Static Lean 4 audit (0 sorry/admit/custom axioms + negative self-tests)
-make verify-literature      # Literature catalog, pdf_sha256 & physical_pages, Atlas links + unit tests
-make verify-discovery       # Discovery loop routing, frozen_core SHA-256 check, offline dry-runs
-make verify-learn           # Unit & isolated E2E tests for LearnHarness v0.7.0 HTTP API bridge
+## Research Question and Architecture
 
-# Guide Gate G5 (portable CI mode without external RU style linter, or full mode via `make verify-guides`):
-python3 -B verification/gates/verify_guides.py --no-style
+When can an optimal guaranteed control (OGU) problem be written as adaptive robust optimization (ARO) **without changing what the controller observes**? With one measurement, the controller chooses an initial control block, observes the current state, then commits to a second block. The bridge preserves that information pattern; it does not grant access to the disturbance history. An exact reformulation need not admit an optimal affine policy. The [roadmap](docs/ROADMAP.md) uses this distinction to separate proved results from publication targets.
 
-# Lean 4 live kernel compilation, Atlas live audit, and Gate G2/G3 (requires hydrated Mathlib cache):
-LEAN_NUM_THREADS=1 make verify-lean-compile
-LEAN_NUM_THREADS=1 make verify-atlas
-LEAN_NUM_THREADS=1 make verify-claim
+| Area | Role in v3 |
+|---|---|
+| `engine/` (planned) | Domain-independent execution of the research cycle. |
+| `domains/ogu_aro/` (planned) | The OGU/ARO model, its assumptions and its domain-specific checks. |
+| `papers/` (planned) | Manuscripts organized by publication level; the roadmap records their intended scope. |
+| [verification/](verification/) | Exact oracles, falsifiers, deterministic gates, Lean sources and generated blueprint. |
+| [corpus/](corpus/) | Primary literature with SHA-256 identities; the public mirror omits some third-party PDFs. |
+| [research/](research/) | Claims, counterexamples, atlas, literature catalogue and Russian study guides. |
+| [pipeline/](pipeline/) | Research stages and independent review protocol. |
+| [learn/](learn/) | Study-pack preparation and LearnHarness integration. |
 
-# Run every deterministic verification target end-to-end (when Lean 4 & ARO_STYLE_LINTER are available):
-LEAN_NUM_THREADS=1 make verify-all
+The pre-v3 archives remain available at Git tag `archive/v2-pre-v3-clean`. Archived evidence is historical; active claims must point to a current checker, a proof target or a physical page of a hash-identified source. Independent review and human attestation are separate from machine verification.
+
+## Reproducing the Checks
+
+Run from the repository root with Git, Make, Python 3.12, PyYAML, SymPy and pypdf. For the live atlas audit, use `elan` with the version in [lean-toolchain](verification/lean/lean-toolchain) and the dependencies in [lake-manifest.json](verification/lean/lake-manifest.json). On a fresh checkout, populate the Mathlib cache before running the offline gates:
+
+```sh
+(cd verification/lean && lake exe cache get && LEAN_NUM_THREADS=1 lake build AroProofs.Inventory BridgeFormalV2.Model BridgeFormalV2.Goals)
 ```
 
----
+```sh
+make verify-public-hygiene
+make verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-literature verify-discovery verify-remote verify-run02 verify-learn
+python3 -B verification/gates/verify_guides.py --no-style
+LEAN_NUM_THREADS=1 make verify-atlas
+```
 
-## License & Citation
+`verify-lean` checks sources and negative controls; it is not the live kernel audit. For the separate compiler and claim gates, run `LEAN_NUM_THREADS=1 make verify-lean-compile verify-claim`. The portable guide command checks structure and anchors without an external Russian style linter. With that linter configured, `make verify-guides` also checks style.
 
-- Original code, Lean 4 formalizations, verification gates, falsifiers, mathematical atlas, and documentation authored in this repository are released under the [MIT License](LICENSE).
-- **Third-Party Corpus Notice:** Academic PDFs and LaTeX source files under `corpus/` are third-party primary literature retained for SHA-256 reproducibility (`corpus/MANIFEST.md`); they remain under their respective authors' and publishers' copyrights/licenses and are **not** relicensed under MIT.
-- Machine-readable citation metadata is provided in [CITATION.cff](CITATION.cff).
-- See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for verification invariants and reporting guidelines.
+See [CITATION.cff](CITATION.cff) for citation metadata and [LICENSE](LICENSE) for the repository license. Third-party corpus materials retain their original licenses.
