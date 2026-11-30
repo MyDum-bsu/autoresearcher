@@ -1,0 +1,20 @@
+# Where the translation stops
+
+Dropping a hypothesis means changing the feasible-policy question, not merely changing the solver. The [row inventory](papers/dossiers/tier1-ogu-aro-bridge/02_assumption_necessity.json) includes both directions: a witness against an extension, or a condition that is unnecessary. Dimensions below are the smallest **replayed by the named checker**, not universal lower bounds on counterexample size.
+
+| Operation proposed | Exact control and consequence |
+|---|---|
+| Subtract a known nominal to remove endogenous uncertainty | In the scalar multiplicative model `s=a*w`, `w` in `[-1,1]`, the observed width changes from zero to two as `a` changes from zero to one. Translation cannot remove width. |
+| Give recourse a prefix label on a merged state | D1, two states, four paths: at level `3/2`, three distinct pairs admit suffixes but the joint rows imply `0 <= -1/2`. Revealing the prefix changes the value from `2` to `1/4`. |
+| Replace a joint path set by independent future supports | With a common scalar `w1=w0`, `w0-w1` vanishes identically. Maximizing over the two marginal boxes gives `2`. Conditioning is not optional. |
+| Allow different actions after identical prefixes | D2 timing control: path-wise cancellation has cost `0`, one legal action costs at least `1`. In D2's three-prefix control at level `1`, the pair actions are `(1,1),(1,0),(0,1)`. Joint rows require `x>=1,y>=1,x+y<=1`. |
+| Test only distinct pairs at residual rank one | E-rank1: a singleton interval requires `t>=3` with `t<=2`. The premise is vacuous. Conversely, A-S1 has rank two but separable rectangles with joint box `[2,3] x [1,3]`; rank one is not necessary. |
+| Interpolate arbitrary recourse | For `b=v` on the interval, binary `b` passes both endpoints and fails at zero. For `v*b>=1` even the convex action interval fails at zero. These controls isolate action convexity and the fixed recourse matrix, respectively. Injectivity, in contrast, is unnecessary: lean:AroProofs.BridgeF4VertexLP.borel_right_inverse_exists. |
+| Infer a finite observed hull from compact support attainment | A positive-radius Euclidean disk has infinitely many exposed points: lean:AroProofs.BridgeG2ConicSupport.l2_ball_not_finset_conv_2d. This does not invalidate exact support for an unobserved future ball. |
+| Swap minimax and maximin | O8-sion-gap, scalar, horizon two: causal `2`, prefix/full clairvoyance `0`. Two separate swaps are possible, not one application of minimax duality. |
+| Erase past observations or assume diminishing returns | G1-k2, lean:AroProofs.BridgeG1Multistage.exists_markov_strictly_weaker_than_history_k2: history admits `0`; current state alone needs at least `2`. O4-supermodular-synergy, four states and two optional dates: both singleton gains vanish, joint gain is `1`. |
+| Substitute invertible for diagonal recourse; omit interaction features | O1-fullrank-shear-gap: `5` versus `6`. O2-separable-lifting-gap on the rank-one square: `6` versus `8`. Affine and coordinate-sum rules obey the same square identity even when univariate functions are nonlinear. |
+| Transfer unrestricted policies to an affine class across uncertainty geometries | T2: two-dimensional SOC network, `1+sqrt(2)/2` versus `2`. T3: three-dimensional cross-polytope, `1` versus `3`. T5: fixed nonnegative covering matrix, dimension `900`, adjustable at most `1`, affine `1800/929`. |
+| Transfer optimality across objectives | T4: removing condition (B) gives **expected** costs `5/4` versus `3/2`; it supplies no worst-case cost ratio. |
+
+The [Graveyard registry](domains/ogu_aro/graveyard_witnesses/registry.json) maps each ID to the original checker and dimensions. Replay with `python3 -B -m domains.ogu_aro.graveyard_witnesses.replay` and `python3 -B -m pipeline.check_falsification`. The scalar algebra and interpolation controls are displayed in full; the [inventory](verification/lean/AroProofs/Inventory.lean) distinguishes formally established results from these worked examples. D1, D2, E-rank1 and A-S1 concern conditional continuation sets, **not** refutations of F1-F4 under rectangular noise.

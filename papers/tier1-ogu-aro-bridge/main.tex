@@ -1,0 +1,412 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=26mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,tabularx,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{tt}
+\newcommand{\R}{\mathbb R}
+\newcommand{\E}{\mathcal E}
+\newcommand{\Z}{\mathcal Z}
+\newcommand{\U}{\mathcal U}
+\newcommand{\W}{\mathcal W}
+\newcommand{\id}[1]{{\small\nolinkurl{#1}}}
+\newcommand{\decname}[1]{\href{../../verification/lean/AroProofs/Inventory.lean}{\id{#1}}}
+\newtheorem{result}{Proposition}
+\title{Exact Equivalence Between Optimal Guaranteed Control with State Closures
+and Two-Stage Adaptive Robust Optimization:\\ Transfer Boundaries and Certified Bounds}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\begin{center}\small Status: \texttt{unattested\_draft} (human attestation pending)\end{center}
+
+\begin{abstract}
+A state measurement reveals a deviation, not the disturbance sequence that produced it.
+We identify the feasible cost levels of a linear guaranteed-control problem with those
+of a fixed-recourse robust program using precisely this deviation. Eliminating the
+unobserved future and interpolating recourse at extreme observations preserves every
+level, without requiring an affine control law. A two-state invertible shear separates
+the two assertions: the adjustable and affine values are 5 and 6.
+For Dmitruk's planar example we project control boxes onto terminal coordinates.
+Supporting lines certify the optimum from one side; interpolation between explicit
+control programs certifies it from the other. On both pinned decimal instances,
+date 67 uniquely maximizes guaranteed reward over all 119 single closures.
+Dates 104 through 119 give exactly the open-loop value. The latter equality uses
+the new rational sweep, not agreement of rounded pilot values.
+\end{abstract}
+
+\section{Problem and source conventions}
+Consider $x_{t+1}=Ax_t+Bu_t+Ew_t$ with known $x_0$, $u_t\in U=[\underline u,\bar u]$
+and a common disturbance box $W=[-\rho,\rho]^p$, $\rho>0$. Each complete path
+in $W^N$ is allowed. The nonempty boxes have finite endpoints; the dimensions
+of state, action and disturbance are positive. At the terminal date we impose
+$g^-\le Hx_N\le g^+$ and minimize the worst value of the \emph{signed} linear
+cost $c^\top x_N$. No stage constraints or extra measurements are implicit.
+Write $N=r+q$, $r,q>0$. A common $a\in U^r$ is fixed before any noise.
+After observing $s=x_r$ exactly, the controller chooses an entire $b\in U^q$,
+not a succession of decisions that can learn $w_r,\ldots,w_{N-1}$.
+We require a Borel rule on the reachable observation set. The feasible levels
+are those $\eta$ for which a single such program and rule satisfy every terminal
+row and $c^\top x_N\le\eta$ on every path. The value is their infimum, with
+$\inf\varnothing=+\infty$.
+
+Dmitruk's chronology and terminal model are on physical pp.~2--6 of \cite{a4};
+our measurability convention is explicit. Information bases and fixed recourse
+are distinguished in \cite[physical pp.~3--5]{bt04}; the finite-hull reduction
+is not a new robust-optimization theorem. The question here is whether its
+variables have exactly the information available in the physical system.
+
+\section{One closure: four exact statements}
+Use chronological block order and define
+\[
+ C_k=[A^{k-1}B,\ldots,B],\quad D_k=[A^{k-1}E,\ldots,E],\quad
+ s_0=A^r x_0+C_ra,\quad L=D_r,\quad \Xi=L(W^r).
+\]
+All epigraph equalities below quantify over every real $\eta$ and every instance
+of the stated model, not just feasible or full-dimensional ones. Declaration names
+refer to \href{../../verification/lean/AroProofs/Inventory.lean}{the Lean inventory};
+the named modules are relative to \id{verification/lean/}.
+
+\begin{result}[F1: expansion and observation]
+For every length $k$, initial state $x$, and blocks $u,w$, the chronological
+recurrence ends at $A^k x+C_k u+D_k w$ (with empty sums at $k=0$).
+Consequently $s=s_0+\xi$ with $\xi=Lw^-$, its range for fixed $a$ is
+$s_0+\Xi$, and for a state policy $\pi$ the terminal state is
+\[
+ x_N=A^q(s_0+\xi)+C_q\pi(s_0+\xi)+D_q w^+ .
+\]
+\end{result}
+\emph{Proof.} Unroll one step; multiplying the preceding sum by $A$ shifts
+each exponent by one. Split the recurrence at $r$ and concatenate the two
+control and noise blocks in time order. Subtracting $s_0$ leaves exactly $Lw^-$;
+no inverse of $A$ or $L$ is needed. In \id{BridgeFormalV2/Proofs/Dynamics.lean}
+the namespace \id{BridgeFormalV2.Proofs} supplies
+\decname{expansion}, \decname{prefix_split}, \decname{source_chronology},
+\decname{suffix_expansion}, \decname{exogenous_image} and \decname{observation_fibre}.
+
+\begin{result}[F2: two policy translations]
+Fix $a$. For each Borel $\pi:s_0+\Xi\to U^q$ there is a Borel $y:\Xi\to U^q$,
+and conversely, such that the executed blocks and every state agree on every
+path. Hence $\E_{\rm OGU}=\E_{\rm ARO}$ including their infeasible cases.
+\end{result}
+\emph{Proof.} Use $y(\xi)=\pi(s_0+\xi)$ and $\pi(s)=y(s-s_0)$.
+These are inverse on reachable sets. Prefixes in the same observation fibre
+must receive the same suffix. After the common prefix, induction with identical
+inputs gives identical trajectories; thus the hard rows and the signed cost agree.
+In \id{BridgeFormalV2/Proofs/Policies.lean}: \id{BridgeFormalV2.Proofs}.
+\decname{forward_policy}, \decname{reverse_policy},
+\decname{epigraph_equality}.
+
+\begin{result}[F3: robust rows]
+Put $z=A^q(s_0+\xi)+C_qy(\xi)$. For any linear row $v^\top$ and any $\beta$,
+\[
+ \forall w^+\in W^q:\ v^\top(z+D_q w^+)\le\beta
+ \quad\Longleftrightarrow\quad
+ v^\top z+h_{W^q}(D_q^\top v)\le\beta,\qquad
+ h_{W^q}(d)=\rho\|d\|_1 .
+\]
+Applying this to $(H_i,g_i^+),(-H_i,-g_i^-),(c^\top,\eta)$ gives
+exactly the admissible $(a,y,\eta)$.
+\end{result}
+\emph{Proof.} The future is still universal after $y(\xi)$ is chosen.
+Each coordinate can take the endpoint with the sign of its coefficient,
+which attains the row support. Different rows need not share an extremizer.
+In \id{BridgeFormalV3/Proofs/Support.lean}: \id{BridgeFormalV3.Proofs}.
+\decname{future_expansion}, \decname{attained_support}, \decname{robust_row},
+\decname{exact_tightening}.
+
+\begin{result}[F4: finite policy synthesis]
+Take one common $(a,\eta)$ and independent blocks $b_j\in U^q$ at the
+vertices $v_j$ of $\Xi$. Impose the F3 rows with $\xi=v_j$, $y(v_j)=b_j$.
+The resulting LP has precisely the source epigraph levels. The same equality
+holds using all images of input-box corners, including redundant images.
+\end{result}
+\emph{Proof.} Restriction of a state policy supplies the vertex blocks.
+For the reverse direction, triangulate the polytope in its affine hull;
+interpolate the $b_j$ with the barycentric weights of the observed point.
+All tightened rows are affine in $(\xi,b)$ with a \emph{fixed} recourse
+matrix, and $U^q$ is convex. A fixed simplex order resolves ties measurably.
+For a singleton the only block is constant. This is the fixed-recourse
+interpolation of \cite[Theorem~2.2, physical p.~5]{bt04} and
+\cite[Proposition~1, physical pp.~3--4]{gtw20}, after identifying the correct image.
+The kernel's corner construction takes a different route: a Borel right inverse
+selects a prefix representative, then multilinear interpolation on the box yields
+a rule on $\Xi$. The extreme-point construction expresses redundant images as
+convex combinations. See \id{AroProofs/BridgeF4CornerLP.lean} and
+\id{AroProofs/BridgeF4ExtremeLP.lean}, namespace \id{AroProofs.BridgeF4VertexLP}:
+\decname{borel_right_inverse_exists}, \decname{vertex_lp_epigraph_eq_aro},
+\decname{vertex_lp_epigraph_eq_source}, \decname{extreme_vertex_lp_epigraph_eq_source},
+\decname{extreme_vertex_lp_eq_corner_lp}. A finite LP is not a globally affine policy.
+
+\section{Which conclusions transfer?}
+For a fixed schedule $R=\{r_1<\cdots<r_k\}$, a history policy remembers all
+previously observed states. Subtract each stage's known nominal propagation in
+turn: past blocks can be reconstructed from the preceding observations. This
+triangular change of variables preserves history epigraphs even for a joint
+nonrectangular path set (G1, \id{AroProofs.BridgeG1Multistage}.
+\decname{multistage_history_epigraph_eq_aro}). It does \emph{not} justify taking
+independent marginal supports on that set. Memoryless feedback can be strictly
+weaker: \decname{exists_markov_strictly_weaker_than_history_k2} in the same namespace.
+For comparable finite values, $G(R)=V(\varnothing)-V(R)$. Ignoring an additional
+observation preserves a previously feasible policy. It does not compare two
+different singleton dates. O4 distinguishes a single common block at the corners
+from distinct blocks (\id{AroProofs.BridgeO4ClosureValue}.\decname{strict_gain_iff_corner_separation});
+\id{AroProofs.BridgeO4Scheduling}.\decname{exists_strict_supermodular_synergy}
+excludes universal diminishing returns.
+
+\paragraph{G2: conic support, not conic vertices.}
+For a product of nonempty compact stage sets $W_t$, each future row support
+is $\sum_{t=r}^{N-1}h_{W_t}(E^\top(A^{N-1-t})^\top v)$. Continuity gives a
+maximizer per stage; the product admits their concatenation. Thus F3 survives
+without polyhedrality or even convexity of the individual stage sets.
+The $\ell_1$ and Euclidean balls of radius $d$ have supports
+$d\|\cdot\|_\infty$ and $d\|\cdot\|_2$. In contrast, every boundary point of
+a positive-radius disk has a distinct exposing direction: an observed disk
+has no finite vertex representation. In \id{AroProofs.BridgeG2ConicSupport}:
+\decname{general_attained_support}, \decname{general_exact_tightening},
+\decname{l1_cross_polytope_support}, \decname{l2_soc_ball_support},
+\decname{l2_ball_not_finset_conv_2d}.
+
+\paragraph{O8: order of decisions.}
+Let $P(a,b,\xi,w,\eta)$ denote all the terminal rows including cost.
+The causal order is $\exists a,y\ \forall\xi,w:\,P(a,y(\xi),\xi,w,\eta)$.
+Prefix clairvoyance permits $\forall\xi\ \exists a,b\ \forall w:P$;
+full clairvoyance permits $\forall\xi,w\ \exists a,b:P$. Reusing the
+earlier witnesses in each relaxation gives
+$\E_{\rm causal}\subseteq\E_{\rm prefix}\subseteq\E_{\rm full}$, hence the
+reverse ordering of infima. The prefix version still admits F3 tightening.
+Both inclusions can be strict, not necessarily on the same instance. For
+example, the scalar $A=2$ control in Table~\ref{tab:sharp} separates causal
+from prefix; a different scalar bridge admits full level zero while the
+prefix and causal infima are one. In \id{AroProofs.BridgeO8QuantifierGap}:
+\decname{aro_subset_prefixMaximin}, \decname{prefixMaximin_subset_fullMaximin},
+\decname{prefixMaximin_iff_tightened}. The two separation results are
+\decname{exists_strict_quantifier_gap_witness} and \decname{exists_prefix_zero_full_strict_gap_witness}.
+
+\paragraph{O1/O2: affine interpolation and its obstruction.}
+On a simplex the barycentric coordinates themselves are globally affine;
+thus the fixed-recourse vertex policy can be made affine at every feasible
+level, including on a one-dimensional image. In a diagonal bridge
+($n=m=p=\#\text{rows}$, $A,B,E,H$ coordinatewise diagonal), choose endpoint
+actions separately for each coordinate and interpolate, controlling the
+signed sum at a joint worst corner. Invertibility alone does not decouple
+coordinates. See \id{AroProofs.BridgeO1ADRExactness}.\decname{adr_exact_on_simplex},
+\decname{bridge_adr_exact_1d}, and \id{AroProofs.BridgeO1FullRankRecourse}.
+\decname{bridge_adr_exact_diagonal}, \decname{exists_bridge_2d_fullrank_invertible_strict_adr_gap}.
+A global affine rule obeys every affine dependence among the observed vertices.
+Even $b(v)=f(v_1)+g(v_2)$ obeys the square's diagonal-sum identity.
+On a centered rectangle with positive half-widths $d_i$, a single interaction
+$|v_1/d_1-v_2/d_2|$ suffices: the two triangles cut by the normalized diagonal
+give two affine interpolants agreeing on their common edge. This restores the
+\emph{entire epigraph} for that geometry, not for all zonotopes.
+See \id{AroProofs.BridgeO2LiftedADR}.\decname{separable_rule_square_syzygy},
+\decname{exists_bridge_2d_separable_strict_gap}, \decname{bridge_diagonal_lifted_adr_exact_2d_box}.
+
+\paragraph{Elementary controls (P1--P3).}
+The inventory also records \id{AroProofs.Aroform}.\decname{info_value_monotone}
+(infima of nested sets in the nonnegative extended reals),
+\decname{l1_eq_max_sum_diff} ($|a|+|b|=\max(|a+b|,|a-b|)$ over rationals),
+\decname{l2a_diff_two_path}, \decname{l2a_sum_two_path} (the two endpoint identities),
+and \decname{one_d_exactness} (the affine chord of the positive parts of two
+endpoint demands attains the larger demand). These are not a proof of
+affine optimality for a general signed, constrained dynamical system.
+
+\section{A square observed from either model}
+Set $N=2,r=1$, $x_0=0$, $A=E=H=I_2$,
+$B=\left(\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right)$,
+$U=[-1/2,1/2]^2$, $W=[-1,1]^2$, $g^-=(0,-1)$, $g^+=(4,3)$ and
+$c=(1,1)$. In control coordinates $x_1=Ba+w_0$, $x_2=x_1+B\pi(x_1)+w_1$.
+In robust-program coordinates $v=x_1-Ba=w_0$ and $x_2=z+w_1$ with
+$z=B(a+b(v))+v$. At fixed $a$, the fibre contains this one prefix and
+\emph{every} $w_1\in W$. Supports of either coordinate sign and the cost
+row are respectively one and two. The vertex LP is therefore
+\[
+ \min\eta:\quad a,b_v\in U,\quad
+ 1\le z_1\le3,\quad 0\le z_2\le2,\quad z_1+z_2+2\le\eta
+ \qquad(v\in\{-1,1\}^2).
+\]
+At either left corner $z_1\ge1$ forces all four control entries of $a,b_v$
+to equal $1/2$. At $(-1,1)$ this costs five including the support. With that
+prefix, $b_1=-v_1/2$, $b_2=\max(0,-v_1/2,-v_2/2)$ satisfies every tightened
+row at level five: substitute the three possible maximizing terms, or
+interpolate its feasible corner actions on triangles. For an affine $b_2$,
+equality at the two left corners removes its $v_2$ slope; $z_2\ge0$ at
+$(1,-1)$ then forces $b_2=1/2$ everywhere. At $(1,1)$ even $b_1=-1/2$
+costs six. The affine block $(-v_1/2,1/2)$ attains six. If prefix observations
+are restricted to the diagonal segment while the future box is unchanged,
+interpolation of the two endpoint actions is affine and preserves all levels.
+On the full square the diagonal lift works instead. The exact shear and lifting
+checkers are indexed by the two O1/O2 IDs in Table~\ref{tab:sharp}.
+
+\begin{table}[htbp]
+\caption{Sharpness controls. Each ID refers to the smallest instance replayed
+by its checker, not a universal minimality claim. The last four comparisons
+concern other ARO models, not perturbations of A4.}\label{tab:sharp}
+\small\raggedright
+\begin{tabularx}{\linewidth}{@{}p{.28\linewidth}X@{}}
+\toprule
+Assumption removed or replaced & Exact witness and consequence\\ \midrule
+Known additive translation & $s=aw$, $|w|\le1$: the images at $a=0,1$ differ in width.\\
+Same action on a fibre & D1: four correlated paths in two states; prefix value $1/4$, state value $2$. At level $3/2$ the joint rows imply $0\le-1/2$.\\
+One future product & Shared $w_1=w_0$: terminal $w_0-w_1=0$; independent marginals give worst cost $2$.\\
+Whole-cell intersection & D2: at level one, three pairs admit $(1,1),(1,0),(0,1)$; the joint system needs $x,y\ge1$, $x+y\le1$. Its timing control separates path and prefix actions ($0$ vs.\ $1$).\\
+Individual feasibility & E-rank1: the singleton requires $3\le t\le2$ but passes every distinct-pair test.\\
+Rank one as necessary & A-S1: rank-two axis-aligned rectangles intersect in $[2,3]\times[1,3]$. Positive contrast, not a general rank-two theorem.\\
+Convex action / fixed recourse & On $[-1,1]$, $b=v$ with binary $b=\pm1$, or $vb\ge1$ with $|b|\le1$: both endpoints pass; zero fails. Noninjective $L$ alone is harmless by F4.\\
+Finite hull / full history & G2: the disk has infinitely many exposed points. G1-k2: history level $0$ versus a memoryless lower bound $2$ on correlated paths.\\
+Prefix commitment & O8-sion-gap: $A=2$, $B=E=1$, $U=W=[-1,1]$, terminal slab $[-2,4]$, $c=1$, $x_0=0$: $4$ static, $2$ causal, $0$ prefix/full clairvoyant.\\
+Diminishing returns & O4-supermodular-synergy: two dates, horizon three, four states; gains $(0,0,0,1)$ for empty, early, late and both.\\
+Diagonal structure & O1-fullrank-shear-gap: the invertible shear above gives $5<6$.\\
+Cross-coordinate features & O2-separable-lifting-gap: the rank-one square gives $6<8$ even for arbitrary coordinate sums.\\
+Affine class on a ball & T2: two-dimensional SOC temporal network, $1+\sqrt{2}/2<2$.\\
+Unlifted cross-polytope & T3: three-dimensional demand, $1<3$.\\
+Expected-cost condition (B) & T4: $5/4<3/2$ in expectation; no worst-case comparison.\\
+Nonnegative covering only & T5: dimension $900$, adjustable $\le1$ versus affine $1800/929$.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{A planar projection with two rational witnesses}
+The A4 benchmark \cite[physical p.~12, Example~1]{a4} has $N=120$,
+$x_0=(0,1)$, $|u_t|\le1$, $|w_t|\le1/2$, $2\le (x_N)_1\le10$;
+maximize guaranteed $(x_N)_2$. On the printed instance
+\[
+ A=\begin{pmatrix}.9950&.0998\\-.0998&.9950\end{pmatrix},\qquad
+ B=E=(.0050,.0998)^\top .
+\]
+Each printed decimal is rational. The second manifest uses reconstructed
+decimals, not exact trigonometry or confirmed coefficients from the author.
+We never pool the two instances. We describe the projection in reward units;
+for minimization use $c=-e_2$.
+
+Write $c_t=A^{N-1-t}B$, $d=A^Nx_0$, and let $P,S$ denote the symmetric
+zonotopes generated by the unit-control segments in the prefix and suffix,
+respectively. A prefix program gives nominal point $p\in d+P$. The
+measured, terminally propagated state is $p+v$, $v\in P/2$ since $E=B$.
+The unknown future ranges over $S/2$. Write
+$s_j=h_S(e_j)/2$, $\ell=2+s_1$, $h=10-s_1$,
+$d_x=h_P(e_1)/2$, and $s_x=h_S(e_1)$. Feasibility in the first
+coordinate requires and suffices that $\ell\le h$ and
+\[
+ p_x\in I=[d_1-h_P(e_1),d_1+h_P(e_1)]\cap[\ell+d_x-s_x,h-d_x+s_x].
+\]
+Let $f_P(x)$ be the upper chain of $d+P$, and $f_S(t)$ that of $S$.
+Orient each generator towards increasing abscissa; start at the leftmost
+sign program and flip one control from one endpoint to the other in
+decreasing order of edge slope. This traces the upper chain because each
+vertex maximizes the linear functional with a normal between its adjacent
+edge normals. Every point on an edge comes with a chronological control
+block: interpolate its two endpoint sign programs. Neither pinned instance
+has a vertical control generator.
+
+For each suffix edge slope $k$ and for $k=0$, let
+\[
+ b_k=h_S((-k,1)) + k\begin{cases}h&k>0\\\ell&k\le0\end{cases}
+                  -s_2-\tfrac12 h_P((-k,1)).
+\]
+Then the exact reward optimum is
+\begin{equation}\label{eq:projection}
+ Q_r=\max_{x\in I}\ \left[f_P(x)+\min_k (b_k-kx)\right].
+\end{equation}
+\emph{Necessity.} For suffix displacement $(t,y_s)$ we have
+$y_s\le kt+h_S((-k,1))$. Since $\ell\le x+v_1+t\le h$, maximize $kt$
+at the appropriate slab edge. Minimize $v_2-kv_1$ on $P/2$ and subtract
+the future penalty $s_2$. This gives every cap in~\eqref{eq:projection}.
+\emph{Sufficiency.} Given the measured abscissa $z=x+v_1$, intersect
+$[\ell-z,h-z]$ with the horizontal range of $S$. Clip the peak abscissa
+of $f_S$ to this interval and take the upper-chain program there. If the
+peak is inside, the horizontal cap is tight; otherwise the optimizing slab
+edge and the active slope of $f_S$ are tight. Thus the pointwise maximum
+equals the minimum of these caps before the minimization over $v$.
+The two minima commute. The prefix upper-chain program attains $f_P(x)$.
+The resulting suffix uses the measured $A^{N-r}x_r$, no disturbance path.
+
+\emph{Dual bound.} The expression being maximized is concave, piecewise
+linear in one variable. At its leftmost maximizer the two active slopes
+$d_l,d_r$ satisfy $d_l\ge0\ge d_r$ in the interior. Weight the corresponding
+majorants by $-d_r/(d_l-d_r)$ and its complement (use a horizontal plane
+if both vanish). Their combination bounds all feasible rewards and has
+zero slope. At a wall use the appropriate nonnegative wall multiplier.
+The checker verifies the slope signs, the normalization/cancellation and
+every support inequality using exact integers or fractions. This is an
+upper reward bound from necessary rows, independent of assuming the
+sufficiency construction optimal. In cost units the same dual is the
+relaxation \emph{lower} bound.
+
+\emph{Affine comparator.} Use the same prefix. Compute the two optimal suffix
+programs at $z=x\pm d_x$ and interpolate them linearly in $z$. Both slab
+rows and all control bounds are preserved. If the endpoint suffix heights
+are $y_-,y_+$, the chord slope is $m=(y_+-y_-)/(2d_x)$ and its guaranteed
+reward is $f_P(x)+(y_++y_-)/2-s_2-h_P((m,1))/2$.
+Use this rule or M0, whichever guarantees more. With exact unrestricted
+reward $Q_r$ and this feasible reward $A_r$, the optimal ADR reward is
+in $[A_r,Q_r]$. We do not call the chord the optimal affine policy.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.96\linewidth]{fig_phase_map.pdf}
+\caption{Sweeping the only measurement. Blue is the upper reward bound
+for full recourse; its feasible bound differs by at most $10^{-12}$ after
+outward rounding. Shading brackets optimal ADR reward, not sampling
+uncertainty. The dotted baseline ignores the observation. Lines connect
+integer dates only. Source: the companion rational phase map.}\label{fig:a4}
+\end{figure}
+
+\begin{table}[htbp]\centering\small
+\caption{Outward reward intervals. At 104 the new primal/dual optimum
+equals M0 exactly; the historical pilot certifies only an enclosure.}
+\begin{tabular}{@{}lll@{}}\toprule
+Instance & $r=67$ & $r=104$\\\midrule
+Printed & $[2.905827967440,2.905827967441]$ & $[1.495710098124,1.495710098125]$\\
+Reconstructed & $[2.912639964473,2.912639964474]$ & $[1.501101989382,1.501101989383]$\\
+\bottomrule\end{tabular}
+\end{table}
+
+There are 238 instances and three method rows per instance. For both
+coefficient sets, Figure~\ref{fig:a4} has a unique peak at 67 and
+$Q_r>Q_{\rm static}$ for $1\le r\le103$; equality holds thereafter.
+The sufficient ADR policy closes the gap at $r=1$ and from 104 on.
+At the other dates the band leaves policy-class exactness undecided.
+The vertex LP uses $2r$ prefix vertices, $6r$ terminal rows and
+$1+r+2r(120-r)$ variables; the projection uses three scalars, $r$ prefix
+upper facets, $120-r+1$ caps and four domain walls. These are structural
+counts, not timing measurements. The reduction to three variables uses the
+specific terminal slab, planar geometry and equality $E=B$.
+
+\section{Interpretation and reproducibility}
+\begin{tabularx}{\linewidth}{@{}lX@{}}\toprule
+Claim class & Criterion, with its scope\\\midrule
+\id{exact_reformulation} & Both representations admit exactly the same levels; the source/ARO translations also preserve actual trajectories.\\
+\id{policy_class_exactness} & Restrict policies on the same instance. Specify equality of infima or of complete feasible level sets; one feasible restricted rule is insufficient.\\
+\id{ldr_sparsity} & Among value-optimal linear decision rules an optimizer has at most a stated number of nonzero coefficients, in a specified basis. Not unrestricted optimality.\\
+\id{feasibility_and_stability} & A policy satisfies specified robust constraints; a stability assertion additionally requires a stated perturbation or time-uniform bound. Neither assertion alone compares optimal values.\\
+\bottomrule\end{tabularx}
+
+\medskip
+For minimization the certificate is $L\le V^\star\le\mathcal J(\widehat\pi)\le U$.
+Only $L=U$ certifies equality from the interval alone. The CSV rounds exact
+endpoints \emph{outward}; the primal and dual basis, not that reporting
+precision, determines equality. The dossier gives the recipe for reconstructing
+both witnesses. Run \texttt{python3 -B -m} \id{domains.ogu_aro.sweeps.a4_parametric_sweep}.
+The M0 manifests and independent open-loop checker are in
+\id{verification/oracles/m0/}. Four legacy checks in
+\id{verification/oracles/wave4-a4-closures/} bracket the exact anchor values;
+their nonzero gaps were not treated as exact. The falsification registry
+\id{domains/ogu_aro/graveyard_witnesses/registry.json} maps every named
+counterexample in Table~\ref{tab:sharp} to its checker. The 86 inventoried
+Lean declarations cover the named formal models, not the Python projection
+implementation. Offline panel acceptance is not independent semantic review.
+
+\paragraph{Source ledger.} Physical PDF pages, not journal pagination, are
+used throughout. Full identities and archived page readings are in
+\id{corpus/MANIFEST.md} and \id{research/claims/bridge-transfer-v1/sources.json}.
+The SHA-256 digests for \cite{a4}, \cite{bt04} and \cite{gtw20}, respectively,
+are printed here in two consecutive halves:
+\begin{center}\scriptsize\ttfamily
+4f26e650ec6c86e7058e9a2228d8b12b\,d20fbcd1f8a4ba0c45a3cae8135ec420\\
+3ff5e8479fac4326cd4369ac01cefc30\,fd468681fa4a99af846eb05a4db44f3a\\
+4c958b0111192ffd050c9d6a8bd4370a\,69a6ebbe8924bbe5fe8e60578b70086f
+\end{center}
+\enlargethispage{4\baselineskip}
+\small\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

@@ -1,0 +1,5 @@
+[
+  {"kind":"positive_theorem","taxonomy":"exact_reformulation","parameter_quantification":"Every frozen Data instance and every real epigraph level, for arbitrary positive state, control and noise dimensions and block lengths.","structure_class":"Linear additive dynamics, box controls and independent box disturbances, exact state measurement and fixed terminal recourse."},
+  {"kind":"positive_theorem","taxonomy":"policy_class_exactness","parameter_quantification":"Every two-dimensional frozen bridge whose observed image is a nondegenerate centered axis-aligned rectangle.","structure_class":"A common diagonal triangulation yields an affine rule in two normalized coordinates and their absolute difference."},
+  {"kind":"counterexample","refuted_hypothesis_id":"H-O1-1","minimal_dimension":{"state":2,"control":2,"horizon":2},"verification":"exact_rational"}
+]
