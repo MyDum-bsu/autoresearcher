@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from engine.certificates import verify_certificate
+from engine.certificates import VALID_LOWER_METHODS, verify_certificate
 from engine.phase_sweep import (
     PhaseSweepError,
     evaluate_transport_point,
+    evaluate_transport_point_with_backend,
     expand_sweep_grid,
     delegate_phase_sweep_to_colab,
     render_pgfplots_tex,
@@ -85,3 +86,67 @@ def test_colab_dry_run_delegation_uses_colab_runner_contract(monkeypatch, tmp_pa
     assert cfg.keep_session is False
     assert cfg.live is False
     assert "/content/phase_map.csv" in cfg.artifacts
+
+
+def test_numerical_backend_certificate_uses_valid_certified_relaxation_method(monkeypatch):
+    import sys
+    import types
+
+    scipy = types.ModuleType("scipy")
+    optimize = types.ModuleType("scipy.optimize")
+
+    def fake_linprog(c, A_ub=None, b_ub=None, bounds=None, **kwargs):
+        if c != [0.0, 1.0]:
+            raise AssertionError("unexpected LP cost vector")
+        return types.SimpleNamespace(success=True, fun=2.0, message="ok")
+
+    optimize.linprog = fake_linprog
+    scipy.optimize = optimize
+    monkeypatch.setitem(sys.modules, "scipy", scipy)
+    monkeypatch.setitem(sys.modules, "scipy.optimize", optimize)
+
+    for backend in ("scipy", "highs"):
+        row = evaluate_transport_point_with_backend(
+            {"rho": 3, "cap": 1},
+            backend=backend,
+            tolerance=Fraction(1, 1000000),
+        )
+        assert row.certificate.lower_method == "certified_relaxation"
+        assert row.certificate.lower_method in VALID_LOWER_METHODS
+        verdict = verify_certificate(row.certificate)
+        assert verdict.valid, verdict.reasons
+        assert row.certificate.upper_bound == Fraction(2)
+        assert row.certificate.policy_value == Fraction(2)
+
+    cvxpy = types.ModuleType("cvxpy")
+
+    class Expr:
+        def __ge__(self, other):
+            return (">=", self, other)
+
+        def __le__(self, other):
+            return ("<=", self, other)
+
+        def __add__(self, other):
+            return self
+
+    class Problem:
+        def __init__(self, objective, constraints):
+            self.status = cvxpy.OPTIMAL
+
+        def solve(self):
+            return 2.0
+
+    cvxpy.Variable = Expr
+    cvxpy.Minimize = lambda expr: expr
+    cvxpy.Problem = Problem
+    cvxpy.OPTIMAL = "optimal"
+    cvxpy.OPTIMAL_INACCURATE = "optimal_inaccurate"
+    monkeypatch.setitem(sys.modules, "cvxpy", cvxpy)
+    row = evaluate_transport_point_with_backend(
+        {"rho": 3, "cap": 1},
+        backend="cvxpy",
+        tolerance=Fraction(1, 1000000),
+    )
+    assert row.certificate.lower_method == "certified_relaxation"
+    assert verify_certificate(row.certificate).valid

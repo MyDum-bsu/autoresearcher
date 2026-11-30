@@ -270,7 +270,7 @@ def evaluate_transport_point_with_backend(
         policy_value=exact_upper,
         tolerance=tol,
         taxonomy=taxonomy,
-        lower_method=f"{backend}_validated_interval",
+        lower_method="certified_relaxation",
         upper_method="clipping_policy_replay",
         solver_tolerance=tol,
     )

@@ -265,7 +265,8 @@ def test_default_model_is_gemini_embedding_2_and_direct_batch_api_uses_3072d(tmp
     assert reloaded.cache_hit is True
 
 
-def test_gemini_embedding_2_vertex_genai_fallback_uses_preview_in_us_central1(tmp_path: pathlib.Path) -> None:
+def test_gemini_embedding_2_vertex_genai_fallback_uses_preview_in_us_central1(tmp_path: pathlib.Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     calls: list[dict[str, Any]] = []
 
     class Models:
