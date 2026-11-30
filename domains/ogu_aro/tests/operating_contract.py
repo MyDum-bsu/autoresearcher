@@ -165,7 +165,7 @@ class TestOperatingContract:
         assert question["question"] and all(
             word in " ".join(question["targets"]) for word in decisive
         )
-        assert question["taxonomy"] and set(question["taxonomy"]) <= {
+        assert spec["result_taxonomy"] and set(spec["result_taxonomy"]) <= {
             "exact_reformulation",
             "policy_class_exactness",
             "ldr_sparsity",
@@ -198,8 +198,8 @@ class TestOperatingContract:
             pages = anchor["physical_pages"]
             assert pages and all(type(p) is int and 1 <= p <= page_count for p in pages)
         budget = spec["compute_budget"]
-        assert 0 <= budget["max_vertex_gemini_eur_per_day"] <= 3 and budget["max_colab_cu"] >= 0
-        assert budget["max_lakatos_iterations"] > 0 and budget["max_lean_targets"] > 0
+        assert 0 <= budget["max_daily_eur"] <= 3 and budget["max_colab_cu"] >= 0
+        assert budget["max_lakatos_iters"] > 0 and budget["max_lean_targets"] > 0
         stop = spec["termination_criteria"]
         assert (
             set(stop["artifacts"]) == DOSSIER

@@ -8,7 +8,6 @@ model_family:
   uncertainty: Rectangular disturbance boxes; retain all compatible suffixes on every observed cell.
   cost: "Minimize worst terminal cost V(R); G(R) = V(empty)-V(R). Charge memory in bits separately from the measurement budget."
 central_question:
-  taxonomy: [policy_class_exactness]
   question: When can an observation scheduler and finite-memory controller match the full-history value to tolerance without enumerating all schedules?
   targets:
     - "P2 / H-O4-2: characterize submodular gain or quasiconvex single-date cost under explicit structural assumptions; include contrasts of both defect signs."
@@ -20,6 +19,7 @@ central_question:
     state_observation: [injective_on_reachable_histories, merged_prefixes]
     schedule_family: [fixed, adaptive]
   boundary_witnesses: [O4-supermodular-synergy, D1, D2]
+result_taxonomy: [policy_class_exactness]
 certificate_requirement:
   direction: minimize_cost
   lower: Relax the schedule and information constraints over the entire admissible schedule family. For a memory lower bound exhibit histories that must be distinguished.
@@ -37,7 +37,7 @@ seed_literature:
   queries:
     arxiv: '"information state" AND minimax AND memory'
     semantic_scholar: Dmitruk 2025 optimal guaranteed control measurement scheduling full text
-compute_budget: {max_colab_cu: 2, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 6, max_lean_targets: 3}
+compute_budget: {max_colab_cu: 2, max_daily_eur: 2, max_lakatos_iters: 6, max_lean_targets: 3}
 termination_criteria:
   artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
   referee: ACCEPT

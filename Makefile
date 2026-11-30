@@ -1,10 +1,14 @@
-.PHONY: verify verify-all verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+.PHONY: verify verify-all verify-engine verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
 
 PYTHON ?= python3
 
 verify: verify-claim
 
 verify-all: verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+
+verify-engine:
+	@$(PYTHON) -B -m pytest -q engine domains
+	@$(PYTHON) -B -O -m pytest -q engine domains
 
 verify-corpus:
 	@$(PYTHON) -B verification/gates/verify_baseline.py corpus

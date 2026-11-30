@@ -8,7 +8,6 @@ model_family:
   uncertainty: Shared budget polytope or SOC ball, contrasted with its product-of-marginals rectangular hull.
   cost: Minimize worst terminal linear cost subject to robust terminal feasibility.
 central_question:
-  taxonomy: [exact_reformulation, policy_class_exactness]
   question: For which non-rectangular sets does a tractable information-state reformulation exist, and what does restriction to K causal policies cost?
   targets:
     - "P3: test whether a sufficient conditional state recovers an exact recursion; compare with one joint adversary, not independent stagewise maximizers."
@@ -18,6 +17,7 @@ central_question:
     horizon: [2, 3, 4]
     menu_size: [1, 2, 4]
   boundary_witnesses: [D1, E-rank1, T2-xu-burer-soc]
+result_taxonomy: [exact_reformulation, policy_class_exactness]
 certificate_requirement:
   direction: minimize_cost
   lower: Use the unrestricted optimum or a verified relaxation on the original joint uncertainty set. A worst-case cost on the enlarged rectangular hull is not a lower bound.
@@ -35,7 +35,7 @@ seed_literature:
   queries:
     arxiv: '"non-rectangular" AND "robust" AND tractability'
     semantic_scholar: K-adaptability optimal number of policies shared uncertainty complexity
-compute_budget: {max_colab_cu: 1, max_vertex_gemini_eur_per_day: 1, max_lakatos_iterations: 3, max_lean_targets: 2}
+compute_budget: {max_colab_cu: 1, max_daily_eur: 1, max_lakatos_iters: 3, max_lean_targets: 2}
 termination_criteria:
   artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
   referee: ACCEPT

@@ -39,18 +39,19 @@ _REQUIRED_SPEC_FIELDS = {
     "title",
     "model_family",
     "central_question",
+    "result_taxonomy",
     "certificate_requirement",
     "seed_literature",
     "compute_budget",
     "termination_criteria",
 }
 _MODEL_FIELDS = {"dynamics", "information", "uncertainty", "cost"}
-_QUESTION_FIELDS = {"taxonomy", "question", "targets", "sweep", "boundary_witnesses"}
+_QUESTION_FIELDS = {"question", "targets", "sweep", "boundary_witnesses"}
 _CERTIFICATE_FIELDS = {"direction", "lower", "upper", "epsilon", "acceptance"}
 _LITERATURE_FIELDS = {"anchors", "queries"}
 _QUERY_FIELDS = {"arxiv", "semantic_scholar"}
 _ANCHOR_FIELDS = {"path", "sha256", "physical_pages"}
-_TIERS = {"L1", "L2A", "L2B", "L3"}
+_TIERS = {"L0", "L1", "L2A", "L2B", "L3"}
 _TAXONOMY = {
     "exact_reformulation",
     "policy_class_exactness",
@@ -247,25 +248,26 @@ class OguAroDomainAdapter:
 
     @staticmethod
     def _validate_compute_budget(budget: Any) -> None:
-        limits = ("max_colab_cu", "max_vertex_gemini_eur_per_day")
+        if not isinstance(budget, dict) or set(budget) != {
+            "max_colab_cu",
+            "max_daily_eur",
+            "max_lakatos_iters",
+            "max_lean_targets",
+        }:
+            raise ValueError("invalid_compute_budget")
+        colab_cu = budget["max_colab_cu"]
+        daily_eur = budget["max_daily_eur"]
         if (
-            not isinstance(budget, dict)
-            or set(budget)
-            != {
-                "max_colab_cu",
-                "max_vertex_gemini_eur_per_day",
-                "max_lakatos_iterations",
-                "max_lean_targets",
-            }
-            or any(
-                type(budget.get(k)) not in (int, float) or not (0 <= budget[k] < math.inf)
-                for k in limits
-            )
-            or budget["max_vertex_gemini_eur_per_day"] > 3
-            or any(
-                type(budget.get(k)) is not int or budget[k] <= 0
-                for k in ("max_lakatos_iterations", "max_lean_targets")
-            )
+            type(colab_cu) not in (int, float)
+            or (type(colab_cu) is float and not math.isfinite(colab_cu))
+            or colab_cu < 0
+            or type(daily_eur) not in (int, float)
+            or (type(daily_eur) is float and not math.isfinite(daily_eur))
+            or not 0 <= daily_eur <= 3
+            or type(budget["max_lakatos_iters"]) is not int
+            or budget["max_lakatos_iters"] <= 0
+            or type(budget["max_lean_targets"]) is not int
+            or budget["max_lean_targets"] <= 0
         ):
             raise ValueError("invalid_compute_budget")
 
@@ -290,10 +292,10 @@ class OguAroDomainAdapter:
             raise ValueError(f"invalid_central_question_text: {spec_id}")
         if not _unique_nonblank_strings(question["targets"]):
             raise ValueError(f"invalid_central_question_targets: {spec_id}")
-        if not _unique_nonblank_strings(question["taxonomy"]) or not set(
-            question["taxonomy"]
+        if not _unique_nonblank_strings(data["result_taxonomy"]) or not set(
+            data["result_taxonomy"]
         ) <= _TAXONOMY:
-            raise ValueError(f"invalid_central_question_taxonomy: {spec_id}")
+            raise ValueError(f"invalid_result_taxonomy: {spec_id}")
         if not _unique_nonblank_strings(question["boundary_witnesses"]):
             raise ValueError(f"invalid_boundary_witnesses: {spec_id}")
         known_witnesses = {row["id"] for row in self.list_graveyard_witnesses()}

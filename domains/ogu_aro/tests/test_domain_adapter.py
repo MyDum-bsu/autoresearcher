@@ -263,7 +263,7 @@ def test_problem_spec_rejects_unusable_compute_budget(tmp_path):
     target = specs_dir / "tier1_ogu_aro_bridge.yaml"
     adapter = OguAroDomainAdapter(tmp_path)
     mutations = (
-        ("cloud_cap", {"max_vertex_gemini_eur_per_day": 4}),
+        ("cloud_cap", {"max_daily_eur": 4}),
         ("colab_nan", {"max_colab_cu": float("nan")}),
         ("lean_targets_bool", {"max_lean_targets": True}),
         ("missing_lakatos", {}),
@@ -271,7 +271,7 @@ def test_problem_spec_rejects_unusable_compute_budget(tmp_path):
     for label, changes in mutations:
         spec = copy.deepcopy(original)
         if label == "missing_lakatos":
-            spec["compute_budget"].pop("max_lakatos_iterations")
+            spec["compute_budget"].pop("max_lakatos_iters")
         else:
             spec["compute_budget"].update(changes)
         target.write_text(yaml.safe_dump(spec), encoding="utf-8")

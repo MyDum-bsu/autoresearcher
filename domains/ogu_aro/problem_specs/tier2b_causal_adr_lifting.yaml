@@ -8,7 +8,6 @@ model_family:
   uncertainty: Compare independent boxes, coupled polyhedral budgets and cross-polytopes without transferring sparsity conclusions across geometries.
   cost: Worst signed terminal cost for the bridge; within LDR minimize support among value-optimal LDRs. Local feasibility has no optimality objective.
 central_question:
-  taxonomy: [feasibility_and_stability, ldr_sparsity, policy_class_exactness]
   question: Which projection, coupling and regularity conditions permit causal affine gluing, sparse optimal LDRs, or convergence of nested causal lifts?
   targets:
     - "P5: test a Dai-Ho 3-stage extension. Seek two feasible local continuations with incompatible shared-prefix actions; isolate a sufficient projection condition."
@@ -21,6 +20,7 @@ central_question:
     feature_family: [affine, coordinate_hinges, diagonal_hinges]
     observation: [prefix, current_state]
   boundary_witnesses: [O8-sion-gap, O1-fullrank-shear-gap, O2-separable-lifting-gap, T2-xu-burer-soc, T3-chen-zhang, T4-gtw25, T5-beg18]
+result_taxonomy: [feasibility_and_stability, ldr_sparsity, policy_class_exactness]
 certificate_requirement:
   direction: minimize_cost
   lower: For the unrestricted problem bound the adversarial or relaxed value; for a sparsity claim independently bound the dense LDR optimum under the same budget.
@@ -38,7 +38,7 @@ seed_literature:
   queries:
     arxiv: '"local affine" AND adjustable robust optimization'
     semantic_scholar: Lu Sturt linear decision rule sparsity budget uncertainty causal lifting
-compute_budget: {max_colab_cu: 2, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 6, max_lean_targets: 4}
+compute_budget: {max_colab_cu: 2, max_daily_eur: 2, max_lakatos_iters: 6, max_lean_targets: 4}
 termination_criteria:
   artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
   referee: ACCEPT

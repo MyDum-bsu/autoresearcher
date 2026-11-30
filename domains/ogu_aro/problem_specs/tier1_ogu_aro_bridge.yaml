@@ -8,7 +8,6 @@ model_family:
   uncertainty: Independent continuous boxes across times; the observed deviation ranges over a zonotope.
   cost: Minimize the worst signed terminal cost, or equivalently maximize guaranteed reward after negating cost.
 central_question:
-  taxonomy: [exact_reformulation]
   question: Which assumptions give equal feasible epigraph levels for OGU and fixed-recourse ARO, and where does the policy correspondence break?
   targets:
     - "F1-F2: map policies in both directions without splitting an observation fibre."
@@ -20,6 +19,7 @@ central_question:
     closure_range: {first: 1, last: 119, step: 1}
     controls: [67, 104]
   boundary_witnesses: [D1, D2, E-rank1, A-S1]
+result_taxonomy: [exact_reformulation]
 certificate_requirement:
   direction: maximize_reward
   lower: For each coefficient set and closure r, certify a feasible prefix and state-indexed suffix policy on every observation and future box.
@@ -37,7 +37,7 @@ seed_literature:
   queries:
     arxiv: '"adjustable robust" AND "fixed recourse" AND vertices'
     semantic_scholar: Dmitruk optimal guaranteed control intermediate state measurement exact closure
-compute_budget: {max_colab_cu: 1, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 4, max_lean_targets: 4}
+compute_budget: {max_colab_cu: 1, max_daily_eur: 2, max_lakatos_iters: 4, max_lean_targets: 4}
 termination_criteria:
   artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
   referee: ACCEPT
