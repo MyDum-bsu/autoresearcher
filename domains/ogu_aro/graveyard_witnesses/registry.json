@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "dimension_convention": "Smallest instance replayed by the indicated checker for this obstruction; not a lower bound on all possible counterexamples.",
+  "witnesses": [
+    {
+      "id": "D1",
+      "refuted_hypothesis": "D1-P1: distinct-pair compatibility at a cost bound implies joint compatibility on a measured-state fibre.",
+      "minimal_dimensions": {"state": 2, "control": 2, "horizon": 2, "paths": 4},
+      "checks": [{"script": "research/counterexamples/D1-baseline/checks/check_candidate_v2.py", "args": ["research/counterexamples/D1-baseline/checks/candidate-v1.json"]}]
+    },
+    {
+      "id": "D2",
+      "refuted_hypothesis": "D2-P1: pairwise compatible continuations guarantee a common continuation on the whole state cell.",
+      "minimal_dimensions": {"state": 2, "control": 2, "horizon": 2, "prefixes": 3},
+      "checks": [
+        {"script": "research/counterexamples/D2-structured/checks/trajectory_check_v2.py", "args": []},
+        {"script": "research/counterexamples/D2-structured/checks/certificate_check_v2.py", "args": []}
+      ]
+    },
+    {
+      "id": "E-rank1",
+      "refuted_hypothesis": "D2-C1 with distinct pairs only: rank at most one and pairwise compatibility suffice even without individual feasibility.",
+      "minimal_dimensions": {"state": 1, "control": 2, "horizon": 2, "prefixes": 1},
+      "checks": [
+        {"script": "research/counterexamples/E-rank1/checks/rank_one_check.py", "args": []},
+        {"script": "research/counterexamples/E-rank1/checks/timing_control.py", "args": []}
+      ]
+    },
+    {
+      "id": "A-S1",
+      "refuted_hypothesis": "Rank at most one is necessary for a structural pairwise-to-joint guarantee. This positive coordinate-separable probe does not prove sufficiency for arbitrary rank two.",
+      "minimal_dimensions": {"state": 2, "control": 2, "horizon": 2, "residual_rank": 2},
+      "checks": [{"script": "research/counterexamples/astra-probe-AS1/checks/check.py", "args": []}]
+    },
+    {
+      "id": "O8-sion-gap",
+      "refuted_hypothesis": "hyp-o8-1d-sion-zero-gap: scalar dynamics alone allow the minimax and maximin quantifiers to be exchanged.",
+      "minimal_dimensions": {"state": 1, "control": 1, "horizon": 2},
+      "checks": [{"script": "research/counterexamples/O8-sion-gap/checks/check_o8_gap.py", "args": []}]
+    },
+    {
+      "id": "O4-supermodular-synergy",
+      "refuted_hypothesis": "Closure gain G(R) is submodular on every LTI system (four-state synergy); neither date universally dominates (scalar contrasts).",
+      "minimal_dimensions": {"synergy_state": 4, "dominance_state": 1, "control": 1, "horizon": 3},
+      "checks": [{"script": "research/counterexamples/O4-supermodular-synergy/checks/check_o4_synergy.py", "args": []}]
+    },
+    {
+      "id": "O1-fullrank-shear-gap",
+      "refuted_hypothesis": "H-O1-1: invertible recourse and coordinate terminal bounds suffice for ADR exactness.",
+      "minimal_dimensions": {"state": 2, "control": 2, "horizon": 2},
+      "checks": [{"script": "research/counterexamples/O1-fullrank-shear-gap/checks/check_o1_shear_gap.py", "args": []}]
+    },
+    {
+      "id": "O2-separable-lifting-gap",
+      "refuted_hypothesis": "H-O2-1: coordinate-separable lifts always close the bridge ADR gap on a box.",
+      "minimal_dimensions": {"state": 2, "control": 1, "observed_deviation": 2, "horizon": 2},
+      "checks": [{"script": "research/counterexamples/O2-separable-lifting-gap/checks/check_o2_lifting_gap.py", "args": []}]
+    },
+    {
+      "id": "T2-xu-burer-soc",
+      "refuted_hypothesis": "Dense affine policies close the temporal-network gap on a Euclidean ball.",
+      "minimal_dimensions": {"uncertainty": 2, "recourse": 2},
+      "checks": [{"module": "verification.falsifiers.battery_t1_t7", "function": "run_t2"}]
+    },
+    {
+      "id": "T3-chen-zhang",
+      "refuted_hypothesis": "Unlifted ADR is exact for the N-vs-1 cross-polytope instance.",
+      "minimal_dimensions": {"uncertainty": 3, "recourse": 3},
+      "checks": [{"module": "verification.falsifiers.battery_t1_t7", "function": "run_t3"}]
+    },
+    {
+      "id": "T4-gtw25",
+      "refuted_hypothesis": "Affine recourse preserves expected cost without condition (B); this is not a worst-case cost comparison.",
+      "minimal_dimensions": {"uncertainty": 1, "recourse": 2},
+      "checks": [{"module": "verification.falsifiers.battery_t1_t7", "function": "run_t4"}]
+    },
+    {
+      "id": "T5-beg18",
+      "refuted_hypothesis": "Fixed nonnegative covering recourse implies affine optimality on the BEG separating family.",
+      "minimal_dimensions": {"uncertainty": 900, "symmetric_lp_variables": 5},
+      "checks": [{"module": "verification.falsifiers.battery_t1_t7", "function": "run_t5"}]
+    }
+  ]
+}

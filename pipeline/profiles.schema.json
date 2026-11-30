@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Autoresearcher v3 offline stage profile pack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "schema_version", "policy", "profiles"],
+  "properties": {
+    "$schema": {"const": "profiles.schema.json"},
+    "schema_version": {"const": 3},
+    "policy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["fail_closed", "network", "read_only_candidate", "cloud_default", "max_cloud_eur_per_day", "budget_scope", "on_missing_budget_or_evidence", "attestation"],
+      "properties": {
+        "fail_closed": {"const": true}, "network": {"const": "none"}, "read_only_candidate": {"const": true},
+        "cloud_default": {"const": "disabled"}, "max_cloud_eur_per_day": {"type": "number", "minimum": 0, "maximum": 3},
+        "budget_scope": {"const": "aggregate_all_jobs"}, "on_missing_budget_or_evidence": {"const": "hold"}, "attestation": {"const": "human_only"}
+      }
+    },
+    "profiles": {
+      "type": "object", "maxProperties": 8,
+      "required": ["lit-cartography", "phase-sweep", "falsify-gate", "proof-gate", "adversarial-referee", "dossier-synthesis", "ar-v3-math", "ar-v3-cleanup"],
+      "properties": {"proof-gate": {"$ref": "#/$defs/profile", "required": ["required_kernel_receipt"]}},
+      "additionalProperties": {"$ref": "#/$defs/profile"}
+    }
+  },
+  "$defs": {
+    "profile": {
+      "type": "object", "additionalProperties": false, "required": ["branch", "l1Profile", "allowTestDeletion", "skills", "rubrics", "checks"],
+      "properties": {
+        "branch": {"enum": ["feat/ar-v3", "feat/ar-v3-cleanup"]},
+        "l1Profile": {"const": "python-node"}, "allowTestDeletion": {"const": false},
+        "required_kernel_receipt": {"const": {
+          "bind": "candidate_sha", "network": "none",
+          "argv": ["python3", "-B", "verification/gates/verify_claim.py", "--gate=g3", "--json"]
+        }},
+        "skills": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["lean4-frozen-core", "falsify-t1-t7", "phase-sweep-colab", "lakatos-refiner", "siam-referee", "territory-dossier"]}},
+        "rubrics": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["formalist", "siam-editor", "falsify-first", "public-hygiene"]}},
+        "checks": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}}
+      }
+    },
+    "check": {
+      "type": "object", "additionalProperties": false, "required": ["image", "cwd", "timeoutMs", "argv"],
+      "properties": {
+        "image": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "cwd": {"const": "."}, "timeoutMs": {"type": "integer", "minimum": 1},
+        "argv": {"type": "array", "minItems": 2, "prefixItems": [{"enum": ["make", "pytest", "python3"]}], "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+spec_id: tier2a_closure_scheduling
+tier: L2A
+domain: ogu_aro
+title: Program A - Scheduling observations and retaining just enough history
+model_family:
+  dynamics: "x[t+1] = A x[t] + B u[t] + E w[t], finite horizon T, bounded controls and terminal rows."
+  information: A fixed schedule R is announced ex ante; an adaptive schedule chooses whether to observe before seeing that date's state. Enforce the measurement budget pathwise.
+  uncertainty: Rectangular disturbance boxes; retain all compatible suffixes on every observed cell.
+  cost: "Minimize worst terminal cost V(R); G(R) = V(empty)-V(R). Charge memory in bits separately from the measurement budget."
+central_question:
+  taxonomy: [policy_class_exactness]
+  question: When can an observation scheduler and finite-memory controller match the full-history value to tolerance without enumerating all schedules?
+  targets:
+    - "P2 / H-O4-2: characterize submodular gain or quasiconvex single-date cost under explicit structural assumptions; include contrasts of both defect signs."
+    - 'P1 / H-G1-1: test injectivity on reachable histories at each closure for arbitrary k >= 2; bound b^\star(\varepsilon, T), the least memory attaining the specified value loss.'
+    - "P4: certify the global schedule-plus-policy optimum; compare solver cost against exhaustive subsets under the same observation budget."
+  sweep:
+    horizon: [3, 4, 5]
+    maximum_observations: [1, 2]
+    state_observation: [injective_on_reachable_histories, merged_prefixes]
+    schedule_family: [fixed, adaptive]
+  boundary_witnesses: [O4-supermodular-synergy, D1, D2]
+certificate_requirement:
+  direction: minimize_cost
+  lower: Relax the schedule and information constraints over the entire admissible schedule family. For a memory lower bound exhibit histories that must be distinguished.
+  upper: Replay one budget-feasible schedule and one causal finite-memory policy on all compatible paths.
+  epsilon: "1/20"
+  acceptance: "L <= V* <= J(policy) <= U and U-L <= epsilon. Report memory and runtime separately. A best visited schedule alone gives no L."
+seed_literature:
+  anchors:
+    - path: corpus/extra/dvm-2024.pdf
+      sha256: 1d3c1d3d4e0e0ba07ba138f3e9e53015b1fd9ec7da08d2f5d9c8f0faccd49842
+      physical_pages: [1, 3, 4]
+    - path: corpus/our_papers/A4_Дмитрук_2022.pdf
+      sha256: 4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420
+      physical_pages: [3, 4, 6]
+  queries:
+    arxiv: '"information state" AND minimax AND memory'
+    semantic_scholar: Dmitruk 2025 optimal guaranteed control measurement scheduling full text
+compute_budget: {max_colab_cu: 2, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 6, max_lean_targets: 3}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Separate fixed and adaptive baselines, give a parametric memory bound or counterfamily, and verify the nearest scheduling source before asserting novelty.

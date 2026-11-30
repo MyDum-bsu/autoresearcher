@@ -1,19 +1,9 @@
-# aro-discovery v2 — правила агентов
+# Autoresearcher v3 operating contract
 
-> Устав проекта: `CHARTER.md` (утверждён владельцем 2026-11-23).
-> При любом конфликте приоритет имеет `CHARTER.md`.
+[CHARTER.md](CHARTER.md) governs scientific acceptance. Use the [publication roadmap](docs/ROADMAP.md) to select the question, the [domain pack](domains/ogu_aro/) to select evidence, and the [stage profiles](pipeline/profiles.json) and [skills](.agents/skills/) to run it.
 
-## Язык
-- Формальный пайплайн, код, идентификаторы, Lean 4, артефакты судей и схемы — строго на английском.
-- Документы диссертации (`thesis/`), учебные конспекты (`research/guides/`), `CHARTER.md`, `README.md`, отчёты и общение с владельцем — на русском.
-
-## Железные правила
-1. **Очередь задач — только локальная Vercel Board (`$BOARD_API_URL`, канал `autoresearcher`).** Beads и самодельные TODO-трекеры не используются.
-2. **Единая научная память — Git (`research/`, `verification/`, `thesis/`).** Никаких SQLite-проекций и монолитных журналов поверх Git.
-3. **Внешняя опора** = физическая страница PDF из `corpus/` (с SHA-256) или детерминированный артефакт судьи. По памяти — никогда.
-4. **LLM не судит.** Вердикты выдают код-судьи (`verification/`) и Lean 4; автор не принимает свою работу (обязателен независимый ревьюер `board-review.mjs`).
-5. **Falsify-First:** сначала точный LP / SymPy / батарея `T1–T7` (Stage 2), только потом Proof Synthesis и Lean 4 (Stage 3). Опровергнутые гипотезы не переписываются — сохраняются в `research/counterexamples/`.
-6. **Замороженные цели Lean:** при работе над доказательством запрещено ослаблять `Goals.lean` / `Model.lean`.
-7. **No Black-Box Theorems:** каждый закрытый научный результат обязан иметь понятный русский конспект в `research/guides/` для импорта в LearnHarness v0.7.0. Статус `attested` ставит только человек.
-8. **Git консервативно:** коммит/пуш/PR — только по явному указанию.
-9. **Прокси-среда:** по умолчанию не трогать.
+- Write science, code, manuscripts, study notes and factory artifacts in English. Use Russian for owner chat and optional final thesis translation only.
+- Use the configured Darkfactory Board as the sole queue and Git as scientific memory. One scoped card per worktree. Do not alter the proxy, Board routing or cloud settings.
+- Replay the Graveyard and T1-T7 before proof. Keep refuted parents; never weaken frozen Lean models or goals. Cite physical pages and SHA-256 or a deterministic checker, not model memory.
+- Submit the exact candidate SHA for offline L1 and independent cross-family review. Neither the author nor a model attests a result. Only the owner sets `attested`.
+- Commit, push and open a pull request only when the owner authorizes that action. Never publish a paper or upload a private corpus as part of a local check.

@@ -1,0 +1,83 @@
+{
+  "$schema": "profiles.schema.json",
+  "schema_version": 3,
+  "policy": {
+    "fail_closed": true,
+    "network": "none",
+    "read_only_candidate": true,
+    "cloud_default": "disabled",
+    "max_cloud_eur_per_day": 3,
+    "budget_scope": "aggregate_all_jobs",
+    "on_missing_budget_or_evidence": "hold",
+    "attestation": "human_only"
+  },
+  "profiles": {
+    "lit-cartography": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["siam-referee"], "rubrics": ["siam-editor", "public-hygiene"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["make", "verify-corpus", "verify-literature"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["python3", "-B", "-m", "domains.ogu_aro"]}
+      ]
+    },
+    "phase-sweep": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["phase-sweep-colab"], "rubrics": ["falsify-first"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 240000, "argv": ["make", "verify-remote", "verify-run02"]}
+      ]
+    },
+    "falsify-gate": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["falsify-t1-t7", "lakatos-refiner"], "rubrics": ["falsify-first"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 480000, "argv": ["python3", "-B", "-m", "pipeline.check_falsification"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 240000, "argv": ["make", "verify-discovery", "verify-falsifiers"]}
+      ]
+    },
+    "proof-gate": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["lean4-frozen-core"], "rubrics": ["formalist", "falsify-first"],
+      "required_kernel_receipt": {
+        "bind": "candidate_sha", "network": "none",
+        "argv": ["python3", "-B", "verification/gates/verify_claim.py", "--gate=g3", "--json"]
+      },
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["make", "verify-lean", "verify-transfer"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["python3", "-B", "-c", "from verification.gates.verify_claim import ROOT, check_frozen_core; errors = check_frozen_core(ROOT); raise SystemExit('\\n'.join(errors) if errors else 0)"]}
+      ]
+    },
+    "adversarial-referee": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["siam-referee"], "rubrics": ["formalist", "siam-editor", "public-hygiene"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["make", "verify-lean", "verify-literature", "verify-discovery"]}
+      ]
+    },
+    "dossier-synthesis": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["territory-dossier", "siam-referee"], "rubrics": ["siam-editor", "public-hygiene"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 240000, "argv": ["make", "verify-literature", "verify-learn"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["python3", "-B", "-m", "pipeline.check_snapshot_hygiene"]}
+      ]
+    },
+    "ar-v3-math": {
+      "branch": "feat/ar-v3", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["falsify-t1-t7", "lean4-frozen-core"], "rubrics": ["falsify-first", "formalist", "siam-editor"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 240000, "argv": ["make", "verify-corpus", "verify-transfer", "verify-lean", "verify-literature", "verify-discovery", "verify-remote", "verify-run02", "verify-learn"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["pytest", "-q", "domains"]}
+      ]
+    },
+    "ar-v3-cleanup": {
+      "branch": "feat/ar-v3-cleanup", "l1Profile": "python-node", "allowTestDeletion": false,
+      "skills": ["territory-dossier"], "rubrics": ["public-hygiene", "formalist"],
+      "checks": [
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 240000, "argv": ["make", "verify-corpus", "verify-transfer", "verify-lean", "verify-literature", "verify-discovery", "verify-remote", "verify-run02", "verify-learn"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["python3", "-B", "-m", "pipeline.check_snapshot_hygiene"]},
+        {"image": "sha256:612a15e793ed0eb1a771c3ef3b0fb6741d75cbf9b453ff3173c1502050878a68", "cwd": ".", "timeoutMs": 180000, "argv": ["pytest", "-q", "domains"]}
+      ]
+    }
+  }
+}

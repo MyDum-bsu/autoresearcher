@@ -1,0 +1,45 @@
+spec_id: tier2b_causal_adr_lifting
+tier: L2B
+domain: ogu_aro
+title: Program B - Causal gluing, sparse LDRs and lifted policy hierarchies
+model_family:
+  dynamics: Linear multistage dynamics with polyhedral fixed recourse, hard state/control inequalities and at least three decision stages for gluing.
+  information: Actions and lifting features depend only on the observed prefix; equal intermediate observations must select the same action.
+  uncertainty: Compare independent boxes, coupled polyhedral budgets and cross-polytopes without transferring sparsity conclusions across geometries.
+  cost: Worst signed terminal cost for the bridge; within LDR minimize support among value-optimal LDRs. Local feasibility has no optimality objective.
+central_question:
+  taxonomy: [feasibility_and_stability, ldr_sparsity, policy_class_exactness]
+  question: Which projection, coupling and regularity conditions permit causal affine gluing, sparse optimal LDRs, or convergence of nested causal lifts?
+  targets:
+    - "P5: test a Dai-Ho 3-stage extension. Seek two feasible local continuations with incompatible shared-prefix actions; isolate a sufficient projection condition."
+    - "P6: test Lu-Sturt sparsity with k proportional to T. Compare support against dense optimal LDR value, not unrestricted policy value."
+    - "P4 + P7: bound both sides for nested causal features Pi_m and derive a rate eta(m,T,n,s) tending to zero, or an obstruction."
+    - "H-O8-1: test max(0,rho-u1_max) on the scalar integrator and suffix reachability in higher dimension. Distinguish prefix from full clairvoyance."
+  sweep:
+    horizon: [3, 4, 6]
+    budget_fraction: ["1/2", "1"]
+    feature_family: [affine, coordinate_hinges, diagonal_hinges]
+    observation: [prefix, current_state]
+  boundary_witnesses: [O8-sion-gap, O1-fullrank-shear-gap, O2-separable-lifting-gap, T2-xu-burer-soc, T3-chen-zhang, T4-gtw25, T5-beg18]
+certificate_requirement:
+  direction: minimize_cost
+  lower: For the unrestricted problem bound the adversarial or relaxed value; for a sparsity claim independently bound the dense LDR optimum under the same budget.
+  upper: Replay prefix-consistent lifted policies over the entire uncertainty set, checking margins at every stage.
+  epsilon: "1/100"
+  acceptance: "L_m <= V* <= J(pi_m) <= U_m. A finite gap <= epsilon is not a convergence rate; certify strict loss only with separated intervals."
+seed_literature:
+  anchors:
+    - path: corpus/intake/2608.22999.pdf
+      sha256: b483a459aa26c27d86d82f4855ffd45b1098f2acaaa28685f4026c70f101383f
+      physical_pages: [1, 6]
+    - path: corpus/11_Lu_Sturt_2022.pdf
+      sha256: 932d5b83462c6b1a94f4a805195d89e188105d47c708e6afaa379d69aa9fa16d
+      physical_pages: [1, 8]
+  queries:
+    arxiv: '"local affine" AND adjustable robust optimization'
+    semantic_scholar: Lu Sturt linear decision rule sparsity budget uncertainty causal lifting
+compute_budget: {max_colab_cu: 2, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 6, max_lean_targets: 4}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Label each result by its own taxonomy, compare on common instances, and record a failed hypothesis or a necessity proof for each claimed extension.

@@ -1,0 +1,44 @@
+spec_id: tier1_ogu_aro_bridge
+tier: L1
+domain: ogu_aro
+title: One exact state closure and the limits of transfer to two-stage ARO
+model_family:
+  dynamics: "x[t+1] = A x[t] + B u[t] + E w[t]; fixed recourse, box controls and polyhedral terminal constraints."
+  information: "Fix the first block before noise. At r observe x[r], not the disturbance prefix; choose the entire suffix on that observation fibre."
+  uncertainty: Independent continuous boxes across times; the observed deviation ranges over a zonotope.
+  cost: Minimize the worst signed terminal cost, or equivalently maximize guaranteed reward after negating cost.
+central_question:
+  taxonomy: [exact_reformulation]
+  question: Which assumptions give equal feasible epigraph levels for OGU and fixed-recourse ARO, and where does the policy correspondence break?
+  targets:
+    - "F1-F2: map policies in both directions without splitting an observation fibre."
+    - "F3: eliminate independent future uncertainty row by row using attained supports."
+    - "F4: extend vertex actions to a measurable policy on the entire zonotope; LP exactness is not ADR optimality."
+  sweep:
+    coefficient_sets: [a4_printed, a4_reconstructed_decimal]
+    horizon: 120
+    closure_range: {first: 1, last: 119, step: 1}
+    controls: [67, 104]
+  boundary_witnesses: [D1, D2, E-rank1, A-S1]
+certificate_requirement:
+  direction: maximize_reward
+  lower: For each coefficient set and closure r, certify a feasible prefix and state-indexed suffix policy on every observation and future box.
+  upper: Verify a relaxation dual with nonnegative multipliers and an exact correction for residual stationarity on the same control box.
+  epsilon: "1/1000000000"
+  acceptance: "Retain both rational witnesses and [L, U] per point. U-L <= epsilon certifies tolerance, not equality; never pool coefficient sets."
+seed_literature:
+  anchors:
+    - path: corpus/our_papers/A4_Дмитрук_2022.pdf
+      sha256: 4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420
+      physical_pages: [2, 3, 4, 6, 12, 13]
+    - path: corpus/02_BenTal_Goryashko_etal_2004.pdf
+      sha256: 3ff5e8479fac4326cd4369ac01cefc30fd468681fa4a99af846eb05a4db44f3a
+      physical_pages: [3, 4, 5]
+  queries:
+    arxiv: '"adjustable robust" AND "fixed recourse" AND vertices'
+    semantic_scholar: Dmitruk optimal guaranteed control intermediate state measurement exact closure
+compute_budget: {max_colab_cu: 1, max_vertex_gemini_eur_per_day: 2, max_lakatos_iterations: 4, max_lean_targets: 4}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Every r in the declared range is accounted for; infeasibility needs a certificate, not a missing row. Explain all four transfer controls.

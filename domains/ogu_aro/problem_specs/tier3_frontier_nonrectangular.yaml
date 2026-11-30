@@ -1,0 +1,42 @@
+spec_id: tier3_frontier_nonrectangular
+tier: L3
+domain: ogu_aro
+title: Conditional support under shared uncertainty and finite policy menus
+model_family:
+  dynamics: "x[t+1] = A x[t] + B u[t] + E_t theta. A single low-dimensional theta drives the entire horizon."
+  information: Condition future supports on the reachable observation fibre. If selecting a menu policy at closure, use only information then available.
+  uncertainty: Shared budget polytope or SOC ball, contrasted with its product-of-marginals rectangular hull.
+  cost: Minimize worst terminal linear cost subject to robust terminal feasibility.
+central_question:
+  taxonomy: [exact_reformulation, policy_class_exactness]
+  question: For which non-rectangular sets does a tractable information-state reformulation exist, and what does restriction to K causal policies cost?
+  targets:
+    - "P3: test whether a sufficient conditional state recovers an exact recursion; compare with one joint adversary, not independent stagewise maximizers."
+    - "P8/P9: as a separate K-adaptability track, bound the smallest menu meeting tolerance or exhibit indistinguishable histories that force a gap."
+  sweep:
+    shared_parameter_dimension: [1, 2, 3]
+    horizon: [2, 3, 4]
+    menu_size: [1, 2, 4]
+  boundary_witnesses: [D1, E-rank1, T2-xu-burer-soc]
+certificate_requirement:
+  direction: minimize_cost
+  lower: Use the unrestricted optimum or a verified relaxation on the original joint uncertainty set. A worst-case cost on the enlarged rectangular hull is not a lower bound.
+  upper: Check every branch of the selector and every conditional suffix against the original joint constraints for all trajectories.
+  epsilon: "1/20"
+  acceptance: "Record [L, U] for each (T, dimension, K); compare the unrestricted upper bound with a restricted lower bound before declaring a strict menu gap."
+seed_literature:
+  anchors:
+    - path: corpus/intake/2409.12630.pdf
+      sha256: 839e69a9e241e5a15acf141398530b0dbf4bae5fcf6ac64737988731e73433c1
+      physical_pages: [5, 10, 21]
+    - path: corpus/01_BenTal_Nemirovski_1999.pdf
+      sha256: 17034b3d6b9775e2cd144a2200b669598a186050d737006fddc678ad9b5ce105
+      physical_pages: [2, 3]
+  queries:
+    arxiv: '"non-rectangular" AND "robust" AND tractability'
+    semantic_scholar: K-adaptability optimal number of policies shared uncertainty complexity
+compute_budget: {max_colab_cu: 1, max_vertex_gemini_eur_per_day: 1, max_lakatos_iterations: 3, max_lean_targets: 2}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Separate non-rectangular reformulation from finite-menu loss, quantify horizon dependence, and spawn only from a reproducible boundary.
