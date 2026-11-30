@@ -1,14 +1,14 @@
 """Integration tests for domains.ogu_aro.program_a — Program A exact oracles."""
 
 from fractions import Fraction as F
-from importlib.util import find_spec
 from itertools import combinations
 
+from domains.ogu_aro import OguAroDomainAdapter
 from engine.certificates import verify_certificate
 
 
 def test_memory_packing_matches_controller():
-    assert find_spec('domains.ogu_aro.program_a') is not None, 'Program A exact oracles not registered'
+    assert 'P1-memory-merge-loss' in {w['id'] for w in OguAroDomainAdapter().list_graveyard_witnesses()}
     from domains.ogu_aro.program_a.memory_tradeoff import MemoryProblem
     for t in (2, 3, 5, 10):
         p = MemoryProblem(t, F(2, 3), F(1, 5))
@@ -23,7 +23,7 @@ def test_memory_packing_matches_controller():
 
 
 def test_global_certificate_and_pruning():
-    assert find_spec('domains.ogu_aro.program_a') is not None, 'Program A exact oracles not registered'
+    assert 'AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation' in OguAroDomainAdapter().list_verified_lean_decls()
     from domains.ogu_aro.program_a.certified_scheduler import ScheduleProblem, optimize
     weights = (F(1, 2), F(3), F(3, 4), F(2), F(1, 10))
     problem = ScheduleProblem((weights,))
