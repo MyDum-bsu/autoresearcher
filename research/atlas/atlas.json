@@ -1187,6 +1187,118 @@
         "corpus/03_Chen_Zhang_2009.pdf",
         "corpus/24_Georghiou_Tsoukalas_Wiesemann_2025.pdf"
       ]
+    },
+    {
+      "id": "thm-g1-reachable-reconstruction",
+      "kind": "theorem",
+      "status": "lean_proved",
+      "domain": "generalizations",
+      "title_en": "Reachable-history reconstruction and recursive information states",
+      "title_ru": "Реконструкция достижимой истории и рекурсивные информационные состояния",
+      "statement_en": "For every stage count, a measurable decoder on reachable trajectories translates each history policy to Markov feedback preserving all terminal levels. In a statistic-factored game, one shared policy per stage and statistic realizes the perfect-recall epigraph.",
+      "statement_ru": "Для любого числа этапов измеримый декодер на достижимых траекториях переводит каждую политику по истории в марковскую обратную связь с сохранением всех терминальных уровней. Когда допустимые действия, будущие наблюдения и терминальные ограничения зависят только от статистики, политика по этой статистике достигает того же эпиграфа, что и политика с полной памятью.",
+      "formalized_scope": {
+        "proved_in_lean": "Measurable reconstruction in G1, deterministic Bellman compression, and a half-separation lower bound for merged targets.",
+        "not_proved_in_lean": "Injectivity is not necessary on payoff-irrelevant histories. The quantization rate for the persistent interval is a separate rational oracle."
+      },
+      "lean_decls": [
+        {
+          "decl": "AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective",
+          "file": "verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean",
+          "lean_signature": "theorem multistage_markov_eq_history_of_injective (D : Data) {k : ℕ} (len : Fin (k + 1) → ℕ) (Ω : Set (MultiNoise D len)) (reconstruct : ∀ P : HistoryStatePolicy D len, ∃ d : (j : Fin k) → Vec D.n → (Fin j.succ.val → Vec D.n), (∀ j, Measurable (d j)) ∧ ∀ j w, w ∈ Ω → d j ((histPrefix D P w j.succ) (Fin.last j.val)) = histPrefix D P w j.succ) : multistageMarkovLevels D len Ω = multistageHistoryLevels D len Ω :="
+        },
+        {
+          "decl": "AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history",
+          "file": "verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean",
+          "lean_signature": "theorem info_state_sufficiency_eq_history (allowed : ℕ → Z → U → Prop) (possible : ℕ → Z → U → Y → Prop) (step : ℕ → Z → U → Y → Z) (terminal : ℝ → Z → Prop) (n : ℕ) (initial : Z) : {eta | ∃ pi, CompressedWin allowed possible step terminal pi eta n initial} = {eta | HistoryWin allowed possible step terminal eta n initial} :="
+        },
+        {
+          "decl": "AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss",
+          "file": "verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean",
+          "lean_signature": "theorem merged_targets_force_loss {H Z : Type*} (z : H → Z) (target : H → ℝ) (a b : H) (same : z a = z b) (pi : Z → ℝ) : |target a - target b| ≤ 2 * max |target a - pi (z a)| |target b - pi (z b)| :="
+        }
+      ],
+      "oracles": [
+        "domains/ogu_aro/program_a/memory_tradeoff.py"
+      ],
+      "guides": [
+        "domains/ogu_aro/program_a/README.md"
+      ],
+      "sources": [
+        "verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean",
+        "corpus/extra/dvm-2024.pdf"
+      ]
+    },
+    {
+      "id": "thm-o4-additive-radius",
+      "kind": "theorem",
+      "status": "lean_proved",
+      "domain": "closure_scheduling",
+      "title_en": "Product minima and concave responses to additive revelation",
+      "title_ru": "Сумма независимых минимумов и вогнутый отклик на раскрытие информации",
+      "statement_en": "Independent attained block minima compose on the product and give modular savings. A concave response to a nonnegative additive radius has diminishing increments. A single-peaked impulse weight and increasing response give interval sublevels for one-date cost.",
+      "statement_ru": "На прямом произведении независимых блоков минимум суммарных затрат равен сумме блочных минимумов, а выигрыш от наблюдений модулярен. Вогнутый отклик на неотрицательный аддитивный радиус имеет убывающие приращения. Одновершинный импульсный вес и возрастающий отклик дают интервальные субуровни стоимости одной даты.",
+      "formalized_scope": {
+        "proved_in_lean": "Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon.",
+        "not_proved_in_lean": "Not submodularity for arbitrary coupled dynamics, or a formalized greedy algorithm. The branch-and-bound certificates are checked separately."
+      },
+      "lean_decls": [
+        {
+          "decl": "AroProofs.BridgeO4SubmodularSubclass.separable_epigraph",
+          "file": "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+          "lean_signature": "theorem separable_epigraph {ι : Type*} [Fintype ι] [DecidableEq ι] (A : ι → Type*) (c : ∀ i, Bool → A i → ℝ) (opt : ∀ i, Bool → ℝ) (hopt : ∀ i b a, opt i b ≤ c i b a) (hattain : ∀ i b, ∃ a, c i b a = opt i b) (R : Finset ι) : {e : ℝ | ∃ a : ∀ i, A i, (∑ i, if i ∈ R then c i true (a i) else c i false (a i)) ≤ e} = {e : ℝ | (∑ i, if i ∈ R then opt i true else opt i false) ≤ e} :="
+        },
+        {
+          "decl": "AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular",
+          "file": "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+          "lean_signature": "theorem separable_gain_modular {ι : Type*} [Fintype ι] [DecidableEq ι] (opt : ∀ i, Bool → ℝ) (R₁ R₂ : Finset ι) : (∑ i, if i ∈ R₁ then opt i true else opt i false) + (∑ i, if i ∈ R₂ then opt i true else opt i false) = (∑ i, if i ∈ R₁ ∪ R₂ then opt i true else opt i false) + (∑ i, if i ∈ R₁ ∩ R₂ then opt i true else opt i false) :="
+        },
+        {
+          "decl": "AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation",
+          "file": "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+          "lean_signature": "theorem diminishing_returns_of_nested_revelation {ι : Type*} [DecidableEq ι] (w : ι → ℝ) (hw : ∀ i, 0 ≤ w i) (f : ℝ → ℝ) (hconc : ConcaveOn ℝ (Set.Ici 0) f) {s t : Finset ι} (hst : s ⊆ t) {i : ι} (hit : i ∉ t) : f (radius w (insert i t)) - f (radius w t) ≤ f (radius w (insert i s)) - f (radius w s) :="
+        },
+        {
+          "decl": "AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular",
+          "file": "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+          "lean_signature": "theorem nested_gain_submodular {ι : Type*} [DecidableEq ι] (w : ι → ℝ) (hw : ∀ i, 0 ≤ w i) (f : ℝ → ℝ) (hconc : ConcaveOn ℝ (Set.Ici 0) f) (s t : Finset ι) : f (radius w (s ∪ t)) + f (radius w (s ∩ t)) ≤ f (radius w s) + f (radius w t) :="
+        },
+        {
+          "decl": "AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex",
+          "file": "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+          "lean_signature": "theorem single_closure_quasiconvex {n : ℕ} (w : Fin n → ℝ) (hw : ∀ i, 0 ≤ w i) (p : Fin n) (hup : MonotoneOn w (Set.Iic p)) (hdown : AntitoneOn w (Set.Ici p)) (f : ℝ → ℝ) (hf : MonotoneOn f (Set.Ici 0)) (C : ℝ) {i j k : Fin n} (hij : i ≤ j) (hjk : j ≤ k) : C - f (w j) ≤ max (C - f (w i)) (C - f (w k)) :="
+        }
+      ],
+      "oracles": [
+        "domains/ogu_aro/program_a/sweep.py"
+      ],
+      "guides": [
+        "domains/ogu_aro/program_a/README.md"
+      ],
+      "sources": [
+        "verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean",
+        "verification/lean/AroProofs/BridgeO4Scheduling.lean"
+      ]
+    },
+    {
+      "id": "P1-memory-merge-loss",
+      "kind": "counterexample",
+      "status": "falsified",
+      "domain": "counterexamples",
+      "title_en": "Erasing a persistent sign before terminal control",
+      "title_ru": "Стирание устойчивого знака перед терминальным управлением",
+      "statement_en": "Two distinct initial readings merge to zero. A common terminal action costs at least one while a one-bit history controller attains zero.",
+      "statement_ru": "Два различных начальных показания сливаются в нуль. Общее терминальное действие стоит не менее единицы, тогда как контроллер с одним битом истории достигает нуля.",
+      "lean_decls": [],
+      "oracles": [
+        "research/counterexamples/P1-memory-merge-loss/checks/check_merge.py"
+      ],
+      "guides": [
+        "research/counterexamples/P1-memory-merge-loss/derivation.md"
+      ],
+      "sources": [
+        "research/counterexamples/P1-memory-merge-loss/results.json"
+      ]
     }
   ],
   "edges": [
@@ -1489,6 +1601,21 @@
       "source": "thm-o1-adr-simplex-1d-2d",
       "target": "conj-o1-adr-exactness-char",
       "relation": "special_case_of"
+    },
+    {
+      "source": "thm-g1-reachable-reconstruction",
+      "target": "thm-g1-multistage-bridge",
+      "relation": "depends_on"
+    },
+    {
+      "source": "thm-o4-additive-radius",
+      "target": "conj-o4-closure-scheduling",
+      "relation": "special_case_of"
+    },
+    {
+      "source": "P1-memory-merge-loss",
+      "target": "thm-g1-reachable-reconstruction",
+      "relation": "related_gap"
     }
   ]
 }

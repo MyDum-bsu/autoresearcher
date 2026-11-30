@@ -5,9 +5,9 @@
 
 ## Summary
 
-- **Blueprint nodes:** 37 (60 directed edges)
-- **Lean 4 kernel-proved nodes:** 16 (55 live-audited declarations)
-- **Status breakdown:** `falsified`=8, `lean_proved`=16, `open`=5, `oracle_verified`=8
+- **Blueprint nodes:** 40 (63 directed edges)
+- **Lean 4 kernel-proved nodes:** 18 (63 live-audited declarations)
+- **Status breakdown:** `falsified`=9, `lean_proved`=18, `open`=5, `oracle_verified`=8
 
 ## Formal Dependency Graph (Lean Core + Open Formalization Frontier)
 
@@ -34,6 +34,8 @@ flowchart LR
     thm_o4_single_closure_value["thm-o4-single-closure-value [PROVED]"]
     thm_g1_multistage_bridge["thm-g1-multistage-bridge [PROVED]"]
     thm_o1_adr_simplex_1d_2d["thm-o1-adr-simplex-1d-2d [PROVED]"]
+    thm_g1_reachable_reconstruction["thm-g1-reachable-reconstruction [PROVED]"]
+    thm_o4_additive_radius["thm-o4-additive-radius [PROVED]"]
     def_ogu_system --> def_exogenous_deviation
     def_exogenous_deviation --> def_borel_policies
     def_ogu_system --> def_future_support
@@ -60,6 +62,8 @@ flowchart LR
     conj_f4_vertex_lp_selector --> thm_o1_adr_simplex_1d_2d
     conj_o1_adr_exactness_char --> thm_o1_adr_simplex_1d_2d
     thm_p3_1d_adr_exactness --> thm_o1_adr_simplex_1d_2d
+    thm_g1_multistage_bridge --> thm_g1_reachable_reconstruction
+    conj_o4_closure_scheduling --> thm_o4_additive_radius
 ```
 
 ## Lean 4 Proved Declarations & Formalized Scope
@@ -121,6 +125,14 @@ flowchart LR
 | `thm-o1-adr-simplex-1d-2d` | `AroProofs.BridgeO1ADRExactness.bridge_adr_subset_aro_and_source` | `verification/lean/AroProofs/BridgeO1ADRExactness.lean` | General fixed-recourse inclusion, d-simplex ADR exactness, barycentric-syzygy coupling, T3 gap (1 vs >= 3), universal 1D BridgeFormalV2 ADR exactness, and concrete 2D strict gap witness 6 vs >= 8 (7 theorems). |
 | `thm-o1-adr-simplex-1d-2d` | `AroProofs.BridgeO1ADRExactness.bridge_adr_exact_1d` | `verification/lean/AroProofs/BridgeO1ADRExactness.lean` | General fixed-recourse inclusion, d-simplex ADR exactness, barycentric-syzygy coupling, T3 gap (1 vs >= 3), universal 1D BridgeFormalV2 ADR exactness, and concrete 2D strict gap witness 6 vs >= 8 (7 theorems). |
 | `thm-o1-adr-simplex-1d-2d` | `AroProofs.BridgeO1ADRExactness.exists_bridge_2d_strict_adr_gap` | `verification/lean/AroProofs/BridgeO1ADRExactness.lean` | General fixed-recourse inclusion, d-simplex ADR exactness, barycentric-syzygy coupling, T3 gap (1 vs >= 3), universal 1D BridgeFormalV2 ADR exactness, and concrete 2D strict gap witness 6 vs >= 8 (7 theorems). |
+| `thm-g1-reachable-reconstruction` | `AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective` | `verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean` | Measurable reconstruction in G1, deterministic Bellman compression, and a half-separation lower bound for merged targets. |
+| `thm-g1-reachable-reconstruction` | `AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history` | `verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean` | Measurable reconstruction in G1, deterministic Bellman compression, and a half-separation lower bound for merged targets. |
+| `thm-g1-reachable-reconstruction` | `AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss` | `verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean` | Measurable reconstruction in G1, deterministic Bellman compression, and a half-separation lower bound for merged targets. |
+| `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.separable_epigraph` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
+| `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
+| `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
+| `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
+| `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
 
 ## Open Formalization Targets (Stage 2 -> Stage 3 Queue)
 

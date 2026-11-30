@@ -11,6 +11,8 @@ import AroProofs.BridgeO8QuantifierGap
 import AroProofs.BridgeO4Scheduling
 import AroProofs.BridgeO1FullRankRecourse
 import AroProofs.BridgeO2LiftedADR
+import AroProofs.BridgeG1MarkovSufficiency
+import AroProofs.BridgeO4SubmodularSubclass
 
 -- BridgeFormalV2 F1/F2 (10 targets)
 #print axioms BridgeFormalV2.Proofs.nonempty_blocks
@@ -121,3 +123,15 @@ import AroProofs.BridgeO2LiftedADR
 #print axioms AroProofs.BridgeO2LiftedADR.exists_bridge_2d_separable_strict_gap
 #print axioms AroProofs.BridgeO2LiftedADR.diagonal_lifted_adr_exact_on_box2d
 #print axioms AroProofs.BridgeO2LiftedADR.bridge_diagonal_lifted_adr_exact_2d_box
+
+-- Program A G1 (partial): Markov Sufficiency via Measurable Reconstruction, Information-State Compression & Merge-Loss Necessity (3 targets)
+#print axioms AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective
+#print axioms AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history
+#print axioms AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss
+
+-- Program A O4: Submodular Subclass — Disjoint-Support Modularity, Concave Weighted-Radius Diminishing Returns & Single-Closure Quasiconvexity (5 targets)
+#print axioms AroProofs.BridgeO4SubmodularSubclass.separable_epigraph
+#print axioms AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular
+#print axioms AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation
+#print axioms AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular
+#print axioms AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex

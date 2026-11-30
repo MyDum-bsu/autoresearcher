@@ -187,6 +187,18 @@ BUILTIN_WITNESSES: tuple[tuple[str, str, tuple, tuple], ...] = (
         (),
     ),
     (
+        "P1-memory-merge-loss",
+        "Current-state merging always preserves the history value for a hidden persistent parameter.",
+        (
+            (
+                ("current-state merging", "current state merging"),
+                ("persistent parameter",),
+                ("always preserves",),
+            ),
+        ),
+        (("measurable reachable decoder", "injective on reachable histories"),),
+    ),
+    (
         "O1-fullrank-shear-gap",
         "H-O1-1: invertible recourse and coordinate terminal bounds suffice "
         "for ADR exactness.",
@@ -475,7 +487,7 @@ class GraveyardBank:
     ) -> None:
         """Register a dynamic counterexample witness.
 
-        Raises ValueError on any duplicate/existing id: the 12 builtin
+        Raises ValueError on any duplicate/existing id: the builtin
         witnesses and previously registered witnesses are immutable and never
         overwritten.
         """

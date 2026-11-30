@@ -1,0 +1,39 @@
+{
+  "spec_id": "tier2a_closure_scheduling",
+  "baseSha": "7618e5077757f6470d80311e566bd2128adbcb22",
+  "test_first": {
+    "type": "test-first",
+    "redSha": "07aa465662ac270a7dc5331f6f996fc09811b2af",
+    "testDiff": "c351069516d62b940fef74079f3955f70b5ac9d3aafb549e4ac854b8bc59e495",
+    "testDiffRecipe": "git diff <baseSha> <redSha> | sha256sum",
+    "redExitCode": 1,
+    "failureReasonDigest": "8c1f0370eaa01ca75916bfcccd5aa7f1ee28ac423e0496f7dcc95dace6b61bb4",
+    "failureReason": "Four assertion failures: the memory witness and inventoried theorems are absent from the domain adapter and engine memory.",
+    "touchesProdCode": false
+  },
+  "preproof": {
+    "existing_witness_count": 12,
+    "t1_t7_passed": 7,
+    "python_assertion_modes_byte_identical": true,
+    "candidate_probes": {
+      "merged_signs_common_action_lp": "1",
+      "history_signs_policy_cost": "0",
+      "capped_radius_comparisons": 1296,
+      "capped_radius_violations": 0
+    }
+  },
+  "exact_oracles": {
+    "scheduling_all_binary_2_by_3_row_matrices_all_budgets": 256,
+    "scheduling_counterexamples_to_certificate": 0,
+    "memory_endpoint_checks": {
+      "T": [1, 2, 3, 10],
+      "radius": ["0", "1/7", "2"],
+      "disturbance": ["0", "1/5"],
+      "bits": [0, 1, 2, 3, 4, 5],
+      "instances": 144,
+      "counterexamples_to_certificate": 0
+    },
+    "phase_csv_rows": 24,
+    "phase_csv_sha256": "b70243fbbfda6ef7c6e1f4c01b1463bebcfcdf5be87972492dfaaff0cc358aa1"
+  }
+}

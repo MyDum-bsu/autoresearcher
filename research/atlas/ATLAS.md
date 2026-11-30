@@ -7,14 +7,14 @@
 
 | Метрика | Значение |
 |---|---|
-| Всего узлов в графе | **37** |
-| Направленных связей (DAG) | **60** |
-| Доказано в Lean 4 (`lean_proved`) | **16 узлов (55 живых деклараций)** |
+| Всего узлов в графе | **40** |
+| Направленных связей (DAG) | **63** |
+| Доказано в Lean 4 (`lean_proved`) | **18 узлов (63 живых деклараций)** |
 | Проверено точными оракулами (`oracle_verified`) | **8** |
-| Контрпримеры / границы (`falsified`) | **8** |
+| Контрпримеры / границы (`falsified`) | **9** |
 | Открытые гипотезы и цели обобщения (`open`) | **5** |
 
-Распределение по типам узлов: Предпосылка (`axiom_assumption`): **1**, Контрпример (`counterexample`): **9**, Определение (`definition`): **4**, Цель обобщения (`generalization_target`): **2**, Лемма (`lemma`): **3**, Открытая гипотеза (`open_conjecture`): **4**, Теорема (`theorem`): **14**.
+Распределение по типам узлов: Предпосылка (`axiom_assumption`): **1**, Контрпример (`counterexample`): **10**, Определение (`definition`): **4**, Цель обобщения (`generalization_target`): **2**, Лемма (`lemma`): **3**, Открытая гипотеза (`open_conjecture`): **4**, Теорема (`theorem`): **16**.
 
 ## 2. Граф зависимостей и исследовательской границы (Mermaid DAG)
 
@@ -57,6 +57,9 @@ flowchart TD
     thm_o4_single_closure_value["thm-o4-single-closure-value (lean_proved)"]
     thm_g1_multistage_bridge["thm-g1-multistage-bridge (lean_proved)"]
     thm_o1_adr_simplex_1d_2d["thm-o1-adr-simplex-1d-2d (lean_proved)"]
+    thm_g1_reachable_reconstruction["thm-g1-reachable-reconstruction (lean_proved)"]
+    thm_o4_additive_radius["thm-o4-additive-radius (lean_proved)"]
+    P1_memory_merge_loss["P1-memory-merge-loss (falsified)"]
     def_exogenous_deviation -->|depends_on| def_ogu_system
     def_exogenous_deviation -->|depends_on| ax_fixed_recourse_box
     def_borel_policies -->|depends_on| def_exogenous_deviation
@@ -117,6 +120,9 @@ flowchart TD
     thm_o1_adr_simplex_1d_2d ==>|generalizes| thm_p3_1d_adr_exactness
     thm_o1_adr_simplex_1d_2d -->|depends_on| conj_f4_vertex_lp_selector
     thm_o1_adr_simplex_1d_2d -->|special_case_of| conj_o1_adr_exactness_char
+    thm_g1_reachable_reconstruction -->|depends_on| thm_g1_multistage_bridge
+    thm_o4_additive_radius -->|special_case_of| conj_o4_closure_scheduling
+    P1_memory_merge_loss -.->|related_gap| thm_g1_reachable_reconstruction
 ```
 
 ## 3. Карта узлов по доменам
@@ -164,6 +170,7 @@ flowchart TD
 | `conj-o4-closure-scheduling` | Открытая гипотеза | Открытая гипотеза / цель | O4: Критерий строгой ценности измерения и выбор оптимального расписания замыканий R | Оракул: `verification/oracles/m0/pilot/checkers/finite_bellman.py`, `research/claims/wave5-support-bound/verification/check.py` |
 | `conj-o8-quantifier-gap` | Открытая гипотеза | Открытая гипотеза / цель | O8: Зазор порядка квантификаторов minimax против maximin (V(R) - V_mm) | Оракул: `research/counterexamples/O8-sion-gap/checks/check_o8_gap.py`, `verification/oracles/exact_lp.py`, `verification/oracles/m0/pilot/checkers/finite_bellman.py` |
 | `thm-o4-single-closure-value` | Теорема | Доказано в Lean 4 | O4 (одно замыкание): критерий строгого выигрыша от измерения и машинный свидетель разрыва 4 > 2 | Lean 4: `AroProofs.BridgeO4ClosureValue.openLoop_subset_aro`, `AroProofs.BridgeO4ClosureValue.openLoop_subset_source`, `AroProofs.BridgeO4ClosureValue.zero_gain_of_unconstrained_terminal`, `AroProofs.BridgeO4ClosureValue.zero_gain_of_prefix_in_terminal_kernel`, `AroProofs.BridgeO4ClosureValue.openLoop_eq_shared_corner_lp`, `AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation`, `AroProofs.BridgeO4ClosureValue.exists_strict_value_of_measurement_gap`; Оракул: `verification/falsifiers/run01/falsify_o4.py` |
+| `thm-o4-additive-radius` | Теорема | Доказано в Lean 4 | Сумма независимых минимумов и вогнутый отклик на раскрытие информации | Lean 4: `AroProofs.BridgeO4SubmodularSubclass.separable_epigraph`, `AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular`, `AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation`, `AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular`, `AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex`; Оракул: `domains/ogu_aro/program_a/sweep.py` |
 
 ### Границы и контрпримеры (D1-D2, E, A-S1, T2-T5)
 
@@ -178,6 +185,7 @@ flowchart TD
 | `ce-t4-gtw25-cond-b` | Контрпример | Опровергнуто / контрпример | Контрпример T4: нарушение условия (B) теоремы GTW25 (3/2 против 5/4) | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `ce-t5-beg18-separating` | Контрпример | Опровергнуто / контрпример | Контрпример T5: разделяющее семейство BEG18 (m=900, зазор Omega(sqrt(m))) | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `ce-o8-sion-gap` | Контрпример | Опровергнуто / контрпример | Контрпример O8: строгий зазор порядка квантификаторов V({1})=2 > 0=V_mm на 1D-системе | Оракул: `research/counterexamples/O8-sion-gap/checks/check_o8_gap.py` |
+| `P1-memory-merge-loss` | Контрпример | Опровергнуто / контрпример | Стирание устойчивого знака перед терминальным управлением | Оракул: `research/counterexamples/P1-memory-merge-loss/checks/check_merge.py` |
 
 ### Естественные обобщения (G1-G2)
 
@@ -187,6 +195,7 @@ flowchart TD
 | `gen-nonbox-conic-uncertainty` | Цель обобщения | Открытая гипотеза / цель | G2: Обобщение сужения F3 на произвольные компактные выпуклые и конические множества W_t | Оракул: `verification/falsifiers/battery_t1_t7.py`, `verification/falsifiers/sympy_counterexample_template.py` |
 | `thm-g2-conic-support` | Теорема | Доказано в Lean 4 | G2 (прямое сужение): точное исключение будущего шума на компактных и конических W_t и неполиэдральность 2D-круга | Lean 4: `AroProofs.BridgeG2ConicSupport.general_attained_support`, `AroProofs.BridgeG2ConicSupport.general_robust_row`, `AroProofs.BridgeG2ConicSupport.general_exact_tightening`, `AroProofs.BridgeG2ConicSupport.box_support_eq_f3`, `AroProofs.BridgeG2ConicSupport.l1_cross_polytope_support`, `AroProofs.BridgeG2ConicSupport.l2_soc_ball_support`, `AroProofs.BridgeG2ConicSupport.l2_ball_not_finset_conv_2d`; Оракул: `verification/falsifiers/run01/falsify_g2.py` |
 | `thm-g1-multistage-bridge` | Теорема | Доказано в Lean 4 | G1 (многоэтапный мост): эквивалентность ОГУ <-> многоэтапная ARO для любого k и строгое разделение Markov vs History | Lean 4: `AroProofs.BridgeG1Multistage.multistage_stage_split`, `AroProofs.BridgeG1Multistage.multistage_forward_policy`, `AroProofs.BridgeG1Multistage.multistage_reverse_policy`, `AroProofs.BridgeG1Multistage.multistage_history_epigraph_eq_aro`, `AroProofs.BridgeG1Multistage.multistage_markov_subset_history`, `AroProofs.BridgeG1Multistage.exists_markov_strictly_weaker_than_history_k2`; Оракул: `verification/falsifiers/run01/falsify_g1.py` |
+| `thm-g1-reachable-reconstruction` | Теорема | Доказано в Lean 4 | Реконструкция достижимой истории и рекурсивные информационные состояния | Lean 4: `AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective`, `AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history`, `AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss`; Оракул: `domains/ogu_aro/program_a/memory_tradeoff.py` |
 
 ## 4. Открытые гипотезы и цели обобщения (операционные критерии фальсификации)
 

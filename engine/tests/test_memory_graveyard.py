@@ -331,3 +331,11 @@ def test_registry_mismatch_raises(tmp_path: pathlib.Path) -> None:
     )
     with pytest.raises(ValueError, match="graveyard_registry_mismatch"):
         GraveyardBank(repo_root=tmp_path)
+
+
+def test_reconstruction_excludes_memory_merge_witness(bank: GraveyardBank) -> None:
+    witness = "P1-memory-merge-loss"
+    text = _registry_texts()[witness]
+    assert witness in bank.screen_conjecture(text).witness_ids
+    restricted = {"statement": text, "assumptions": ["injective on reachable histories"]}
+    assert witness not in bank.screen_conjecture(restricted).witness_ids

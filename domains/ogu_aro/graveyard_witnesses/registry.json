@@ -79,6 +79,12 @@
       "refuted_hypothesis": "Fixed nonnegative covering recourse implies affine optimality on the BEG separating family.",
       "minimal_dimensions": {"uncertainty": 900, "symmetric_lp_variables": 5},
       "checks": [{"module": "verification.falsifiers.battery_t1_t7", "function": "run_t5"}]
+    },
+    {
+      "id": "P1-memory-merge-loss",
+      "refuted_hypothesis": "Current-state merging always preserves the history value for a hidden persistent parameter.",
+      "minimal_dimensions": {"parameter": 1, "control": 1, "horizon": 1, "histories": 2},
+      "checks": [{"script": "research/counterexamples/P1-memory-merge-loss/checks/check_merge.py", "args": []}]
     }
   ]
 }
