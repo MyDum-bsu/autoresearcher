@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""Semantic Index for the Mathematical Atlas (`research/atlas/atlas.json`) with Vertex Embeddings.
+"""Semantic Index for the Mathematical Atlas (`research/atlas/atlas.json`).
 
-Supports two backends:
+Supports three backends:
   1. `offline_tfidf` (default): 100% offline, deterministic word + character n-gram TF-IDF
      cosine similarity index with zero external dependencies or network calls.
-  2. `vertex` (explicit `--live` flag required): calls Google Cloud Vertex AI Embeddings API
-     (`text-embedding-005` or `gemini-embedding-001`) using Application Default Credentials
-     (`gcloud auth application-default print-access-token` or `VERTEX_ACCESS_TOKEN`), with an
-     explicit hard USD budget ceiling (`--max-usd`, default $0.05) and persistent JSON cache
-     keyed by `atlas_sha256 + backend + model`.
+  2. `gemini` (explicit `--live` opt-in): direct Gemini API `batchEmbedContents` using
+     `gemini-embedding-2` (3072 dimensions, up to 100 texts/call) through `GEMINI_API_KEY`.
+     If no key is available, the fail-closed fallback is Vertex `gemini-embedding-2-preview`
+     in `us-central1` through the google-genai SDK when explicitly allowed.
+  3. `vertex` (explicit `--live` opt-in): legacy Vertex AI Embeddings API using ADC; only
+     `gemini-embedding-2-preview`, `gemini-embedding-001`, and `text-embedding-005` are in
+     the explicit allowlist. Legacy models are never the default.
+
+Live modes use a hard cumulative USD budget ceiling (`--max-usd`, default $0.05) and a
+persistent JSON cache keyed by `atlas_sha256 + backend + active embedding model`.
 
 CLI:
-  python3 -m research.atlas.semantic_index build [--live --model text-embedding-005 --max-usd 0.05]
+  python3 -m research.atlas.semantic_index build [--live --model gemini-embedding-2 --max-usd 0.05]
   python3 -m research.atlas.semantic_index search --query "..." --top-k 5
   python3 -m research.atlas.semantic_index check-duplicate --title "..." --statement "..."
 """
@@ -38,16 +43,40 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 ATLAS_JSON_DEFAULT = REPO_ROOT / "research" / "atlas" / "atlas.json"
 DEFAULT_CACHE_PATH = REPO_ROOT / "tmp" / "atlas-semantic-index.json"
 
-VERTEX_MODELS: tuple[str, ...] = ("text-embedding-005", "gemini-embedding-001")
-# Official Vertex AI Text Embeddings API per-request instance limits.
-VERTEX_MAX_BATCH_SIZE: dict[str, int] = {
-    "text-embedding-005": 5,
+DEFAULT_EMBEDDING_MODEL = "gemini-embedding-2"
+DEFAULT_VERTEX_EMBEDDING_MODEL = "gemini-embedding-2-preview"
+GEMINI_API_MODELS: tuple[str, ...] = ("gemini-embedding-2", "gemini-embedding-001")
+VERTEX_MODELS: tuple[str, ...] = (
+    "gemini-embedding-2-preview",
+    "gemini-embedding-001",
+    "text-embedding-005",
+)
+EMBEDDING_MODELS: tuple[str, ...] = tuple(dict.fromkeys((*GEMINI_API_MODELS, *VERTEX_MODELS)))
+EMBEDDING_DIMENSIONS: dict[str, int] = {
+    "gemini-embedding-2": 3072,
+    "gemini-embedding-2-preview": 3072,
+    "gemini-embedding-001": 3072,
+    "text-embedding-005": 768,
+}
+# Official API batch limits; gemini-embedding-2 supports batchEmbedContents up to 100 texts.
+GEMINI_API_MAX_BATCH_SIZE: dict[str, int] = {
+    "gemini-embedding-2": 100,
     "gemini-embedding-001": 1,
 }
-# Conservative USD per 1,000 characters/units estimate for Vertex AI text embeddings.
-VERTEX_USD_PER_1K_CHARS: dict[str, float] = {
-    "text-embedding-005": 0.000025,
+VERTEX_MAX_BATCH_SIZE: dict[str, int] = {
+    "gemini-embedding-2-preview": 100,
+    "gemini-embedding-001": 1,
+    "text-embedding-005": 5,
+}
+# Conservative USD per 1,000 characters/units estimate for embedding APIs.
+GEMINI_API_USD_PER_1K_CHARS: dict[str, float] = {
+    "gemini-embedding-2": 0.00015,
     "gemini-embedding-001": 0.00015,
+}
+VERTEX_USD_PER_1K_CHARS: dict[str, float] = {
+    "gemini-embedding-2-preview": 0.00015,
+    "gemini-embedding-001": 0.00015,
+    "text-embedding-005": 0.000025,
 }
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -142,6 +171,24 @@ def estimate_vertex_usd(texts: list[str], model: str) -> float:
     return (total_chars / 1000.0) * rate
 
 
+def estimate_gemini_api_usd(texts: list[str], model: str) -> float:
+    """Estimate exact unrounded Gemini API embedding cost in USD."""
+    if model not in GEMINI_API_USD_PER_1K_CHARS:
+        raise SemanticIndexError(f"Unsupported Gemini API embedding model: {model!r}")
+    total_chars = sum(len(t) for t in texts)
+    return (total_chars / 1000.0) * GEMINI_API_USD_PER_1K_CHARS[model]
+
+
+def validate_embedding_dimension(values: list[float], model: str) -> list[float]:
+    """Fail closed when an embedding response has the wrong dimensionality."""
+    expected = EMBEDDING_DIMENSIONS.get(model)
+    if expected is not None and model in {"gemini-embedding-2", "gemini-embedding-2-preview"} and len(values) != expected:
+        raise SemanticIndexError(
+            f"Embedding dimension mismatch for {model}: {len(values)} != {expected}"
+        )
+    return values
+
+
 def _get_adc_access_token() -> str:
     env_tok = os.environ.get("VERTEX_ACCESS_TOKEN", "").strip()
     if env_tok:
@@ -228,7 +275,7 @@ def _call_vertex_embeddings(
                 )
             for p in preds:
                 vals = p["embeddings"]["values"]
-                vectors.append([float(x) for x in vals])
+                vectors.append(validate_embedding_dimension([float(x) for x in vals], model))
         return vectors
 
     token = _get_adc_access_token()
@@ -259,7 +306,161 @@ def _call_vertex_embeddings(
             )
         for p in preds:
             vals = p["embeddings"]["values"]
-            vectors.append([float(x) for x in vals])
+            vectors.append(validate_embedding_dimension([float(x) for x in vals], model))
+    return vectors
+
+
+def _call_gemini_api_embeddings(
+    texts: list[str],
+    *,
+    model: str,
+    max_usd: float,
+    task_type: str = "RETRIEVAL_DOCUMENT",
+    http_requester: Any = None,
+    api_key: str | None = None,
+) -> list[list[float]]:
+    """Call Gemini API ``batchEmbedContents`` with batches of at most 100 texts."""
+    if model not in GEMINI_API_MODELS:
+        raise SemanticIndexError(f"Unsupported Gemini API model {model!r}; expected {GEMINI_API_MODELS}")
+    if (
+        not isinstance(max_usd, (int, float))
+        or isinstance(max_usd, bool)
+        or not math.isfinite(max_usd)
+        or max_usd <= 0
+    ):
+        raise SemanticBudgetError(f"max_usd must be finite and > 0, got {max_usd!r}")
+    est_usd = estimate_gemini_api_usd(texts, model)
+    if est_usd > max_usd:
+        raise SemanticBudgetError(
+            f"Estimated Gemini API Embeddings cost (${est_usd:.6f}) exceeds --max-usd (${max_usd:.6f})"
+        )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
+    batch_size = GEMINI_API_MAX_BATCH_SIZE[model]
+    vectors: list[list[float]] = []
+
+    def parse_response(data: dict[str, Any], expected_count: int) -> None:
+        embeddings = data.get("embeddings", [])
+        if len(embeddings) != expected_count:
+            raise SemanticIndexError(
+                f"Gemini API embedding count mismatch: {len(embeddings)} != {expected_count}"
+            )
+        for item in embeddings:
+            vals = item.get("values") if isinstance(item, dict) else None
+            if not isinstance(vals, list):
+                raise SemanticIndexError("Gemini API embedding item lacks values")
+            vectors.append(validate_embedding_dimension([float(x) for x in vals], model))
+
+    if http_requester is not None:
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i : i + batch_size]
+            body = {
+                "requests": [
+                    {
+                        "model": f"models/{model}",
+                        "content": {"parts": [{"text": text}]},
+                        "taskType": task_type,
+                    }
+                    for text in batch
+                ]
+            }
+            parse_response(http_requester(url, body), len(batch))
+        return vectors
+
+    key = (api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
+    if not key:
+        raise SemanticIndexError("GEMINI_API_KEY missing; Gemini API embedding is fail-closed")
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        payload = json.dumps(
+            {
+                "requests": [
+                    {
+                        "model": f"models/{model}",
+                        "content": {"parts": [{"text": text}]},
+                        "taskType": task_type,
+                    }
+                    for text in batch
+                ]
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "x-goog-api-key": key,
+                "Content-Type": "application/json; charset=utf-8",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as exc:
+            raise SemanticIndexError(f"Gemini API Embeddings HTTP error: {exc}") from exc
+        parse_response(data, len(batch))
+    return vectors
+
+
+def _extract_genai_embedding_values(response: Any, expected_count: int, model: str) -> list[list[float]]:
+    """Extract embedding vectors from known google-genai response shapes."""
+    embeddings = getattr(response, "embeddings", None)
+    if embeddings is None and isinstance(response, dict):
+        embeddings = response.get("embeddings")
+    if embeddings is None:
+        raise SemanticIndexError("google-genai embed response lacks embeddings")
+    if len(embeddings) != expected_count:
+        raise SemanticIndexError(
+            f"google-genai embedding count mismatch: {len(embeddings)} != {expected_count}"
+        )
+    vectors: list[list[float]] = []
+    for item in embeddings:
+        if isinstance(item, dict):
+            vals = item.get("values")
+        else:
+            vals = getattr(item, "values", None)
+        if not isinstance(vals, list):
+            raise SemanticIndexError("google-genai embedding item lacks values")
+        vectors.append(validate_embedding_dimension([float(x) for x in vals], model))
+    return vectors
+
+
+def _call_vertex_genai_embeddings(
+    texts: list[str],
+    *,
+    model: str,
+    project: str,
+    location: str = "us-central1",
+    task_type: str = "RETRIEVAL_DOCUMENT",
+    client: Any = None,
+) -> list[list[float]]:
+    """Call Vertex through google-genai; used as the gemini-embedding-2 fallback."""
+    if model != DEFAULT_VERTEX_EMBEDDING_MODEL:
+        raise SemanticIndexError(
+            f"google-genai Vertex fallback supports only {DEFAULT_VERTEX_EMBEDDING_MODEL}, got {model!r}"
+        )
+    if location != "us-central1":
+        raise SemanticIndexError("gemini-embedding-2-preview Vertex fallback requires us-central1")
+    if client is None:
+        try:
+            from google import genai  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise SemanticIndexError(
+                "google-genai SDK is required for the Vertex gemini-embedding-2-preview fallback"
+            ) from exc
+        client = genai.Client(vertexai=True, project=project, location=location)
+    models = getattr(client, "models", None)
+    if models is None or not hasattr(models, "embed_content"):
+        raise SemanticIndexError("google-genai client lacks models.embed_content")
+    vectors: list[list[float]] = []
+    batch_size = VERTEX_MAX_BATCH_SIZE[model]
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i : i + batch_size]
+        response = models.embed_content(
+            model=model,
+            contents=batch,
+            config={"task_type": task_type, "output_dimensionality": EMBEDDING_DIMENSIONS[model]},
+        )
+        vectors.extend(_extract_genai_embedding_values(response, len(batch), model))
     return vectors
 
 
@@ -308,22 +509,29 @@ class SemanticAtlasIndex:
         *,
         atlas_path: pathlib.Path = ATLAS_JSON_DEFAULT,
         backend: str = "offline_tfidf",
-        model: str = "text-embedding-005",
+        model: str = DEFAULT_EMBEDDING_MODEL,
         cache_path: pathlib.Path | None = None,
         project: str | None = None,
         location: str = "us-central1",
         max_usd: float = 0.05,
         http_requester: Any = None,
+        gemini_requester: Any = None,
+        api_key: str | None = None,
+        vertex_genai_client: Any = None,
+        allow_vertex_fallback: bool = True,
     ) -> None:
-        if backend not in {"offline_tfidf", "vertex"}:
+        if backend not in {"offline_tfidf", "vertex", "gemini"}:
             raise SemanticIndexError(f"Unsupported backend {backend!r}")
         if backend == "vertex" and model not in VERTEX_MODELS:
             raise SemanticIndexError(f"Unsupported Vertex model {model!r}")
+        if backend == "gemini" and model not in GEMINI_API_MODELS:
+            raise SemanticIndexError(f"Unsupported Gemini API model {model!r}")
         self.atlas_path = atlas_path.resolve()
         if not self.atlas_path.is_file():
             raise SemanticIndexError(f"Atlas JSON not found: {self.atlas_path}")
         self.backend = backend
-        self.model = model if backend == "vertex" else "tfidf-word-bigram-v1"
+        self.requested_model = model
+        self.model = model if backend in {"vertex", "gemini"} else "tfidf-word-bigram-v1"
         self.cache_path = cache_path.resolve() if cache_path else None
         self.project = project
         self.location = location
@@ -336,6 +544,32 @@ class SemanticAtlasIndex:
             raise SemanticBudgetError(f"max_usd must be finite and > 0, got {max_usd!r}")
         self.max_usd = float(max_usd)
         self.http_requester = http_requester
+        self.gemini_requester = gemini_requester
+        self._api_key = api_key
+        self.vertex_genai_client = vertex_genai_client
+        self.allow_vertex_fallback = bool(allow_vertex_fallback)
+        self.embedding_api = "offline_tfidf" if backend == "offline_tfidf" else "unresolved"
+        if backend == "vertex":
+            self.embedding_api = "vertex_predict"
+        elif backend == "gemini":
+            direct = bool(
+                gemini_requester is not None
+                or http_requester is not None
+                or (api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
+            )
+            if direct:
+                self.embedding_api = "gemini_api"
+            elif allow_vertex_fallback:
+                self.embedding_api = "vertex_genai_fallback"
+                self.model = (
+                    DEFAULT_VERTEX_EMBEDDING_MODEL
+                    if model == DEFAULT_EMBEDDING_MODEL
+                    else model
+                )
+            else:
+                raise SemanticIndexError(
+                    "GEMINI_API_KEY missing and Vertex fallback disabled; live embedding is fail-closed"
+                )
 
         self.atlas_sha256 = _sha256_file(self.atlas_path)
         self.nodes: list[dict[str, Any]] = []
@@ -347,6 +581,82 @@ class SemanticAtlasIndex:
         self.spent_chars: int = 0
         self.spent_usd: float = 0.0
         self._load_or_build()
+
+    def _direct_gemini_available(self) -> bool:
+        return bool(
+            self.gemini_requester is not None
+            or self.http_requester is not None
+            or (self._api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
+        )
+
+    def _live_embedding_plan(self) -> tuple[str, str, float]:
+        """Return (api_kind, active_model, usd_per_1k_chars) for one live call."""
+        if self.backend == "vertex":
+            return "vertex_predict", self.requested_model, VERTEX_USD_PER_1K_CHARS[self.requested_model]
+        if self.backend != "gemini":
+            raise SemanticIndexError(f"Backend {self.backend!r} does not use live embeddings")
+        if self._direct_gemini_available():
+            return "gemini_api", self.requested_model, GEMINI_API_USD_PER_1K_CHARS[self.requested_model]
+        if not self.allow_vertex_fallback:
+            raise SemanticIndexError(
+                "GEMINI_API_KEY missing and Vertex fallback disabled; live embedding is fail-closed"
+            )
+        fallback_model = (
+            DEFAULT_VERTEX_EMBEDDING_MODEL
+            if self.requested_model == DEFAULT_EMBEDDING_MODEL
+            else self.requested_model
+        )
+        if fallback_model not in VERTEX_MODELS:
+            raise SemanticIndexError(f"No Vertex fallback model for {self.requested_model!r}")
+        return "vertex_genai_fallback", fallback_model, VERTEX_USD_PER_1K_CHARS[fallback_model]
+
+    def _embed_texts_live(self, texts: list[str], *, task_type: str) -> list[list[float]]:
+        api_kind, active_model, rate = self._live_embedding_plan()
+        self.model = active_model
+        self.embedding_api = api_kind
+        chars = sum(len(t) for t in texts)
+        projected_total = ((self.spent_chars + chars) / 1000.0) * rate
+        if projected_total > self.max_usd:
+            raise SemanticBudgetError(
+                f"Cumulative embedding cost (${projected_total:.8f}) exceeds --max-usd (${self.max_usd:.8f})"
+            )
+        remaining = self.max_usd - (self.spent_chars / 1000.0) * rate
+        # Charge characters BEFORE the outbound request so malformed/failed responses
+        # still count against cumulative budget and cannot bypass --max-usd on retry.
+        self.spent_chars += chars
+        self.spent_usd = (self.spent_chars / 1000.0) * rate
+        if api_kind == "gemini_api":
+            return _call_gemini_api_embeddings(
+                texts,
+                model=active_model,
+                max_usd=remaining,
+                task_type=task_type,
+                http_requester=self.gemini_requester or self.http_requester,
+                api_key=self._api_key,
+            )
+        proj = (
+            self.project
+            if (self.http_requester is not None or self.vertex_genai_client is not None) and self.project
+            else _resolve_gcp_project(self.project)
+        )
+        if api_kind == "vertex_genai_fallback":
+            return _call_vertex_genai_embeddings(
+                texts,
+                model=active_model,
+                project=proj,
+                location=self.location,
+                task_type=task_type,
+                client=self.vertex_genai_client,
+            )
+        return _call_vertex_embeddings(
+            texts,
+            model=active_model,
+            project=proj,
+            location=self.location,
+            max_usd=remaining,
+            task_type=task_type,
+            http_requester=self.http_requester,
+        )
 
     def _load_or_build(self) -> None:
         raw_atlas = json.loads(self.atlas_path.read_text(encoding="utf-8"))
@@ -386,34 +696,10 @@ class SemanticAtlasIndex:
         if self.backend == "offline_tfidf":
             self._build_tfidf(docs)
         else:
-            proj = (
-                self.project
-                if self.http_requester is not None and self.project
-                else _resolve_gcp_project(self.project)
-            )
+            _api_kind, _active_model, rate = self._live_embedding_plan()
             doc_chars = sum(len(d) for d in docs)
-            rate = VERTEX_USD_PER_1K_CHARS[self.model]
-            projected_total = ((self.spent_chars + doc_chars) / 1000.0) * rate
-            if projected_total > self.max_usd:
-                raise SemanticBudgetError(
-                    f"Cumulative Vertex Embeddings cost (${projected_total:.8f}) "
-                    f"exceeds --max-usd (${self.max_usd:.8f})"
-                )
             self.estimated_usd = round((doc_chars / 1000.0) * rate, 6)
-            remaining = self.max_usd - (self.spent_chars / 1000.0) * rate
-            # Charge characters BEFORE the outbound request so failed/malformed responses
-            # still count against cumulative budget and cannot bypass --max-usd on retry.
-            self.spent_chars += doc_chars
-            self.spent_usd = (self.spent_chars / 1000.0) * rate
-            vecs = _call_vertex_embeddings(
-                docs,
-                model=self.model,
-                project=proj,
-                location=self.location,
-                max_usd=remaining,
-                task_type="RETRIEVAL_DOCUMENT",
-                http_requester=self.http_requester,
-            )
+            vecs = self._embed_texts_live(docs, task_type="RETRIEVAL_DOCUMENT")
             self.dense_vectors = {str(n["id"]): v for n, v in zip(self.nodes, vecs, strict=True)}
 
         if self.cache_path:
@@ -468,6 +754,8 @@ class SemanticAtlasIndex:
             "atlas_sha256": self.atlas_sha256,
             "backend": self.backend,
             "model": self.model,
+            "requested_model": self.requested_model,
+            "embedding_api": self.embedding_api,
             "node_count": len(self.nodes),
             "cache_hit": self.cache_hit,
             "estimated_usd": self.estimated_usd,
@@ -491,31 +779,7 @@ class SemanticAtlasIndex:
             q_vec_sparse = self._tfidf_vector(_tokenize(query))
             q_vec_dense: list[float] | None = None
         else:
-            proj = (
-                self.project
-                if self.http_requester is not None and self.project
-                else _resolve_gcp_project(self.project)
-            )
-            q_chars = len(query)
-            rate = VERTEX_USD_PER_1K_CHARS[self.model]
-            projected_total = ((self.spent_chars + q_chars) / 1000.0) * rate
-            if projected_total > self.max_usd:
-                raise SemanticBudgetError(
-                    f"Cumulative Vertex Embeddings cost (${projected_total:.8f}) "
-                    f"exceeds --max-usd (${self.max_usd:.8f})"
-                )
-            remaining = self.max_usd - (self.spent_chars / 1000.0) * rate
-            self.spent_chars += q_chars
-            self.spent_usd = (self.spent_chars / 1000.0) * rate
-            q_vec_dense = _call_vertex_embeddings(
-                [query],
-                model=self.model,
-                project=proj,
-                location=self.location,
-                max_usd=remaining,
-                task_type="RETRIEVAL_QUERY",
-                http_requester=self.http_requester,
-            )[0]
+            q_vec_dense = self._embed_texts_live([query], task_type="RETRIEVAL_QUERY")[0]
             q_vec_sparse = {}
 
         matches: list[SearchMatch] = []
@@ -585,7 +849,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python3 -m research.atlas.semantic_index",
         description=(
             "Semantic index over research/atlas/atlas.json "
-            "(offline TF-IDF default; --live for Vertex Embeddings)."
+            "(offline TF-IDF default; --live for Gemini/Vertex embeddings)."
         ),
     )
     p.add_argument("--atlas", default=str(ATLAS_JSON_DEFAULT), help="Path to atlas.json.")
@@ -594,13 +858,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--live",
         action="store_true",
         default=False,
-        help="Use live Vertex AI Embeddings via ADC (default: offline TF-IDF).",
+        help="Use live Gemini/Vertex embeddings (default: offline TF-IDF).",
     )
     p.add_argument(
         "--model",
-        choices=VERTEX_MODELS,
-        default="text-embedding-005",
-        help="Vertex AI embedding model when --live is set.",
+        choices=EMBEDDING_MODELS,
+        default=DEFAULT_EMBEDDING_MODEL,
+        help=(
+            "Live embedding model. gemini-embedding-2 is the default; "
+            "gemini-embedding-001/text-embedding-005 are legacy explicit opt-ins."
+        ),
+    )
+    p.add_argument(
+        "--backend",
+        choices=("auto", "gemini", "vertex"),
+        default="auto",
+        help="Live embedding API backend (default: infer from model).",
     )
     p.add_argument("--project", default=None, help="GCP project ID (default: gcloud config).")
     p.add_argument("--location", default="us-central1", help="Vertex AI region.")
@@ -629,9 +902,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.live:
+            if args.backend != "auto":
+                live_backend = args.backend
+            else:
+                live_backend = "vertex" if args.model in VERTEX_MODELS and args.model not in GEMINI_API_MODELS else "gemini"
+        else:
+            live_backend = "offline_tfidf"
         idx = SemanticAtlasIndex(
             atlas_path=pathlib.Path(args.atlas),
-            backend="vertex" if args.live else "offline_tfidf",
+            backend=live_backend,
             model=args.model,
             cache_path=pathlib.Path(args.cache) if args.cache else None,
             project=args.project,

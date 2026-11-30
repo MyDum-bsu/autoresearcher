@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+import pytest
+
 from research.discovery import PIPELINE_STAGES
 from research.discovery.loop import (
     REPO_ROOT,
@@ -17,10 +19,10 @@ from research.discovery.loop import (
 )
 from research.discovery.routing import (
     MODEL_GEMINI_4_NEON,
-    MODEL_OPENCODE_DEEPSEEK_R1,
+    MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH,
     MODEL_OPUS_5_5_SURGICAL,
     MODEL_PI_SOL,
-    MODEL_SWE_2_HIGH,
+    MODEL_SWE_2_1_HIGH,
     STAGE_ROUTING_MATRIX,
     FormalGateViolationError,
     ModelSpec,
@@ -49,7 +51,7 @@ class TestRoutingPolicy(unittest.TestCase):
         self.assertEqual(summary["alignment_primary"], "pi/sol")
 
     def test_engineering_allowed_models_and_bans(self) -> None:
-        for spec in (MODEL_PI_SOL, MODEL_OPENCODE_DEEPSEEK_R1, MODEL_SWE_2_HIGH):
+        for spec in (MODEL_PI_SOL, MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH):
             validate_model_spec(spec, role="engineering")
 
         # zcode banned everywhere
@@ -407,3 +409,32 @@ class TestDiscoveryLoopWorkflows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_gemini4_generation_roles_accept_carbon_neon_and_hydrogen():
+    from research.discovery.routing import MODEL_GEMINI_4_CARBON, MODEL_GEMINI_4_HYDROGEN
+
+    validate_model_spec(MODEL_GEMINI_4_CARBON, role="creative_math")
+    validate_model_spec(MODEL_GEMINI_4_CARBON, role="siam_referee")
+    validate_model_spec(MODEL_GEMINI_4_NEON, role="siam_referee")
+    validate_model_spec(MODEL_GEMINI_4_HYDROGEN, role="fast_extraction")
+    validate_model_spec(MODEL_GEMINI_4_HYDROGEN, role="screening")
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(MODEL_GEMINI_4_NEON, role="fast_extraction")
+
+
+def test_current_generation_engineering_models_are_valid_and_legacy_ids_are_rejected():
+    from research.discovery.routing import MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_MEDIUM
+
+    validate_model_spec(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, role="engineering")
+    validate_model_spec(MODEL_SWE_2_1_MEDIUM, role="engineering")
+    validate_model_spec(MODEL_SWE_2_1_HIGH, role="engineering")
+    for legacy in ("swe-2-high", "swe-2-1-low"):
+        with pytest.raises(RoutingPolicyError):
+            validate_model_spec(ModelSpec(provider="swe", model=legacy, reasoning_level="high", family="swe"), role="engineering")
+    for legacy in ("deepseek-r1", "deepseek-v3"):
+        with pytest.raises(RoutingPolicyError):
+            validate_model_spec(
+                ModelSpec(provider="opencode-go", model=legacy, reasoning_level="medium", family="deepseek"),
+                role="engineering",
+            )

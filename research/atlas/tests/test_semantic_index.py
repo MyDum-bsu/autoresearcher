@@ -219,3 +219,86 @@ def test_cli_offline_build_and_search(tmp_path: pathlib.Path) -> None:
     cache_file = tmp_path / "cli-idx.json"
     assert main(["--cache", str(cache_file), "build"]) == 0
     assert main(["--cache", str(cache_file), "search", "--query", "minimax maximin gap"]) == 0
+
+
+def _unit_3072() -> list[float]:
+    return [1.0] + [0.0] * 3071
+
+
+def test_default_model_is_gemini_embedding_2_and_direct_batch_api_uses_3072d(tmp_path: pathlib.Path) -> None:
+    from research.atlas.semantic_index import DEFAULT_EMBEDDING_MODEL
+
+    assert DEFAULT_EMBEDDING_MODEL == "gemini-embedding-2"
+    batch_sizes: list[int] = []
+    task_types: list[str] = []
+
+    def fake_gemini(_url: str, body: dict[str, Any]) -> dict[str, Any]:
+        reqs = body["requests"]
+        batch_sizes.append(len(reqs))
+        task_types.append(reqs[0]["taskType"])
+        assert len(reqs) <= 100
+        return {"embeddings": [{"values": _unit_3072()} for _ in reqs]}
+
+    idx = SemanticAtlasIndex(
+        atlas_path=ATLAS_JSON_DEFAULT,
+        backend="gemini",
+        model="gemini-embedding-2",
+        cache_path=tmp_path / "gemini2.json",
+        max_usd=0.05,
+        gemini_requester=fake_gemini,
+    )
+    assert idx.model == "gemini-embedding-2"
+    assert idx.embedding_api == "gemini_api"
+    assert batch_sizes[0] == len(idx.nodes)  # 37 nodes fit one batchEmbedContents call
+    assert all(len(v) == 3072 for v in idx.dense_vectors.values())
+    assert idx.search("closure", top_k=1)
+    assert "RETRIEVAL_QUERY" in task_types
+
+    reloaded = SemanticAtlasIndex(
+        atlas_path=ATLAS_JSON_DEFAULT,
+        backend="gemini",
+        model="gemini-embedding-2",
+        cache_path=tmp_path / "gemini2.json",
+        max_usd=0.05,
+        gemini_requester=fake_gemini,
+    )
+    assert reloaded.cache_hit is True
+
+
+def test_gemini_embedding_2_vertex_genai_fallback_uses_preview_in_us_central1(tmp_path: pathlib.Path) -> None:
+    calls: list[dict[str, Any]] = []
+
+    class Models:
+        def embed_content(self, *, model, contents, config):
+            calls.append({"model": model, "count": len(contents), "config": config})
+            return {"embeddings": [{"values": _unit_3072()} for _ in contents]}
+
+    class Client:
+        models = Models()
+
+    idx = SemanticAtlasIndex(
+        atlas_path=ATLAS_JSON_DEFAULT,
+        backend="gemini",
+        model="gemini-embedding-2",
+        cache_path=tmp_path / "fallback.json",
+        project="test-project",
+        max_usd=0.05,
+        vertex_genai_client=Client(),
+    )
+    assert idx.embedding_api == "vertex_genai_fallback"
+    assert idx.model == "gemini-embedding-2-preview"
+    assert idx.requested_model == "gemini-embedding-2"
+    assert calls[0]["model"] == "gemini-embedding-2-preview"
+    assert calls[0]["config"]["output_dimensionality"] == 3072
+
+
+def test_missing_key_and_disabled_vertex_fallback_is_fail_closed(tmp_path: pathlib.Path, monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(SemanticIndexError, match="GEMINI_API_KEY missing"):
+        SemanticAtlasIndex(
+            atlas_path=ATLAS_JSON_DEFAULT,
+            backend="gemini",
+            model="gemini-embedding-2",
+            cache_path=tmp_path / "x.json",
+            allow_vertex_fallback=False,
+        )

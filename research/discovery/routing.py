@@ -1,10 +1,11 @@
 """Declarative and verifiable model & reasoning routing matrix (R12 #1275).
 
 Enforces strict routing and separation-of-duties invariants:
-  - Engineering / scripts / tests / builds: `pi/sol (medium)`, `opencode-go/deepseek-*`,
-    or `swe-2-high`; strictly ZERO `zcode`, and strictly DeepSeek-only under `opencode-go`.
+  - Engineering / scripts / tests / builds: `pi/sol (medium)`, `opencode-go/deepseek-v4.1-flash`,
+    `swe-2-1-medium`, or `swe-2-1-high`; strictly ZERO `zcode`, and strictly DeepSeek-only
+    under `opencode-go`.
   - Creative mathematics (Atlas, conjectures, decomposition, proof & literature synthesis):
-    `google/gemini-4-neon (high)`.
+    `google/gemini-4-neon (high)` or `google/gemini-4-carbon (high)`.
   - Hard math review & Semantic Alignment Audit: independent cross-family reviewer
     (`author_family != reviewer_family`, verified against canonical family inference so
     `family` cannot be spoofed), plus `pi/sol` and the Lean 4 formal kernel; surgical
@@ -124,21 +125,21 @@ MODEL_PI_SOL = ModelSpec(
     reasoning_level="medium",
     family="pi",
 )
-MODEL_OPENCODE_DEEPSEEK_R1 = ModelSpec(
+MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH = ModelSpec(
     provider="opencode-go",
-    model="deepseek-r1",
+    model="deepseek-v4.1-flash",
     reasoning_level="medium",
     family="deepseek",
 )
-MODEL_OPENCODE_DEEPSEEK_V3 = ModelSpec(
-    provider="opencode-go",
-    model="deepseek-v3",
-    reasoning_level="medium",
-    family="deepseek",
-)
-MODEL_SWE_2_HIGH = ModelSpec(
+MODEL_SWE_2_1_MEDIUM = ModelSpec(
     provider="swe",
-    model="swe-2-high",
+    model="swe-2-1-medium",
+    reasoning_level="medium",
+    family="swe",
+)
+MODEL_SWE_2_1_HIGH = ModelSpec(
+    provider="swe",
+    model="swe-2-1-high",
     reasoning_level="high",
     family="swe",
 )
@@ -146,6 +147,18 @@ MODEL_GEMINI_4_NEON = ModelSpec(
     provider="google",
     model="gemini-4-neon",
     reasoning_level="high",
+    family="gemini",
+)
+MODEL_GEMINI_4_CARBON = ModelSpec(
+    provider="google",
+    model="gemini-4-carbon",
+    reasoning_level="high",
+    family="gemini",
+)
+MODEL_GEMINI_4_HYDROGEN = ModelSpec(
+    provider="google",
+    model="gemini-4-hydrogen",
+    reasoning_level="medium",
     family="gemini",
 )
 MODEL_OPUS_5_5_SURGICAL = ModelSpec(
@@ -177,7 +190,7 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="FALSIFY_FIRST",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_R1, MODEL_OPENCODE_DEEPSEEK_V3, MODEL_SWE_2_HIGH),
+        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_MEDIUM, MODEL_SWE_2_1_HIGH),
     ),
     "SUBGOAL_DECOMPOSITION": StageRoute(
         stage="SUBGOAL_DECOMPOSITION",
@@ -188,7 +201,7 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="LEAN4_BLUEPRINT_VERIFY",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_R1, MODEL_SWE_2_HIGH),
+        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH),
         requires_lean_kernel=True,
     ),
     "SEMANTIC_ALIGNMENT_AUDIT": StageRoute(
@@ -203,7 +216,7 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="PACK_FOR_LEARNHARNESS",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V3, MODEL_SWE_2_HIGH),
+        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH),
     ),
 }
 
@@ -260,17 +273,24 @@ def validate_model_spec(
     if role is not None:
         if role not in ALLOWED_ROLES:
             raise RoutingPolicyError(f"Unknown routing role {role!r}")
-        if role == "creative_math" and (
-            spec.canonical_id != "google/gemini-4-neon" or reasoning != "high"
+        if role in {"creative_math", "siam_referee"} and (
+            spec.canonical_id not in {"google/gemini-4-neon", "google/gemini-4-carbon"}
+            or reasoning != "high"
         ):
             raise RoutingPolicyError(
-                f"Role 'creative_math' requires google/gemini-4-neon (high); got {spec!r}"
+                f"Role {role!r} requires google/gemini-4-neon or google/gemini-4-carbon "
+                f"(high); got {spec!r}"
+            )
+        if role in {"fast_extraction", "screening"} and spec.canonical_id != "google/gemini-4-hydrogen":
+            raise RoutingPolicyError(
+                f"Role {role!r} requires google/gemini-4-hydrogen; got {spec!r}"
             )
         if role == "engineering":
             allowed_eng = (
                 (spec.canonical_id == "pi/sol" and reasoning in {"medium", "high"})
-                or (prov == "opencode-go" and bool(_DEEPSEEK_MODEL_RE.match(mod)))
-                or (mod == "swe-2-high" and reasoning == "high")
+                or (prov == "opencode-go" and mod == "deepseek-v4.1-flash")
+                or (mod == "swe-2-1-medium" and reasoning in {"medium", "high"})
+                or (mod == "swe-2-1-high" and reasoning == "high")
             )
             if not allowed_eng:
                 raise RoutingPolicyError(
@@ -279,7 +299,10 @@ def validate_model_spec(
                 )
         if role in {"hard_math_review", "semantic_alignment_audit"}:
             allowed_review = (
-                (spec.canonical_id == "google/gemini-4-neon" and reasoning == "high")
+                (
+                    spec.canonical_id in {"google/gemini-4-neon", "google/gemini-4-carbon"}
+                    and reasoning == "high"
+                )
                 or (spec.canonical_id == "pi/sol" and reasoning in {"medium", "high"})
                 or (spec.canonical_id == "anthropic/opus-5.5" and reasoning == "high")
             )
