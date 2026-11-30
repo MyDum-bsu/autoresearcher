@@ -28,15 +28,15 @@ def bank() -> GraveyardBank:
 # conjecture statement MUST be killed by its own witness.
 # ---------------------------------------------------------------------------
 
-def test_all_twelve_witnesses_self_kill(bank: GraveyardBank) -> None:
+def test_all_registered_witnesses_self_kill(bank: GraveyardBank) -> None:
     texts = _registry_texts()
     expected_ids = {
         "D1", "D2", "E-rank1", "A-S1", "O8-sion-gap", "O4-supermodular-synergy",
         "O1-fullrank-shear-gap", "O2-separable-lifting-gap", "T2-xu-burer-soc",
-        "T3-chen-zhang", "T4-gtw25", "T5-beg18",
+        "T3-chen-zhang", "T4-gtw25", "T5-beg18", "P1-memory-merge-loss",
     }
     assert set(texts) == expected_ids
-    assert bank.witness_count == 12
+    assert bank.witness_count == 13
     for witness_id, refuted_text in sorted(texts.items()):
         verdict = bank.screen_conjecture(refuted_text)
         assert verdict.killed, f"{witness_id} failed to self-kill"
@@ -265,7 +265,7 @@ def test_register_witness_dynamic(bank: GraveyardBank) -> None:
             )
         ],
     )
-    assert bank.witness_count == 13
+    assert bank.witness_count == 14
     assert "X-test-1" in bank.witness_ids
     verdict = bank.screen_conjecture("all frobnicate matrices commute")
     assert verdict.killed
@@ -298,7 +298,7 @@ def test_register_duplicate_id_raises(bank: GraveyardBank) -> None:
     with pytest.raises(ValueError):
         bank.register_witness("X-test-dup", "text", [(("y",),)])
     # Builtins are immutable: screening behaviour for D1 unchanged.
-    assert bank.witness_count == 13
+    assert bank.witness_count == 14
     verdict = bank.screen_conjecture(_registry_texts()["D1"])
     assert "D1" in verdict.witness_ids
 
@@ -309,7 +309,7 @@ def test_register_duplicate_id_raises(bank: GraveyardBank) -> None:
 
 def test_registry_consistency_loads_cleanly() -> None:
     bank = GraveyardBank(repo_root=REPO_ROOT)
-    assert bank.witness_count == 12
+    assert bank.witness_count == 13
     assert set(bank.witness_ids) == set(_registry_texts())
 
 
@@ -317,7 +317,7 @@ def test_standalone_without_registry(tmp_path: pathlib.Path) -> None:
     # An empty directory acts as a repo root without the registry: the bank
     # must still operate standalone (engine portability).
     bank = GraveyardBank(repo_root=tmp_path)
-    assert bank.witness_count == 12
+    assert bank.witness_count == 13
     verdict = bank.screen_conjecture(_registry_texts()["T2-xu-burer-soc"])
     assert verdict.killed
 

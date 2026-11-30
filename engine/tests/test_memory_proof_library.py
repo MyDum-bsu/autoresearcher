@@ -61,6 +61,9 @@ def test_named_anchors_present(library: ProofLibrary) -> None:
         "AroProofs.Aroform.one_d_exactness",
         "AroProofs.BridgeO1ADRExactness.adr_exact_on_simplex",
         "AroProofs.BridgeO2LiftedADR.exists_bridge_2d_separable_strict_gap",
+        "AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective",
+        "AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history",
+        "AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation",
     )
     for anchor in anchors:
         assert anchor in library
