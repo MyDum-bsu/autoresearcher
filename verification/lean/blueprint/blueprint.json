@@ -1087,10 +1087,10 @@
       }
     },
     {
-      "id": "P1-memory-merge-loss",
+      "id": "ce-p1-memory-merge-loss",
       "kind": "counterexample",
       "domain": "counterexamples",
-      "title": "Erasing a persistent sign before terminal control",
+      "title": "P1-memory-merge-loss: erasing a persistent sign before terminal control",
       "blueprint_status": "falsified",
       "lean_decls": [],
       "oracles": [

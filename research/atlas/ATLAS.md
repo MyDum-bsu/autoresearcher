@@ -59,7 +59,7 @@ flowchart TD
     thm_o1_adr_simplex_1d_2d["thm-o1-adr-simplex-1d-2d (lean_proved)"]
     thm_g1_reachable_reconstruction["thm-g1-reachable-reconstruction (lean_proved)"]
     thm_o4_additive_radius["thm-o4-additive-radius (lean_proved)"]
-    P1_memory_merge_loss["P1-memory-merge-loss (falsified)"]
+    ce_p1_memory_merge_loss["ce-p1-memory-merge-loss (falsified)"]
     def_exogenous_deviation -->|depends_on| def_ogu_system
     def_exogenous_deviation -->|depends_on| ax_fixed_recourse_box
     def_borel_policies -->|depends_on| def_exogenous_deviation
@@ -122,7 +122,7 @@ flowchart TD
     thm_o1_adr_simplex_1d_2d -->|special_case_of| conj_o1_adr_exactness_char
     thm_g1_reachable_reconstruction -->|depends_on| thm_g1_multistage_bridge
     thm_o4_additive_radius -->|special_case_of| conj_o4_closure_scheduling
-    P1_memory_merge_loss -.->|related_gap| thm_g1_reachable_reconstruction
+    ce_p1_memory_merge_loss -.->|related_gap| thm_g1_reachable_reconstruction
 ```
 
 ## 3. Карта узлов по доменам
@@ -185,7 +185,7 @@ flowchart TD
 | `ce-t4-gtw25-cond-b` | Контрпример | Опровергнуто / контрпример | Контрпример T4: нарушение условия (B) теоремы GTW25 (3/2 против 5/4) | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `ce-t5-beg18-separating` | Контрпример | Опровергнуто / контрпример | Контрпример T5: разделяющее семейство BEG18 (m=900, зазор Omega(sqrt(m))) | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `ce-o8-sion-gap` | Контрпример | Опровергнуто / контрпример | Контрпример O8: строгий зазор порядка квантификаторов V({1})=2 > 0=V_mm на 1D-системе | Оракул: `research/counterexamples/O8-sion-gap/checks/check_o8_gap.py` |
-| `P1-memory-merge-loss` | Контрпример | Опровергнуто / контрпример | Стирание устойчивого знака перед терминальным управлением | Оракул: `research/counterexamples/P1-memory-merge-loss/checks/check_merge.py` |
+| `ce-p1-memory-merge-loss` | Контрпример | Опровергнуто / контрпример | Стирание устойчивого знака перед терминальным управлением | Оракул: `research/counterexamples/P1-memory-merge-loss/checks/check_merge.py` |
 
 ### Естественные обобщения (G1-G2)
 

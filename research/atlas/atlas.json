@@ -1281,11 +1281,11 @@
       ]
     },
     {
-      "id": "P1-memory-merge-loss",
+      "id": "ce-p1-memory-merge-loss",
       "kind": "counterexample",
       "status": "falsified",
       "domain": "counterexamples",
-      "title_en": "Erasing a persistent sign before terminal control",
+      "title_en": "P1-memory-merge-loss: erasing a persistent sign before terminal control",
       "title_ru": "Стирание устойчивого знака перед терминальным управлением",
       "statement_en": "Two distinct initial readings merge to zero. A common terminal action costs at least one while a one-bit history controller attains zero.",
       "statement_ru": "Два различных начальных показания сливаются в нуль. Общее терминальное действие стоит не менее единицы, тогда как контроллер с одним битом истории достигает нуля.",
@@ -1613,7 +1613,7 @@
       "relation": "special_case_of"
     },
     {
-      "source": "P1-memory-merge-loss",
+      "source": "ce-p1-memory-merge-loss",
       "target": "thm-g1-reachable-reconstruction",
       "relation": "related_gap"
     }
