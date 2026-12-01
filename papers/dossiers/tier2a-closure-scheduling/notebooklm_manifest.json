@@ -1,0 +1,115 @@
+{
+  "bundle_sha256": "b097312de4be14011d6c8dac7de5024e2be8a40c034e85779dee820d228a7338",
+  "bundle_type": "notebooklm-plus-reading-audio",
+  "file_count": 21,
+  "files": [
+    {
+      "path": "dossier/01_positive_theory.md",
+      "sha256": "d7043323472724852ba85845d3218ba6926a41309b96ae15da07fb271973bacf",
+      "size_bytes": 10906
+    },
+    {
+      "path": "dossier/02_assumption_necessity.json",
+      "sha256": "01f4d461b0308713c4497081a13ba82a79bd88befe5c2bcb3f52948907124ee3",
+      "size_bytes": 7023
+    },
+    {
+      "path": "dossier/02_assumption_necessity.md",
+      "sha256": "b396eab04b2845a03ed1afa617e040341054940c83d2a8f826badd2f41b2984b",
+      "size_bytes": 6779
+    },
+    {
+      "path": "dossier/03_phase_diagram.md",
+      "sha256": "938d4d9f92a7113ebb87304b621cc36398a3238b9054a15244f6289a4151f758",
+      "size_bytes": 5302
+    },
+    {
+      "path": "dossier/04_applicability_verdict.md",
+      "sha256": "2f7866f4fd7b66dca448a0a91f5352b1a74313a261f16dd94ff5529c7ada17a9",
+      "size_bytes": 6132
+    },
+    {
+      "path": "dossier/05_manuscript_link.md",
+      "sha256": "3f098906d97d1b2b0db64136e6ac27339d54559ea75e8ae386bcdad0f91b2d37",
+      "size_bytes": 7312
+    },
+    {
+      "path": "dossier/06_frontier_spawns/adaptive_ddid.yaml",
+      "sha256": "2f29005f139055f2ce0287546d9de6ffe1bf570251621113cd45cf9be78045f6",
+      "size_bytes": 3183
+    },
+    {
+      "path": "dossier/06_frontier_spawns/noisy_closures.yaml",
+      "sha256": "54f05e45605bf28de75b294900a4029fe4fe85ea2524fa5639f34761bc1ecef1",
+      "size_bytes": 2895
+    },
+    {
+      "path": "dossier/06_frontier_spawns/sampled_closures.yaml",
+      "sha256": "bcca39f39918c6d66e3a9a543749aa91eb350da890ca18f83601df77cb346998",
+      "size_bytes": 3225
+    },
+    {
+      "path": "dossier/anti_toy_claims.json",
+      "sha256": "647e7342ce2c188d4a8d67c081c9f0d38165d01b209318ff1016a23f9416e439",
+      "size_bytes": 1205
+    },
+    {
+      "path": "dossier/certificates.json",
+      "sha256": "1ce1702b132b771402b1c96a2cf0fc2c199b4d7a90e4df9b499d897059dc8ce8",
+      "size_bytes": 53342
+    },
+    {
+      "path": "dossier/fig_phase_map.pdf",
+      "sha256": "bcf96b39b5b51a1e54dd53f1e04ebd484fa916733060d42ab9ee2d034eb171b4",
+      "size_bytes": 88330
+    },
+    {
+      "path": "dossier/fig_phase_map.tex",
+      "sha256": "4bea1ca5ca446daeb7bf5b55ca3de90bf3d69dc1be31d8059f936f36becb0d7c",
+      "size_bytes": 5079
+    },
+    {
+      "path": "dossier/memory_tradeoff.csv",
+      "sha256": "68f11e7709aee17403cb77138eded88a93b01a820b61f47a92650952397be056",
+      "size_bytes": 2095
+    },
+    {
+      "path": "dossier/phase_map.csv",
+      "sha256": "4320c01fe43f082dfba68374b5327f09bdf59c58e1f6827668ff01b0c0328111",
+      "size_bytes": 3226
+    },
+    {
+      "path": "dossier/referee_report.json",
+      "sha256": "13b2badf6cf3a8ed9982e144b2401773748c34838ff284d4fd8809dc3f7f9101",
+      "size_bytes": 177
+    },
+    {
+      "path": "dossier/theorem_inventory.json",
+      "sha256": "ebe0fab302e40fa44eb012fad3c6fbfdc05f608dc1bdd80eab3e468d052cb741",
+      "size_bytes": 4148
+    },
+    {
+      "path": "grounded_reference_summary.json",
+      "sha256": "d669632176ddd276459aaabcf1dc37dc8744869ad83622af4aad37b200e512a0",
+      "size_bytes": 3041
+    },
+    {
+      "path": "grounded_reference_summary.md",
+      "sha256": "6a2e00518617e8d2ca07b460fe0732074bbedefbc09d0f0e1978bbb96c945d02",
+      "size_bytes": 2796
+    },
+    {
+      "path": "manuscript/main.pdf",
+      "sha256": "821e9207d06543ebffd6e697949539c82404bcc739e221071c3d2f3b6f5c256c",
+      "size_bytes": 489710
+    },
+    {
+      "path": "manuscript/main.tex",
+      "sha256": "fef7cebecfbe609963be382c7ed79a26fde1212577fb1dae217386f12a692909",
+      "size_bytes": 20021
+    }
+  ],
+  "privacy": "relative-paths-only; no upload performed; no secrets included",
+  "schema_version": 1,
+  "total_bytes": 725927
+}

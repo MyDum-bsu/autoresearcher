@@ -1,0 +1,357 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,tabularx,longtable,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+\urlstyle{same}
+\newtheorem{result}{Proposition}
+\newcommand{\E}{\mathcal E}
+\newcommand{\R}{\mathbb R}
+\newcommand{\id}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\decl}[1]{{\small\ttfamily\nolinkurl{#1}}}
+\newcommand{\module}[1]{\href{../../verification/lean/AroProofs/#1.lean}{\id{#1}}}
+\title{Information Value, Optimal Closure Scheduling, and Minimal Memory in Optimal Guaranteed Control}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\begin{center}\small Status: \texttt{unattested\_draft} (human attestation pending)\end{center}
+
+\begin{abstract}
+A measurement can be worthless on its own and indispensable after another
+measurement. We characterize two structures that preclude this complementarity:
+an additive product of local problems, and a concave response to the total
+weight revealed. For a time-varying impulse register, we give an offline
+scheduler with independently checkable primal and dual witnesses. The same
+optimum bounds every adaptive scheduler in this family, despite the latter's
+ability to change dates after a reading. A separate model isolates the cost of
+\emph{retaining} information. For a persistent parameter of radius $a$ that is
+observed once, $b$ retained bits incur an exact excess worst-case loss
+$Ta/2^b$. Neither result follows merely from linear dynamics.
+\end{abstract}
+
+\section{Two decisions about information}
+Let $x_{t+1}=A_t x_t+B_t u_t+E_t w_t$, $0\le t<T$, with known initial state,
+box-constrained controls and bounded disturbances. Let $\Omega$ be the set of
+admissible complete paths; a product of boxes is one choice, not an implicit
+assumption throughout. Impose terminal rows $g^-\le Hx_T\le g^+$ and minimize
+a worst terminal cost $\ell(x_T)$ (a signed linear form in the frozen bridge).
+At an eligible date the controller first decides whether to read, then receives
+$y_t=C_t x_t$ if it reads, then acts. Exact state closure means $C_t=I$.
+With a fixed schedule the inter-closure controls form a block: corrections
+within the block cannot depend on unobserved disturbances.
+
+Let $H_t^-$ comprise past read/skip decisions, readings actually obtained, and
+past controls. For an \emph{offline} schedule $R$, $s_t=1_{\{t\in R\}}$ is
+fixed ex ante. An \emph{adaptive} schedule has $s_t=\rho_t(H_t^-)$ and
+$\sum_t s_t\le r$ on \emph{each} path. Neither $\rho_t$ nor a skipped-date
+control may inspect $y_t$ for free. For measurable causal policies define
+\[
+ \E(R)=\{\eta:\exists\pi\ \forall w\in\Omega,\quad
+ g^-\le Hx_T^\pi(w)\le g^+,\quad \ell(x_T^\pi(w))\le\eta\}.
+\]
+Write $V(R)=\inf\E(R)$, with $\inf\varnothing=+\infty$, and define
+$G(R)=V(\emptyset)-V(R)$ where the difference is finite. Ignoring a new
+reading proves $\E(R)\subseteq\E(S)$ for $R\subseteq S$; it does not
+prove diminishing returns. The adaptive optimum is the infimum \emph{over
+rules}, not an optimum over sets chosen after seeing a whole trajectory.
+
+\section{Which closure is valuable?}
+The single-closing and multiple-closing formulations of
+Dmitruk~\cite{dmitruk2018,dmitruk2022} distinguish a planned opportunity
+for correction from continuous feedback. Our exact-state, whole-block
+chronology follows the extraction of the 2022 original, physical pp.~2--6
+(source pins in Section~\ref{sec:scope}). State feedback and noisy measurement
+feedback are distinct comparators~\cite{dmitruk2023,dmitruk2025}.
+
+\paragraph{One closure.}
+In the stationary box model of \module{BridgeO4ClosureValue}, a constant
+suffix policy embeds the open-loop levels in both the state and deviation
+epigraphs. With no terminal state rows and a signed linear cost, a fixed
+cost-minimizing suffix suffices. Another zero-gain condition is that every
+propagated prefix deviation $A^q\xi$ is annihilated by both $H$ and the cost
+row ($q$ is the suffix length). At a fixed level $\eta$, open loop requires
+a \emph{shared} suffix at all prefix corners. Strict separation occurs iff
+the adjustable vertex LP admits a common first block and corner recourse,
+but every shared pair violates a corner row
+(\decl{strict_gain_iff_corner_separation}). The scalar witness admits level
+$2$ with a measurement; every open-loop level is at least $4$. This is a
+separation of feasible levels, not a claim that either bound is generally
+attained in other systems.
+
+\paragraph{The entire three-step lattice.}
+The eligible dates in \module{BridgeO4Scheduling} are $1,2$, giving the four
+block decompositions $(3),(1,2),(2,1),(1,1,1)$. Splitting a previously fixed
+block and ignoring the extra reading gives all four covering inclusions:
+\[
+ \E(\emptyset)\subseteq\E(\{i\})\subseteq\E(\{1,2\}),\qquad i=1,2.
+\]
+All four coincide with no terminal state rows in the signed-cost model.
+For finite values set $D_{ij}=G(ij)+G(\emptyset)-G(i)-G(j)$, where $ij$
+denotes the pair. A positive sign contradicts submodularity.
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+System & $V(\emptyset)$ & $V(1)$ & $V(2)$ & $V(12)$ & $D_{12}$\\
+\midrule
+Scalar integrator & $4$ & $2$ & $3$ & $2$ & $-1$\\
+Scalar contraction & $3/2$ & $1$ & $0$ & $0$ & $-1/2$\\
+Four-state shift & $1$ & $1$ & $1$ & $0$ & $+1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+In the shift, the first control has to dominate both $|u_1+w_0|$ and
+$|u_2+w_1|$. With both readings the two errors can be cancelled; missing
+either reading lets one endpoint force a unit error. Thus the refuted
+universal submodularity claim stays refuted. Conversely, the scalar examples
+give opposite strict preferences between the two dates. Comparing a
+singleton against a pair is \emph{not} a greedy approximation ratio at a
+common budget.
+
+\begin{result}[H-O4-2: sufficient structure]\label{res:structure}
+Suppose blocks have a product action set, additive cost, and an attained local
+minimum $m_i(s_i)$ at each read/skip status. Then the joint epigraph is
+$[\sum_i m_i(s_i),\infty)$ and its gain is modular. Alternatively, suppose
+$G(S)=f(\sum_{i\in S}w_i)-f(0)$, $w_i\ge0$, with $f$ concave on $\R_+$.
+Then $G$ is submodular. If $f$ is nondecreasing and $w_i$ rises to a peak and
+then falls, the single-date costs $C-f(w_i)$ have interval sublevel sets.
+\end{result}
+\begin{proof}
+Sum the local lower bounds, then concatenate local minimizers for the reverse
+epigraph inclusion. Each block contributes one read and one skip term on
+both sides of the modular identity whenever its membership differs.
+For $S\subseteq S'$ and $i\notin S'$, the bases $x=w(S)$ and $y=w(S')$
+satisfy $0\le x\le y$. Concavity gives
+$f(x+d)-f(x)\ge f(y+d)-f(y)$ for $d=w_i\ge0$; telescoping, or comparing
+$S\cap S'$ with $S'$, gives the lattice inequality. Monotonicity of $f$
+is not needed for that inequality; it gives monotone gain. For $i\le j\le k$,
+unimodality implies $w_j\ge\min(w_i,w_k)$, so
+$C-f(w_j)\le\max\{C-f(w_i),C-f(w_k)\}$ without a concavity assumption.
+These are the three constructions in \module{BridgeO4SubmodularSubclass};
+none asserts that a given LTV plant admits a scalar radius representation.
+\end{proof}
+
+\section{When the last state is enough}
+At a fixed sequence of $k$ closures, the state at the next closure splits
+into a known propagation of the last state and the selected control block,
+plus that interval's exogenous deviation. Subtracting the known part gives
+the deviation; adding it back reconstructs the next state. Recursing yields
+measurable translations of \emph{history} policies in both directions,
+preserving controls and terminal rows path by path. Thus
+\decl{multistage_history_epigraph_eq_aro} in \module{BridgeG1Multistage}
+holds for arbitrary $k$, block lengths and joint disturbance set $\Omega$
+in the frozen model. It does not replace the entire prefix by its last state.
+
+\begin{result}[H-G1-1: two forms of sufficiency]\label{res:decoder}
+For every history policy $P$, suppose that at each closure $j$ a measurable
+decoder $d_j^P$ recovers the reachable observation prefix from its last
+state on every path in $\Omega$. Then the Markov and history epigraphs are
+equal. More generally, in a finite-horizon deterministic information game with a nonempty
+action type and recursively specified conditional futures, a statistic upon which the admissible actions, possible next readings,
+recursive update and terminal test all depend suffices for winning at every
+level.
+\end{result}
+\begin{proof}
+Use the same initial block and at closure $j$ apply $P_j(d_j^P(x))$.
+Induction preserves the reachable trajectory, so off-path values do not
+affect feasibility. The reverse inclusion forgets all but the last state.
+The injectivity requirement here is a \emph{measurable left inverse on
+reachable histories}, not inversion of $A_t$. For the second assertion,
+work backwards at a fixed level: a statistic is viable if some admissible
+action has viable updates for every possible reading. Choose one witness
+action per viable time/statistic pair. This is the deterministic
+\decl{info_state_sufficiency_eq_history} of
+\module{BridgeG1MarkovSufficiency}; it is not a measurable-selection theorem
+on arbitrary Borel spaces. A sufficient statistic need not reconstruct a
+payoff-irrelevant past.
+\end{proof}
+
+The separation is already strict for $k=2$. In the frozen scalar reset
+$x_{t+1}=u_t+2w_t$, $|u_t|\le1$, the first and final disturbances have
+the same sign and both equal $1/2$ or both equal $-1/2$; the intervening
+disturbance ranges over the unit interval in absolute value. History retains
+the first sign and attains terminal level $0$. Even if a Markov controller
+tries to encode that sign in its intermediate control, the next disturbance
+can erase the signal. Nonnegativity of the terminal state on the negative
+branch then forces the common terminal action to be $1$, giving at least $2$
+on the positive branch. This is
+\decl{exists_markov_strictly_weaker_than_history_k2}, not a separation on
+an independent box. The distinct Run-02 observation-map experiment has
+values $0$ and $1$, not $0$ and $2$.
+
+\section{An exact bit budget for a persistent parameter}
+\label{sec:bits}
+To separate buying a reading from keeping it, take $\theta\in[-a,a]$,
+$h_0=0$, $h_{t+1}=h_t+\theta$, $T\ge1$. The initial reading is $\theta$;
+subsequent readings, including that at the terminal decision, are zero.
+There are no interim actions or free writable registers. The clock is free;
+everything retained across a cut takes at most $N=2^b$ symbols. The terminal
+action satisfies $|u|\le Ta$. Minimize $|h_T-u+w|$ for every
+$(\theta,w)\in[-a,a]\times[-d,d]$. Full history chooses $u=T\theta$
+and its exact value is $d$.
+
+\begin{result}[P1: matched packing and covering bounds]\label{res:memory}
+For this family the optimal $b$-bit cost is $d+Ta/2^b$. For $a>0$ and
+$\varepsilon>0$ the least bit budget with excess cost at most $\varepsilon$ is
+\[
+ b^\star(\varepsilon,T)=\min\{b\in\mathbb Z_{\ge0}:2^b\ge Ta/\varepsilon\}
+ =\max\{0,\lceil\log_2(Ta/\varepsilon)\rceil\}.
+\]
+If $a=0$ no memory is needed. If $Ta>0$ and $\varepsilon=0$, no finite
+alphabet suffices on the interval.
+\end{result}
+\begin{proof}
+Partition $[-a,a]$ into $N$ equal cells, store the cell index, and retain
+it unchanged on each reset. Return $T$ times its midpoint. The greatest
+target error is $Ta/N$, reached at an outer endpoint; an adverse terminal
+sign adds $d$. Conversely, consider the $N+1$ equally spaced parameters
+including both endpoints. Even a noninterval encoder merges two into one
+terminal symbol; their targets differ by at least $2Ta/N$. By the triangle
+inequality one common action misses one of them by at least $Ta/N$. The
+terminal disturbance of the adverse sign is admissible on that same path.
+The two witnesses meet. The merged-target inequality is
+\decl{merged_targets_force_loss}; the counting, construction and inversion of
+the threshold are not claimed as Lean declarations.
+\end{proof}
+This addresses a restricted form of the tractability--quality question in
+Dave, Venkatesh and Malikopoulos~\cite{dave2025}, Sec.~VI (preprint physical
+p.~12). Here ``size'' means the alphabet carried between observations, not the
+time to solve an arbitrary dynamic program. The additive-cost formulation
+\cite{dave2023} is a related bibliographic comparator, not the source of the
+bit formula.
+
+\section{A scheduler with a global lower witness}
+\label{sec:search}
+In the impulse-register family there are $T$ eligible slots, indexed
+$0,\ldots,T-1$. The disturbance $w_i\in[-\rho_i,\rho_i]$ is in an input
+slot \emph{before} the read decision but hidden unless read. This is an
+augmented state with disturbance arrival before the corresponding control,
+not an advance look at the next transition in the general model. The new
+residual is $B_i u_i+E_i w_i$; subsequent steps multiply it by $a_t$ but
+cannot rewrite it. Assume $|B_i|\bar u_i\ge |E_i|\rho_i$ and rectangular
+paths. The terminal cost is a maximum of nonnegative weighted sums of
+absolute residuals (equivalently a finite maximum of signed linear rows).
+Put $M_{ji}=C_{ji}\rho_i|E_i\prod_{t>i}a_t|$, $C_{ji}\ge0$.
+
+\begin{result}[P2: certified schedules]\label{res:bb}
+For a fixed schedule, $v(R)=\max_j\sum_{i\notin R}M_{ji}$ is the exact
+cost. With budget $r$, the best adaptive cost equals
+$\min_{|R|\le r}v(R)$. A finite branch-and-bound prefix cover and a
+cancellation policy certify this common value.
+\end{result}
+\begin{proof}
+On a read, cancel the impulse with $u_i=-E_iw_i/B_i$ (zero suffices if
+$B_i=0$); otherwise use zero. For any other policy, at a skipped date its
+control is already fixed. Choose an endpoint with $E_iw_i$ reinforcing
+$B_i u_i$. This forces all skipped magnitudes simultaneously on one
+trajectory, even when later dates depend on earlier readings. The realized
+set respects $r$, so the path costs at least $\min_{|R|\le r}v(R)$.
+The matching best fixed policy is admissible adaptively.
+
+For a binary prefix, let $S$ be dates already selected, $I$ undecided
+dates, and $k=r-|S|$. Choose $\lambda$ in the simplex on terminal rows,
+$m_i=\sum_j\lambda_j M_{ji}$. Every descendant has cost at least
+\[
+ B(\lambda)=\sum_{i\notin S}m_i-
+     \sum_{\text{largest }\min(k,|I|)\text{ in }I} m_i .
+\]
+The mixture bounds the maximum from below; even a fractional budget cannot
+save more than these largest weights. Maximize this bound by an exact
+rational dual LP. Selecting those dates supplies a feasible trial schedule:
+evaluate its \emph{maximum}, not its mixture, for the incumbent $U$.
+Prune when $B(\lambda)\ge U$; otherwise branch on the next read bit,
+excluding over-budget children. With no undecided dates the optimal mixture
+selects a largest row, so branching terminates. Store a mixture at each
+fathomed prefix. Recheck the disjoint cover, all recomputed bounds and the
+chosen schedule cost. The least leaf bound gives $L$ for the entire family,
+not merely the visited schedules. This search finishes with $U-L=0$.
+\end{proof}
+
+An independent adaptive Bellman recursion maintains time $i$, unused budget
+$k$, and accumulated skipped vector $z$. Its terminal cost is $\max_j z_j$.
+Compare skipping (add column $M_{\cdot i}$) with reading (decrement $k$
+without adding a column); ties may use the previous observed sign.
+The upper replay checks both signs of each purchased observation. General
+decision-dependent information discovery and robust selection
+\cite{vayanos2026,chen2026}, and robust sensor scheduling \cite{savkin2001},
+are related problems, not sources of the projection or complexity guarantees
+for it.
+
+\section{Measured regimes and work}
+We used exact arithmetic for horizons $3,4,5,6,8,10$ and budgets $1,2$.
+The additive register has one row $M_{1i}=(i+1)/T$. In the shared-peak
+register two rows agree at $(i+1)/(4T^2)$ for $i<T-2$, and end in $(1,0)$
+and $(0,1)$ respectively. Thus the interaction of the last two dates changes
+from $0$ to $+1$ without changing the read protocol. The three lattice
+controls are separate LTI plants with only two eligible dates. Uniform
+selects the middle date of each of $r$ equal time bins (round down);
+greedy minimizes the next fixed cost, resolving ties by the earliest index.
+Full information drops the budget and is not a competing feasible schedule.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.86\linewidth,height=.57\textheight,keepaspectratio]{fig_phase_map.pdf}
+\caption{Pair interaction, search work and retention loss. The first panel
+compares defects, not absolute costs. In the middle panel the exhaustive
+count refers to complete schedules, the search counts to visited prefixes.
+The last panel shows excess cost over full history; coincident lower and
+upper bounds give one curve per horizon.}
+\label{fig:regimes}
+\end{figure}
+
+At $T=10$, $r=2$, the shared-peak optimum is $[9/100,9/100]$ for fixed and
+adaptive scheduling; greedy costs $421/400$, uniform $17/16$. Search visits
+$19$ prefixes and evaluates $10$ distinct candidates versus $\binom{10}{2}=45$
+complete schedules. In the additive case one prefix and one candidate
+suffice. For the shared peaks at $r=1$, there are $19$ prefixes versus only
+$10$ exhaustive schedules: pruning is not a uniform speedup. At $a=1$,
+$d=1/5$, $T=10$, and $\varepsilon=1/20$, eight bits suffice
+($5/128$ excess); seven do not ($5/64$). No wall-clock or statistical
+interpolation enters Figure~\ref{fig:regimes}.
+
+\section{Assumption necessity and sharpness}\label{sec:matrix}
+The matrix records what breaks when a condition is removed, not a claim
+that every instance needs it. O4, D1, D2 and P1 are stable executable
+Graveyard IDs; G1 is the correlated two-closure declaration and its separate
+Run-02 observation-map control. The supplementary scalar and binary
+controls are evaluated by \decl{program_a.sharpness}.
+\input{sharpness_table}
+
+\section{What transfers}\label{sec:scope}
+\id{exact_reformulation} means equality of feasible levels by translating
+policies both ways, as for observed states versus stage deviations.
+\id{policy_class_exactness} compares restrictions under a fixed model:
+Proposition~\ref{res:decoder} identifies epigraphs, whereas the scheduling
+comparison in Proposition~\ref{res:bb} identifies optima.
+\id{ldr_sparsity} concerns support within linear decision rules; none of
+these arguments gives a sparse optimizer in that class.
+\id{feasibility_and_stability} requires causal feasibility and a specified
+perturbation margin. A positive bit loss or a zero search residual supplies
+no such margin. With dense cross-slot recourse, noisy endogenous observations,
+or continuous sampling times the lower witnesses must be rebuilt.
+
+\paragraph{Source control.}
+The source of the 2022 timing convention is the original A4, physical
+pp.~2--6, SHA-256
+\par\noindent{\small\texttt{4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420}}.\par\noindent
+The Sec.~VI comparison is with arXiv:2301.05089v2, physical p.~12, SHA-256
+\par\noindent{\small\texttt{1d3c1d3d4e0e0ba07ba138f3e9e53015b1fd9ec7da08d2f5d9c8f0faccd49842}}.\par\noindent
+This is the preprint corresponding to the 2025 issue, not its journal pagination.
+The remaining citations identify bibliographic context, not theorems used in
+the proofs. In particular, full-text verification of Dmitruk (2025) beyond
+its bibliographic abstract remains open (the Appendix~B source-verification
+item). No theorem-level overlap or priority conclusion is drawn from that
+abstract.
+
+\paragraph{Reproducibility.}
+The companion dossier indexes all five Lean modules by declaration, the
+exact schedule prefix covers, the memory certificates and the ablations.
+From the repository root run \texttt{python3 -B -m} \decl{domains.ogu_aro.program_a.paper2_sweep}
+with an existing output directory as its argument; the outputs are
+\id{phase_map.csv} and \id{memory_tradeoff.csv}. Static linting and an offline
+referee decision check artifact consistency; neither constitutes independent
+cross-family review or human attestation.
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

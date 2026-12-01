@@ -1,0 +1,41 @@
+spec_id: adaptive_ddid
+tier: L3
+domain: ogu_aro
+title: Adaptive decision-dependent observation of a finite binary impulse register
+model_family:
+  dynamics: Finite binary impulse register over horizon T with e[i] = w[i] + u[i] and |u[i]| <= 1. In common-sign coupling w[i] = theta for one latent binary sign theta; otherwise the signs are independent.
+  information: At every date the scheduler decides whether to buy the current reading before that reading is revealed. The measurement budget r is enforced pathwise; a fixed comparator announces all reading dates ex ante.
+  uncertainty: All binary impulse paths compatible with the specified independent-sign or common-sign coupling rule, without a rectangular relaxation.
+  cost: Minimize the worst pinned terminal loss max(|e[T-1]|, |e[T-2]|) + sum_{i<T-2} |e[i]|/(4*T). Report adaptive causal decision tables and fixed offline schedules separately.
+central_question:
+  question: When do posterior sign cells make adaptive decision-dependent observation strictly cheaper than the best fixed schedule?
+  targets:
+    - "parent:tier2a_closure_scheduling"
+    - "rank 1: identify the posterior sign cells, coupling regimes, and budgets for which adaptation has a certified strict advantage."
+    - "compare exact adaptive minimax values with exact fixed offline combinations on the same finite instance grid."
+  sweep:
+    T: [3, 4, 5]
+    r: [1, 2]
+    coupling: [independent, common_sign]
+  boundary_witnesses: [O4-supermodular-synergy]
+result_taxonomy: [policy_class_exactness]
+certificate_requirement:
+  direction: minimize_cost
+  lower: Compute exact lower values by exhaustive minimax-tree enumeration; enumerate every exact offline schedule combination to obtain offline L for the fixed-schedule comparator.
+  upper: Replay one causal decision table whose observation decision is made before the current reading on every compatible path and every posterior sign cell.
+  epsilon: "0"
+  acceptance: "For each (T, r, coupling), certify adaptive U < offline L for a strict adaptive advantage, or prove a structural equality theorem covering that cell. Report tree and table node counts exactly; never infer hardness from timing."
+seed_literature:
+  anchors:
+    - doi: "10.1287/mnsc.2021.00160"
+      note: "Vayanos, Georghiou, and Yu: Robust Optimization with Decision-Dependent Information Discovery."
+    - doi: "10.1016/j.dam.2025.12.012"
+      note: "Chen, Goerigk, and Poss: The robust selection problem with information discovery."
+  queries:
+    arxiv: '"decision-dependent information discovery" AND robust optimization AND adaptive'
+    semantic_scholar: robust optimization decision-dependent information discovery adaptive observation exact minimax
+compute_budget: {max_colab_cu: 2, max_daily_eur: 0, max_lakatos_iters: 6, max_lean_targets: 3}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Produce either a certified cell with adaptive U < offline L or a structural equality theorem for every swept cell; report exact node counts rather than timing-based hardness.

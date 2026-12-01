@@ -1,0 +1,9 @@
+{
+  "anchor_lint": "100%",
+  "anchors_checked": 96,
+  "blocking_issues": [],
+  "decision": "ACCEPT",
+  "editor_findings": [],
+  "formalist_findings": [],
+  "vlm_findings": []
+}

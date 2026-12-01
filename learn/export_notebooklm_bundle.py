@@ -107,6 +107,9 @@ def _iter_dossier_files(dossier: Path) -> list[Path]:
             continue
         if any(part.startswith(".") or part == "__pycache__" for part in path.parts):
             continue
+        if path == dossier / "notebooklm_manifest.json":
+            # The reserved export receipt cannot hash itself.
+            continue
         if path.suffix.lower() in EXPORTED_EXTENSIONS:
             files.append(path)
     if not files:

@@ -1,0 +1,32 @@
+[
+  {
+    "kind": "positive_theorem",
+    "taxonomy": "policy_class_exactness",
+    "structure_class": "Attained product or concave response to nonnegative revealed weights; no dimension or cardinality limit."
+  },
+  {
+    "kind": "positive_theorem",
+    "taxonomy": "exact_reformulation",
+    "parameter_quantification": "Arbitrary closure count, block lengths and joint path set in the frozen multistage model; translate entire observed histories."
+  },
+  {
+    "kind": "positive_theorem",
+    "taxonomy": "policy_class_exactness",
+    "parameter_quantification": "For every horizon and bounded persistent scalar parameter, packing and the midpoint policy match for every retained bit budget."
+  },
+  {
+    "kind": "positive_theorem",
+    "taxonomy": "policy_class_exactness",
+    "parameter_quantification": "For every finite cancellable locked-slot register, every nonnegative row matrix and every pathwise budget, the exact projection identifies the adaptive and fixed optima."
+  },
+  {
+    "kind": "counterexample",
+    "refuted_hypothesis_id": "universal_submodular_gain",
+    "minimal_dimension": {
+      "state": 4,
+      "control": 1,
+      "horizon": 3
+    },
+    "verification": "lean4"
+  }
+]

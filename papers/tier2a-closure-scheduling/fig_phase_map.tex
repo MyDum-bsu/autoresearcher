@@ -1,0 +1,171 @@
+\documentclass[border=2mm]{standalone}
+\usepackage{amsmath}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\definecolor{seriesblue}{RGB}{18,54,112}
+\definecolor{seriesteal}{RGB}{0,126,126}
+\definecolor{seriesrust}{RGB}{178,78,45}
+
+\begin{document}
+\begin{minipage}{15cm}
+% Frozen inputs (SHA-256):
+% phase_map.csv 4320c01fe43f082dfba68374b5327f09bdf59c58e1f6827668ff01b0c0328111
+% memory_tradeoff.csv 68f11e7709aee17403cb77138eded88a93b01a820b61f47a92650952397be056
+% Numeric coordinates below are static renderings of those rows, not recomputed measurements.
+\begin{tikzpicture}
+\begin{axis}[
+    width=13.5cm,
+    height=4.5cm,
+    title={A. Signed closure-pair defect},
+    title style={font=\small\bfseries},
+    xbar,
+    bar width=0.34cm,
+    xmin=-1.25, xmax=1.25,
+    xlabel={signed pair defect $V_i+V_j-V_{\emptyset}-V_{ij}$},
+    xlabel style={font=\small},
+    symbolic y coords={1D early,1D late,additive register,shared peaks,4D LTI},
+    ytick=data,
+    yticklabel style={font=\small},
+    xtick={-1,-0.5,0,0.5,1},
+    xticklabel style={font=\small},
+    xmajorgrids,
+    major x grid style={seriesblue!14},
+    extra x ticks={0},
+    extra x tick style={major grid style={black!65,line width=0.45pt}},
+    axis line style={black!70},
+    clip=false
+  ]
+  % Source selection: phase_map.csv column defect, parsed as Fraction.
+  % Rows: submodular_early_dominance_1d, late_dominance_1d,
+  % first T=3 r=1 decoupled, first T=3 r=1 shift_bottleneck, supermodular_synergy_4d.
+  \addplot[xbar,fill=seriesteal!72,draw=seriesblue,line width=0.5pt] coordinates {
+      (-1.0,1D early)
+      (-0.5,1D late)
+      (0.0,additive register)
+      (1.0,shared peaks)
+      (1.0,4D LTI)
+  };
+\end{axis}
+\end{tikzpicture}\\[6mm]
+\begin{tikzpicture}
+\begin{axis}[
+    width=13.5cm,
+    height=4.5cm,
+    title={B. Exact search size at pathwise budget $r=2$},
+    title style={font=\small\bfseries},
+    xlabel={horizon $T$},
+    ylabel={count},
+    xlabel style={font=\small},
+    ylabel style={font=\small},
+    xtick={3,4,5,6,8,10},
+    xticklabel style={font=\small},
+    yticklabel style={font=\small},
+    ymin=0,
+    ymax=48,
+    ymajorgrids,
+    major y grid style={seriesblue!14},
+    axis line style={black!70},
+    legend columns=3,
+    legend style={at={(0.5,-0.30)},anchor=north,font=\small,draw=none,fill=none},
+    clip=false
+  ]
+  % Source selection: phase_map.csv rows with r=2.
+  % binomial column for exhaustive size-r schedule sets; bb_nodes column for each regime.
+  \addplot[color=seriesblue,mark=o,mark size=2.2pt,line width=0.9pt] coordinates {
+      (3,3)
+      (4,6)
+      (5,10)
+      (6,15)
+      (8,28)
+      (10,45)
+  };
+  \addlegendentry{binomial $\binom{T}{2}$}
+  \addplot[color=seriesteal,mark=square*,mark size=1.9pt,line width=0.9pt] coordinates {
+      (3,1)
+      (4,1)
+      (5,1)
+      (6,1)
+      (8,1)
+      (10,1)
+  };
+  \addlegendentry{additive B\&B prefixes}
+  \addplot[color=seriesrust,mark=triangle*,mark size=2.4pt,line width=0.9pt] coordinates {
+      (3,5)
+      (4,7)
+      (5,9)
+      (6,11)
+      (8,15)
+      (10,19)
+  };
+  \addlegendentry{shared-peaks B\&B prefixes}
+\end{axis}
+\end{tikzpicture}\\[6mm]
+\begin{tikzpicture}
+\begin{semilogyaxis}[
+    width=13.5cm,
+    height=4.5cm,
+    title={C. Exact retained-memory threshold at dyadic boundaries},
+    title style={font=\small\bfseries},
+    xlabel={retained bits $b$},
+    ylabel={excess terminal loss without $d$},
+    xlabel style={font=\small},
+    ylabel style={font=\small},
+    log basis y=2,
+    xmin=-0.2,
+    xmax=8.2,
+    ymin=0.0028,
+    ymax=12,
+    xtick={0,1,2,3,4,5,6,7,8},
+    xticklabel style={font=\small},
+    ytick={0.00390625,0.015625,0.0625,0.25,1,4},
+    yticklabels={$2^{-8}$,$2^{-6}$,$2^{-4}$,$2^{-2}$,$2^{0}$,$2^{2}$},
+    yticklabel style={font=\small},
+    ymajorgrids,
+    major y grid style={seriesblue!14},
+    axis line style={black!70},
+    legend columns=3,
+    legend style={at={(0.5,-0.30)},anchor=north,font=\small,draw=none,fill=none},
+    clip=false
+  ]
+  % Source selection: memory_tradeoff.csv rows with dyadic_boundary=1 for T in {1,3,10}.
+  % x: bits column; y: loss_U column (the excess over terminal disturbance d), rendered as its exact finite decimal.
+  \addplot[color=seriesblue,mark=o,mark size=2.1pt,line width=0.9pt] coordinates {
+      (0,1.0)
+      (1,0.5)
+      (2,0.25)
+      (3,0.125)
+      (4,0.0625)
+      (5,0.03125)
+      (6,0.015625)
+      (7,0.0078125)
+      (8,0.00390625)
+  };
+  \addlegendentry{$T=1$}
+  \addplot[color=seriesteal,mark=square*,mark size=1.8pt,line width=0.9pt] coordinates {
+      (0,3.0)
+      (1,1.5)
+      (2,0.75)
+      (3,0.375)
+      (4,0.1875)
+      (5,0.09375)
+      (6,0.046875)
+      (7,0.0234375)
+      (8,0.01171875)
+  };
+  \addlegendentry{$T=3$}
+  \addplot[color=seriesrust,mark=triangle*,mark size=2.3pt,line width=0.9pt] coordinates {
+      (0,10.0)
+      (1,5.0)
+      (2,2.5)
+      (3,1.25)
+      (4,0.625)
+      (5,0.3125)
+      (6,0.15625)
+      (7,0.078125)
+      (8,0.0390625)
+  };
+  \addlegendentry{$T=10$}
+\end{semilogyaxis}
+\end{tikzpicture}
+\end{minipage}
+\end{document}

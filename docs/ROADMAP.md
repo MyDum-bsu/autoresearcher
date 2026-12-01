@@ -4,7 +4,7 @@ The central question is what can be transferred from optimal guaranteed control 
 
 ## Level 0: Unified Mathematical Foundation
 
-**Status: planned in AR3-05.** [FOUNDATIONS.md](FOUNDATIONS.md) will fix the dynamics, uncertainty sets, observation history, policy class, objective direction and order of quantifiers. The current [single-closure correspondence](../research/claims/bridge-transfer-v1/correspondence.md) gives the source and target models side by side. Each proposed result must declare which of the following questions it answers.
+**Status: draft foundation fixed; human attestation pending.** [FOUNDATIONS.md](FOUNDATIONS.md) fixes the dynamics, uncertainty sets, observation history, policy class, objective direction and order of quantifiers, and contains 30 distinct resolved `lean:` tokens in its inventory map. The current [single-closure correspondence](../research/claims/bridge-transfer-v1/correspondence.md) gives the source and target models side by side. Each proposed result must declare which of the following questions it answers.
 
 | Claim class | What must be established | What does not follow |
 |---|---|---|
@@ -17,7 +17,7 @@ The central question is what can be transferred from optimal guaranteed control 
 
 ## Level 1: Paper 1 - The OGU / Two-Stage ARO Bridge and Transfer Boundaries
 
-**Status: approximately 90% proved** as a planning estimate for the mathematical core, not a measured completion rate for the manuscript. The intended location is `papers/tier1-ogu-aro-bridge/`. For one state measurement and fixed recourse, F1/F2 preserve the observed deviation and translate policies; F3 eliminates future disturbances by support tightening; F4 gives an equivalent finite vertex LP. The remaining publication work is to match each theorem's assumptions to the source model and state where transfer stops.
+**Status: unattested manuscript draft.** The Paper 1 location is [papers/tier1-ogu-aro-bridge/main.tex](../papers/tier1-ogu-aro-bridge/main.tex), with the existing [main.pdf](../papers/tier1-ogu-aro-bridge/main.pdf), [dossier inventory](../papers/dossiers/tier1-ogu-aro-bridge/theorem_inventory.json), and [offline referee report](../papers/dossiers/tier1-ogu-aro-bridge/referee_report.json). The manuscript prints 44 distinct inventoried declaration names; at the Paper 1 snapshot they resolved in an 86-entry inventory, while the current [Inventory.lean](../verification/lean/AroProofs/Inventory.lean) contains 94 names. For one state measurement and fixed recourse, F1/F2 preserve the observed deviation and translate policies; F3 eliminates future disturbances by support tightening; F4 gives an equivalent finite vertex LP. The remaining publication work is independent review, source comparison, and human attestation.
 
 | Boundary evidence | Consequence for the paper |
 |---|---|
@@ -27,13 +27,14 @@ The central question is what can be transferred from optimal guaranteed control 
 
 ## Level 2A: Paper 2 - Information Value, Closure Scheduling and Minimal Memory
 
-**Program A (`P2 + P1 + P4`): open.** Let $V(R)$ be the minimum worst-case cost with observations at dates $R$, and let $G(R)=V(\varnothing)-V(R)$. Adding an observation cannot hurt if the controller can ignore it. This does not tell us which date to choose, or whether two individually worthless observations are valuable together.
+**Status: scoped draft milestones complete; independent review and human attestation pending.** The paper links are [main.tex](../papers/tier2a-closure-scheduling/main.tex) and [main.pdf](../papers/tier2a-closure-scheduling/main.pdf). The dossier links are the [theorem inventory](../papers/dossiers/tier2a-closure-scheduling/theorem_inventory.json), [offline referee report](../papers/dossiers/tier2a-closure-scheduling/referee_report.json), frozen [phase data](../papers/dossiers/tier2a-closure-scheduling/phase_map.csv), frozen [memory data](../papers/dossiers/tier2a-closure-scheduling/memory_tradeoff.csv), and [phase-diagram note](../papers/dossiers/tier2a-closure-scheduling/03_phase_diagram.md). The scoped Lean milestone is 29 declaration names in five modules: 7 in `BridgeO4ClosureValue`, 8 in `BridgeO4Scheduling`, 5 in `BridgeO4SubmodularSubclass`, 6 in `BridgeG1Multistage`, and 3 in `BridgeG1MarkovSufficiency`. Of these, 8 are new for the subclass and Markov-sufficiency modules and 21 were already present. These are Lean declarations only; the Python generators and checkers are deterministic evidence, not kernel-certified mathematics.
 
-| Open target | Evidence and next decisive test |
+| Scoped milestone | Exact practical boundary |
 |---|---|
-| Closure scheduling (`H-O4-2`) | [Cycle 02](../research/counterexamples/O4-supermodular-synergy/) rules out universal diminishing returns. Identify a structural subclass in which $G$ is submodular or the single-date cost is quasiconvex. Test the condition against both signs of the scheduling defect before attempting a proof. |
-| Minimal memory (`H-G1-1`) | The [G1 proof](../verification/lean/AroProofs/BridgeG1Multistage.lean) separates current state from history, and [Run-02](../research/discovery/run02/manifest.json) contrasts injective and merged observations. Establish when the observed state determines the relevant history at every closure. For a fixed model and observation class, bound $b^\star(\varepsilon,T)$, the least memory in bits needed to stay within $\varepsilon$ of the full-history value at horizon $T$. |
-| Certified `[L, U]` scheduler | For a fixed admissible family of schedules, exhibit a schedule and a causal policy for $U$; bound the optimum **over all admissible schedules** from below by $L$. Report the residual, not just the value of the best schedule visited. A claimed $\varepsilon$-optimal schedule requires $U-L\leq\varepsilon$. |
+| P1: matched memory alphabet | Applies to the persistent scalar parameter family with one informative initial reading, later zero readings/reset retention, terminal control, and bounded terminal disturbance. The exact law measures retained alphabet size in bits; it is not runtime complexity, not a general POMDP covering theorem, and not prior-free transfer. |
+| P2: certified closure schedules | Applies to the rational impulse-register family with pre-reading decisions, exact current-slot closure, sufficient cancellation authority, rectangular paths, and nonnegative terminal absolute-row structure. Prefix/candidate counters are exact structural counts, not elapsed-time or asymptotic-complexity claims. Dense cross-slot recourse, noisy endogenous observations, continuous sampling times, and insufficient cancellation authority remain outside the certificate. |
+| Source verification | Dmitruk (2025) is used only as bibliographic context until full-text verification is completed; no theorem-level overlap or priority conclusion is drawn from its abstract. |
+| Review state | Offline mechanical consistency checks do not imply independent cross-family acceptance. Human attestation remains pending. |
 
 ## Level 2B: Paper 3 - Causal Affine Policies and Lifting
 

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "O4",
+    "status": "formalized",
+    "assumptions": [
+      "Terminal rows cannot impose a trade between prefixes",
+      "The closure date can be chosen using structure rather than a universal order"
+    ],
+    "evidence": "lean:AroProofs.BridgeO4ClosureValue.openLoop_subset_aro lean:AroProofs.BridgeO4ClosureValue.openLoop_subset_source lean:AroProofs.BridgeO4ClosureValue.zero_gain_of_unconstrained_terminal lean:AroProofs.BridgeO4ClosureValue.zero_gain_of_prefix_in_terminal_kernel lean:AroProofs.BridgeO4ClosureValue.openLoop_eq_shared_corner_lp lean:AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation lean:AroProofs.BridgeO4ClosureValue.exists_strict_value_of_measurement_gap lean:AroProofs.BridgeO4Scheduling.schedEmpty_subset_schedR1 lean:AroProofs.BridgeO4Scheduling.schedEmpty_subset_schedR2 lean:AroProofs.BridgeO4Scheduling.schedR1_subset_schedR12 lean:AroProofs.BridgeO4Scheduling.schedR2_subset_schedR12 lean:AroProofs.BridgeO4Scheduling.sched_collapse_of_unconstrained_terminal lean:AroProofs.BridgeO4Scheduling.exists_strict_supermodular_synergy lean:AroProofs.BridgeO4Scheduling.exists_strict_submodular_and_early_dominance lean:AroProofs.BridgeO4Scheduling.exists_strict_late_dominance"
+  },
+  {
+    "id": "H-O4-2",
+    "status": "formalized",
+    "assumptions": [
+      "Additive block payoffs",
+      "Product action set",
+      "Attainment for the closed product epigraph",
+      "Concavity on nonnegative revealed radius",
+      "Nonnegative increments",
+      "Monotonicity for submodularity alone",
+      "Single-peaked weights for the singleton cost",
+      "Nondecreasing singleton response"
+    ],
+    "evidence": "lean:AroProofs.BridgeO4SubmodularSubclass.separable_epigraph lean:AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular lean:AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation lean:AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular lean:AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex"
+  },
+  {
+    "id": "G1",
+    "status": "formalized",
+    "assumptions": [
+      "Only resolved observations enter the translation"
+    ],
+    "evidence": "lean:AroProofs.BridgeG1Multistage.multistage_stage_split lean:AroProofs.BridgeG1Multistage.multistage_forward_policy lean:AroProofs.BridgeG1Multistage.multistage_reverse_policy lean:AroProofs.BridgeG1Multistage.multistage_history_epigraph_eq_aro lean:AroProofs.BridgeG1Multistage.multistage_markov_subset_history lean:AroProofs.BridgeG1Multistage.exists_markov_strictly_weaker_than_history_k2"
+  },
+  {
+    "id": "H-G1-1",
+    "status": "formalized",
+    "assumptions": [
+      "Reachable history decodable from the last state",
+      "One admissible continuation on each statistic cell",
+      "The statistic preserves payoff-relevant predictions"
+    ],
+    "evidence": "lean:AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective lean:AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history lean:AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss"
+  },
+  {
+    "id": "P1",
+    "status": "proved",
+    "assumptions": [
+      "All retained information is charged",
+      "A whole interval of possible targets",
+      "The last reading erases the parameter",
+      "An adverse terminal disturbance is available on each parameter path"
+    ],
+    "evidence": "Packing by separated targets and matching interval controller in main.tex, Proposition 3; domains/ogu_aro/program_a/memory_tradeoff.py (MemoryProblem.certificate and min_bits)."
+  },
+  {
+    "id": "P2",
+    "status": "proved",
+    "assumptions": [
+      "Read decision before the impulse is disclosed",
+      "Enough control authority to cancel a read impulse",
+      "Past residual slots cannot be rewritten",
+      "Rectangular disturbance choices",
+      "Nonnegative terminal magnitude weights",
+      "Cover every admissible schedule at the same pathwise budget"
+    ],
+    "evidence": "One-path endpoint attack and cancellation policy in main.tex, Proposition 4; domains/ogu_aro/program_a/certified_scheduler.py (optimize, verify_search, AdaptivePolicy)."
+  }
+]

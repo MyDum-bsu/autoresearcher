@@ -1,0 +1,42 @@
+spec_id: noisy_closures
+tier: L3
+domain: ogu_aro
+title: Noisy closures and finite-alphabet memory for a persistent scalar parameter
+model_family:
+  dynamics: Scalar persistent theta in [-1,1] with terminal control u bounded by |u| <= T. The initial reading is y0 = theta + v; every later output is identically zero.
+  information: The encoder sees y0 once and retains only b bits through every later reset. The bit law is fixed before replay and cannot use unquantized noise realizations.
+  uncertainty: v is an unknown bounded noise realization with the swept radius; every parameter-noise pair compatible with the same quantized cell must be retained.
+  cost: Minimize the worst terminal absolute loss |T theta - u| over all compatible parameter and noise pairs.
+central_question:
+  question: Can a minimax bit law separate sensor-error loss from finite-alphabet memory loss?
+  targets:
+    - "parent:tier2a_closure_scheduling"
+    - "rank 2: decompose the terminal loss into the radius-induced sensor component and the quantization-alphabet component, or prove that no such separation exists."
+    - "determine when two quantized memory cells are compatible for control yet incompatible for the required terminal loss enclosure."
+  sweep:
+    noise_radius: ["0", "1/8", "1/2"]
+    bits: [0, 1, 2]
+    horizon: [1, 3, 5]
+  boundary_witnesses: [P1-memory-merge-loss]
+result_taxonomy: [policy_class_exactness]
+certificate_requirement:
+  direction: minimize_cost
+  lower: Exhibit indistinguishable parameter-noise pairs whose optimal terminal controls differ enough to force loss in every finite-bit law.
+  upper: Replay a feasible interval quantizer and causal control law over every parameter-noise pair in each cell.
+  epsilon: "1/20"
+  acceptance: "For each (noise_radius, bits, horizon), enclose the minimax loss as L <= V* <= U with U-L <= epsilon, or exhibit incompatible cells that certify a positive memory-merge loss."
+seed_literature:
+  anchors:
+    - path: corpus/extra/dvm-2024.pdf
+      sha256: 1d3c1d3d4e0e0ba07ba138f3e9e53015b1fd9ec7da08d2f5d9c8f0faccd49842
+      physical_pages: [12]
+    - doi: "10.1134/S0081543825600966"
+      note: "Dmitruk 2025 metadata only: Optimal Closed-Loop Measurement Feedback in a Linear Optimal Control Problem."
+  queries:
+    arxiv: '"quantized control" AND minimax AND bounded measurement noise'
+    semantic_scholar: optimal closed-loop measurement feedback finite alphabet bounded noise minimax control
+compute_budget: {max_colab_cu: 2, max_daily_eur: 0, max_lakatos_iters: 6, max_lean_targets: 3}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Enclose the minimax loss within 1/20 for every swept cell or exhibit explicit incompatible quantized cells witnessing a positive memory-merge loss.

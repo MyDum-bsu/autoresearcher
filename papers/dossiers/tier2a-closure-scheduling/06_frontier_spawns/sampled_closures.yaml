@@ -1,0 +1,43 @@
+spec_id: sampled_closures
+tier: L3
+domain: ogu_aro
+title: Sampled closures for a continuous scalar integrator
+model_family:
+  dynamics: Continuous scalar integrator xdot = u + w on [0,1], with x(0) = 0, terminal time T = 1, bounded measurable disturbance w, and control bound |u| <= 1.
+  information: "Use the nested dyadic menu {j/sample_count: 0 <= j < sample_count}. The initial zero-order hold control is selected ex ante and may update only at sampled times; at most r samples are used pathwise."
+  uncertainty: All measurable disturbance paths bounded pointwise by the selected amplitude, including intersample behavior not represented by grid endpoints.
+  cost: Minimize the worst terminal absolute error |x(T)| over all admissible continuous-time disturbance paths.
+central_question:
+  question: When does a finite menu of closure sample times certify the continuous-time minimax terminal error rather than only a grid-endpoint approximation?
+  targets:
+    - "parent:tier2a_closure_scheduling"
+    - "rank 3: certify whether nested sampled-mesh enclosures converge to the continuous-time value, or exhibit a positive intersample gap."
+    - "separate the value of additional samples from endpoint discretization error under a pathwise sample budget."
+    - "use the pinned A4 source as the discrete-control comparator and the Savkin DOI only as contextual sensor-scheduling evidence."
+  sweep:
+    sample_count: [2, 4, 8]
+    r: [1, 2]
+    disturbance_amplitude: [1, 2]
+  boundary_witnesses: [D2, O4-supermodular-synergy]
+result_taxonomy: [policy_class_exactness]
+certificate_requirement:
+  direction: minimize_cost
+  lower: Use endpoint attacks against every causal sampled-control law, extended where necessary to continuous-time disturbance segments.
+  upper: Bound the continuous-time reachable interval for one explicit sample menu and piecewise-constant control law; do not claim equality from grid endpoints without an intersample bound.
+  epsilon: "1/20"
+  acceptance: "For each (sample_count, r, disturbance_amplitude), compare nested-mesh enclosures. U-L<=1/20 certifies approximation only; require U=L for equality. Otherwise exhibit a positive intersample gap."
+seed_literature:
+  anchors:
+    - path: corpus/our_papers/A4_Дмитрук_2022.pdf
+      sha256: 4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420
+      physical_pages: [3, 4, 6]
+    - doi: "10.1016/S0167-6911(01)00086-X"
+      note: "Savkin, Evans, and Skafidas: The problem of optimal robust sensor scheduling; contextual record."
+  queries:
+    arxiv: '"sampled-data control" AND minimax AND bounded disturbance AND continuous time'
+    semantic_scholar: robust sensor scheduling sampled continuous-time minimax piecewise constant control intersample bound
+compute_budget: {max_colab_cu: 2, max_daily_eur: 0, max_lakatos_iters: 6, max_lean_targets: 3}
+termination_criteria:
+  artifacts: [theory_and_algorithm, necessity_matrix, phase_diagram_csv_pdf, applicability_verdict, english_manuscript_pdf, frontier_spawns]
+  referee: ACCEPT
+  decisive_test: Either close nested-mesh continuous-time enclosures within 1/20 on every swept grid or exhibit and quantify a positive intersample gap that grid endpoints cannot rule out.
