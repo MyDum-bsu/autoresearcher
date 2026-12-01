@@ -85,6 +85,12 @@
       "refuted_hypothesis": "Current-state merging always preserves the history value for a hidden persistent parameter.",
       "minimal_dimensions": {"parameter": 1, "control": 1, "horizon": 1, "histories": 2},
       "checks": [{"script": "research/counterexamples/P1-memory-merge-loss/checks/check_merge.py", "args": []}]
+    },
+    {
+      "id": "P5-causal-local-affine-gap",
+      "refuted_hypothesis": "Simplicity of the full 3-stage support polytope implies causal local affine feasibility under non-anticipativity.",
+      "minimal_dimensions": {"stage1_uncertainty": 1, "stage2_uncertainty": 1, "stage1_recourse": 1, "stage2_recourse": 1, "constraints": 5},
+      "checks": [{"script": "research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py", "args": []}]
     }
   ]
 }

@@ -1,0 +1,136 @@
+{
+  "causal_gluing_infeasibility": [
+    {
+      "causal_gluing_lp_status": "infeasible",
+      "delta": "1/2"
+    },
+    {
+      "causal_gluing_lp_status": "infeasible",
+      "delta": "1/4"
+    },
+    {
+      "causal_gluing_lp_status": "infeasible",
+      "delta": "1/10"
+    },
+    {
+      "causal_gluing_lp_status": "infeasible",
+      "delta": "1/100"
+    }
+  ],
+  "counterexample_id": "P5-causal-local-affine-gap",
+  "per_vertex_causal_local_affine": {
+    "v_B": {
+      "feasible": true,
+      "stage1_intercept": "0",
+      "stage1_slope_interval": [
+        "-1",
+        "-1"
+      ],
+      "witness_policy": {
+        "a1": "0",
+        "a2": "0",
+        "b1": "-1",
+        "c21": "0",
+        "c22": "-1"
+      }
+    },
+    "v_L": {
+      "feasible": true,
+      "stage1_intercept": "0",
+      "stage1_slope_interval": [
+        "-1",
+        "-1"
+      ],
+      "witness_policy": {
+        "a1": "0",
+        "a2": "1",
+        "b1": "-1",
+        "c21": "1",
+        "c22": "0"
+      }
+    },
+    "v_R": {
+      "feasible": true,
+      "stage1_intercept": "0",
+      "stage1_slope_interval": [
+        "1",
+        "1"
+      ],
+      "witness_policy": {
+        "a1": "0",
+        "a2": "1",
+        "b1": "1",
+        "c21": "-1",
+        "c22": "0"
+      }
+    },
+    "v_T": {
+      "feasible": true,
+      "stage1_intercept": "0",
+      "stage1_slope_interval": [
+        "1",
+        "1"
+      ],
+      "witness_policy": {
+        "a1": "0",
+        "a2": "0",
+        "b1": "1",
+        "c21": "0",
+        "c22": "1"
+      }
+    }
+  },
+  "simplex_product_positive_control": {
+    "causal_gluing_lp_status": "optimal",
+    "shared_stage1_rule": {
+      "a1": "1",
+      "b1": "0"
+    },
+    "shared_stage1_vertices": [
+      [
+        "0",
+        "0"
+      ],
+      [
+        "0",
+        "1"
+      ]
+    ],
+    "support": "[0,1] x [0,1]"
+  },
+  "support_geometry": {
+    "dimension": 2,
+    "facet_count": 4,
+    "is_simple": true,
+    "shared_stage1_history": "0",
+    "shared_stage1_vertices": [
+      [
+        "0",
+        "-1"
+      ],
+      [
+        "0",
+        "1"
+      ]
+    ],
+    "vertex_count": 4,
+    "vertex_degrees": {
+      "(-1,0)": 2,
+      "(0,-1)": 2,
+      "(0,1)": 2,
+      "(1,0)": 2
+    }
+  },
+  "sympy_certificate": {
+    "global_causal_policy": {
+      "y1": "|xi1|",
+      "y2": "|xi2|"
+    },
+    "pinned_slope_v_B": "-1",
+    "pinned_slope_v_T": "1",
+    "quadrants_certified": 4,
+    "slope_incompatibility_gap": "2"
+  },
+  "target_frontier": "P5-dai-ho-3stage-causal-local-affine",
+  "verdict": "REFUTED"
+}

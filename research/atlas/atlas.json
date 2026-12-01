@@ -1299,6 +1299,181 @@
       "sources": [
         "research/counterexamples/P1-memory-merge-loss/results.json"
       ]
+    },
+    {
+      "id": "ce-p5-causal-local-affine-gap",
+      "kind": "counterexample",
+      "status": "falsified",
+      "domain": "counterexamples",
+      "title_en": "P5-causal-local-affine-gap: simple 3-stage support polytope with incompatible stage-1 affine gluing",
+      "title_ru": "P5-causal-local-affine-gap: простой 3-этапный многогранник носителя с несовместимой склейкой аффинных правил 1-го этапа",
+      "statement_en": "On the simple 2D l1-diamond U = {|xi_1| + |xi_2| <= 1} (all 4 vertices of degree 2 = dim), the 5-inequality 3-stage fixed-recourse instance is globally causally feasible via (|xi_1|, |xi_2|) and locally causally affine feasible at every individual vertex, yet no causal locally affine policy exists across the shared-history fiber {v_T, v_B} (xi_1 = 0) because v_T pins stage-1 slope +1 while v_B pins -1.",
+      "statement_ru": "На простом 2D l1-ромбе U = {|xi_1| + |xi_2| <= 1} (все 4 вершины степени 2 = dim) 3-этапная задача с фиксированным рекурсом глобально каузально допустима через (|xi_1|, |xi_2|) и локально каузально аффинно допустима в каждой отдельной вершине, но не допускает единого каузального локально-аффинного правила на слое {v_T, v_B} (xi_1 = 0), поскольку v_T фиксирует наклон +1, а v_B — наклон -1.",
+      "lean_decls": [],
+      "oracles": [
+        "research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py"
+      ],
+      "guides": [
+        "research/counterexamples/P5-causal-local-affine-gap/derivation.md"
+      ],
+      "sources": [
+        "research/counterexamples/P5-causal-local-affine-gap/results.json",
+        "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean"
+      ]
+    },
+    {
+      "id": "thm-p5-causal-local-affine",
+      "kind": "theorem",
+      "status": "lean_proved",
+      "domain": "aro_exactness",
+      "title_en": "P5: 3-Stage Causal Local Affine Feasibility — Simple-Support Refutation and Simplex-Projection Sufficiency",
+      "title_ru": "P5: 3-этапная каузальная локально-аффинная допустимость — опровержение простого носителя и достаточность симплициальной проекции",
+      "statement_en": "Simplicity of the full 3-stage support polytope U does not imply causal local affine feasibility under non-anticipativity (refuted on the 2D l1-diamond). Conversely, whenever U admits a shared simplex stage-1 chart (simplex-product support or fiber-preserving affine retraction), global causal feasibility implies causal local affine feasibility in arbitrary dimension and recourse.",
+      "statement_ru": "Простота полного 3-этапного многогранника носителя U не влечёт каузальной локально-аффинной допустимости при неупреждаемости (опровергнуто на 2D l1-ромбе). Напротив, если U допускает общую симплициальную карту первого этапа (произведение симплексов или послойную аффинную ретракцию), то глобальная каузальная допустимость влечёт каузальную локально-аффинную допустимость в произвольной размерности.",
+      "formalized_scope": {
+        "proved_in_lean": "Exact refutation on the simple 2D l1-diamond (`exists_simple_support_causal_local_affine_gap`) and arbitrary-dimension sufficient gluing theorems for shared simplex projection, simplex product, and fiber-preserving affine retractions.",
+        "not_proved_in_lean": "Full necessary-and-sufficient combinatorial characterization of causal gluing beyond simplex-projected / fiber-retractable supports or >3 stages."
+      },
+      "lean_decls": [
+        {
+          "decl": "AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_product_or_simplex_projection",
+          "file": "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean",
+          "lean_signature": "theorem causal_local_affine_feasible_of_product_or_simplex_projection {d₁ d₂ m₁ m₂ k : ℕ} {ι : Type*} (P : ThreeStageFixedRecourse d₁ d₂ m₁ m₂ k) (U : Set ((Fin d₁ → ℝ) × (Fin d₂ → ℝ))) (v₀ : Fin d₁ → ℝ) (M₁ : (Fin d₁ → ℝ) ≃ₗ[ℝ] (Fin d₁ → ℝ)) (w₀ : ι → (Fin d₂ → ℝ)) (M₂ : ι → ((Fin d₂ → ℝ) ≃ₗ[ℝ] (Fin d₂ → ℝ))) (hchart : ∀ (α : ι) (s₁ : Fin d₁ → ℝ) (s₂ : Fin d₂ → ℝ), s₁ ∈ stdSimplex d₁ → s₂ ∈ stdSimplex d₂ → (v₀ + M₁ s₁, w₀ α + M₂ α s₂) ∈ U) (hfeas : GlobalCausalFeasible P U) : ∃ (a₁ : Fin m₁ → ℝ) (A₁ : (Fin d₁ → ℝ) →ₗ[ℝ] (Fin m₁ → ℝ)), ∀ α : ι, ∃ (a₂ : Fin m₂ → ℝ) (A₂₁ : (Fin d₁ → ℝ) →ₗ[ℝ] (Fin m₂ → ℝ)) (A₂₂ : (Fin d₂ → ℝ) →ₗ[ℝ] (Fin m₂ → ℝ)), ∀ s ∈ cornerSimplex d₁ d₂, let ξ₁ :="
+        },
+        {
+          "decl": "AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product",
+          "file": "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean",
+          "lean_signature": "theorem causal_local_affine_feasible_on_simplex_product {d₁ d₂ m₁ m₂ k : ℕ} (P : ThreeStageFixedRecourse d₁ d₂ m₁ m₂ k) (hfeas : GlobalCausalFeasible P (stdSimplex d₁ ×ˢ stdSimplex d₂)) : CausalFiberLocalAffineFeasible P (stdSimplex d₁ ×ˢ stdSimplex d₂) {p | p.1 = 0 ∧ ∃ β : Option (Fin d₂), p.2 = simplexVertex d₂ β} (1 / ((d₂ + 1 : ℝ) * (d₁ + d₂ + 1 : ℝ))) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction",
+          "file": "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean",
+          "lean_signature": "theorem causal_local_affine_feasible_of_fiber_retraction {d₁ d₂ m₁ m₂ k : ℕ} (P : ThreeStageFixedRecourse d₁ d₂ m₁ m₂ k) (U : Set ((Fin d₁ → ℝ) × (Fin d₂ → ℝ))) (G : (Fin d₁ → ℝ) →ₗ[ℝ] (Fin d₂ → ℝ)) (hret : ∀ s₁ ∈ stdSimplex d₁, ∀ s₂ ∈ stdSimplex d₂, (s₁, G s₁ + s₂) ∈ U) (hfeas : GlobalCausalFeasible P U) : ∃ (a₁ : Fin m₁ → ℝ) (A₁ : (Fin d₁ → ℝ) →ₗ[ℝ] (Fin m₁ → ℝ)) (a₂ : Fin m₂ → ℝ) (A₂₁ : (Fin d₁ → ℝ) →ₗ[ℝ] (Fin m₂ → ℝ)) (A₂₂ : (Fin d₂ → ℝ) →ₗ[ℝ] (Fin m₂ → ℝ)), ∀ s ∈ cornerSimplex d₁ d₂, FeasibleAt P s.1 (G s.1 + s.2) (a₁ + A₁ s.1) (a₂ + A₂₁ s.1 + A₂₂ (G s.1 + s.2)) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap",
+          "file": "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean",
+          "lean_signature": "theorem exists_simple_support_causal_local_affine_gap : ∃ (P : ThreeStageFixedRecourse 1 1 1 1 5) (U : Set ((Fin 1 → ℝ) × (Fin 1 → ℝ))) (vT vB vR vL : (Fin 1 → ℝ) × (Fin 1 → ℝ)), (vT ∈ U ∧ vB ∈ U ∧ vR ∈ U ∧ vL ∈ U) ∧ (p5ActiveFacetCount vT = 2 ∧ p5ActiveFacetCount vB = 2 ∧ p5ActiveFacetCount vR = 2 ∧ p5ActiveFacetCount vL = 2) ∧ GlobalCausalFeasible P U ∧ (VertexCausalLocalAffineFeasible P U vT (1 / 2) ∧ VertexCausalLocalAffineFeasible P U vB (1 / 2) ∧ VertexCausalLocalAffineFeasible P U vR (1 / 2) ∧ VertexCausalLocalAffineFeasible P U vL (1 / 2)) ∧ (vT.1 = vB.1 ∧ vT ≠ vB) ∧ (∀ ε : ℝ, 0 < ε → ¬ CausalFiberStage1AffineFeasible P U {vT, vB} ε ∧ ¬ CausalFiberLocalAffineFeasible P U {vT, vB} ε) :="
+        }
+      ],
+      "oracles": [
+        "research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py"
+      ],
+      "guides": [
+        "research/counterexamples/P5-causal-local-affine-gap/derivation.md"
+      ],
+      "sources": [
+        "verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean",
+        "research/counterexamples/P5-causal-local-affine-gap/results.json"
+      ]
+    },
+    {
+      "id": "thm-p6-ldr-sparsity-dichotomy",
+      "kind": "theorem",
+      "status": "oracle_verified",
+      "domain": "aro_exactness",
+      "title_en": "P6: Lu-Sturt Budget-Coupled LDR Sparsity Dichotomy and Two-Gap Separation",
+      "title_ru": "P6: дихотомия разреженности LDR при бюджетном связывании (Lu-Sturt) и разделение двух разрывов",
+      "statement_en": "Under strong budget coupling k = floor(T/2) across T in {3,4,5,6,8,10,12}, the exact Lu-Sturt production-inventory model exhibits a sharp dichotomy: for c <= h, the 1-lag O(T)-sparse base-stock LDR is globally optimal with zero sparsification and policy-class gaps; for c > h, every optimal raw-basis LDR has exact necessary slope support of size Theta(kT) = Omega(T^2) (verified by dual LP entry-knockouts), while sparsification gap V_{sparse-LDR} - V*_LDR and policy-class suboptimality V*_LDR - V*_ARO are strictly separated with certified [L, U] bounds.",
+      "statement_ru": "При сильном бюджетном связывании k = floor(T/2) на горизонтах T in {3,4,5,6,8,10,12} точная модель производства и запасов Lu-Sturt демонстрирует резкую дихотомию: при c <= h 1-лаговое O(T)-разреженное LDR глобально оптимально без разрывов, а при c > h каждое оптимальное LDR в исходном базисе имеет строго необходимый носитель размера Theta(kT) = Omega(T^2), при строгом разделении разрыва разреживания и субоптимальности класса политик с сертифицированными [L, U].",
+      "lean_decls": [],
+      "oracles": [
+        "domains/ogu_aro/program_b/p6_ldr_sparsity.py"
+      ],
+      "guides": [
+        "research/guides/07-o1-adr-exactness/01-intuition-and-map.md"
+      ],
+      "sources": [
+        "domains/ogu_aro/program_b/p6_ldr_sparsity.py",
+        "domains/ogu_aro/program_b/p6_sparsity_phase.csv"
+      ]
+    },
+    {
+      "id": "thm-o8-parametric-suffix-coverage",
+      "kind": "theorem",
+      "status": "lean_proved",
+      "domain": "closure_scheduling",
+      "title_en": "H-O8-1: Parametric Quantifier-Gap Formula and Multidimensional Suffix-Coverage Criterion",
+      "title_ru": "H-O8-1: параметрическая формула разрыва кванторов и многомерный критерий покрытия суффиксным управлением",
+      "statement_en": "For the parametric 1D single-closure integrator with disturbance radius rho >= 0 and post-closure authority umax >= 0 (u0max >= rho), V({1}) - V_mm^prefix = max(0, rho - umax), vanishing iff umax >= rho and growing linearly for umax < rho. Inside frozen BridgeFormalV2.Data in arbitrary dimension n >= 1, whenever the suffix control reachability admits a compact convex residual authority S_0 covering the propagated prefix zonotope A^q(D.Z), the prefix quantifier commitment gap vanishes identically (D.aroLevels = prefixMaximinLevels D).",
+      "statement_ru": "Для параметрического 1D интегратора с радиусом возмущений rho >= 0 и ресурсом управления umax >= 0 (u0max >= rho) выполняется V({1}) - V_mm^prefix = max(0, rho - umax). В замороженной модели BridgeFormalV2.Data произвольной размерности n >= 1 покрытие суффиксным управлением распространяемого зонотопа A^q(D.Z) гарантирует тождественное обращение в нуль разрыва кванторов (D.aroLevels = prefixMaximinLevels D).",
+      "formalized_scope": {
+        "proved_in_lean": "Exact parametric 1D formula (`parametric_1d_quantifier_gap_formula`), arbitrary-dimension suffix-coverage zero-gap theorem (`prefix_quantifier_gap_zero_of_suffix_coverage`) via geometric Hahn-Banach inside frozen `BridgeFormalV2.Data`, and arbitrary-dimension integrator instantiation (`prefix_quantifier_gap_zero_nd_integrator`).",
+        "not_proved_in_lean": "Necessary-and-sufficient characterization of zero prefix quantifier gap for arbitrary non-symmetric or multi-closure dynamics."
+      },
+      "lean_decls": [
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem parametric_1d_quantifier_gap_formula (ρ u0max umax : ℝ) (hρ : 0 ≤ ρ) (hu0 : ρ ≤ u0max) (hu : 0 ≤ umax) : sInf (minimaxLevels1D ρ u0max umax) = ρ + max 0 (ρ - umax) ∧ sInf (prefixMaximinLevels1D ρ u0max umax) = ρ ∧ sInf (minimaxLevels1D ρ u0max umax) - sInf (prefixMaximinLevels1D ρ u0max umax) = max 0 (ρ - umax) ∧ (sInf (minimaxLevels1D ρ u0max umax) - sInf (prefixMaximinLevels1D ρ u0max umax) = 0 ↔ ρ ≤ umax) ∧ (umax < ρ → sInf (minimaxLevels1D ρ u0max umax) - sInf (prefixMaximinLevels1D ρ u0max umax) = ρ - umax) ∧ (ρ ≤ umax → sInf (minimaxLevels1D ρ u0max umax) - sInf (fullMaximinLevels1D ρ u0max umax) = ρ) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_of_suffix_coverage",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem prefix_quantifier_gap_zero_of_suffix_coverage (D : Data) (S₀ : Set (Vec D.n)) (hS₀_conv : Convex ℝ S₀) (hS₀_comp : IsCompact S₀) (hcover_sub : ∀ b : D.ControlBlock D.q, ∃ s₀ ∈ S₀, ∃ w ∈ propagatedZonotope D, suffixControlMap D b.val = s₀ + w) (hcover_realize : ∀ s₀ ∈ S₀, ∃ y : D.DeviationPolicy, ∀ xi : D.Z, suffixControlMap D (y.rule xi).val = s₀ - (D.A ^ D.q) xi.val) : D.aroLevels = prefixMaximinLevels D ∧ D.sourceLevels = prefixMaximinLevels D :="
+        },
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_nd_integrator",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem prefix_quantifier_gap_zero_nd_integrator (n rows : ℕ) (hn : 0 < n) (ρ umax : ℝ) (hρ : 0 < ρ) (hu : ρ ≤ umax) (x0 : Vec n) (H : Vec n →ₗ[ℝ] Vec rows) (gmin gmax : Vec rows) (c : Vec n →ₗ[ℝ] ℝ) : let D : Data :="
+        }
+      ],
+      "oracles": [
+        "domains/ogu_aro/program_b/p7_causal_lifting.py"
+      ],
+      "guides": [
+        "research/guides/01-bridge-packet-01/02-propositions-and-chains.md"
+      ],
+      "sources": [
+        "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+        "domains/ogu_aro/program_b/p7_lifting_phase.csv"
+      ]
+    },
+    {
+      "id": "thm-p7-causal-lifting-hierarchy",
+      "kind": "theorem",
+      "status": "lean_proved",
+      "domain": "aro_exactness",
+      "title_en": "P7: Convergent Causal Lifting Hierarchy [L_m, U_m], O(1/m) Breakpoint-Hinge Rate, and Arbitrary-d Kuhn Exactness",
+      "title_ru": "P7: сходящаяся иерархия каузальных поднятий [L_m, U_m], скорость O(1/m) для кусочно-аффинных шарниров и точность триангуляции Куна в произвольной размерности",
+      "statement_en": "Nested causal feature liftings phi_0 <= ... <= phi_m produce monotone upper bounds U_m >= U_{m+1} >= V*, while nested uncertainty grids G_0 <= ... <= G_m <= Xi produce monotone relaxation lower bounds L_m <= L_{m+1} <= V*. Uniform m-piece breakpoint hinge lifting achieves uniform error <= K/m on K-Lipschitz recourse (exact 0 on grid-aligned piecewise-linear policies) with two-sided gap U_m - L_m <= 2K/m -> 0, and Kuhn/Freudenthal simplicial causal PWA policies are exact on [-1, 1]^d in arbitrary dimension d.",
+      "statement_ru": "Вложенные каузальные поднятия признаков phi_0 <= ... <= phi_m дают монотонные верхние оценки U_m >= U_{m+1} >= V*, а вложенные сетки G_0 <= ... <= G_m <= Xi — монотонные нижние оценки L_m <= L_{m+1} <= V*. Равномерное m-кусочное шарнирное поднятие даёт равномерную ошибку <= K/m для K-липшицевых правил (и 0 при совпадении изломов с сеткой) с двусторонней сходимостью U_m - L_m <= 2K/m -> 0, а симплициальная кусочно-аффинная политика Куна-Фройденталя точна на [-1, 1]^d в произвольной размерности d.",
+      "formalized_scope": {
+        "proved_in_lean": "Nested feature upper-bound monotonicity (`nested_lifted_adr_hierarchy_monotone`), nested grid lower-bound monotonicity (`nested_grid_relaxation_lower_bounds_monotone`), explicit O(1/m) breakpoint-hinge error & Tendsto-0 convergence (`breakpoint_hinge_lifting_error_bound_and_convergence`), and arbitrary-dimension Kuhn/Freudenthal box exactness (`kuhn_pwa_exact_on_box_nd`).",
+        "not_proved_in_lean": "Polynomial-time tractability of d-dimensional Kuhn simplicial lifting as d grows (which requires O(2^d) vertices in the worst case)."
+      },
+      "lean_decls": [
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.nested_lifted_adr_hierarchy_monotone",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem nested_lifted_adr_hierarchy_monotone {d m k : ℕ} (P : FixedRecourseARO d m k) (Ξ : Set (Fin d → ℝ)) (L : ℕ → ℕ) (φ : (n : ℕ) → (Fin d → ℝ) → (Fin (L n) → ℝ)) (hnest : ∀ n : ℕ, ∃ M : (Fin (L (n + 1)) → ℝ) →ₗ[ℝ] (Fin (L n) → ℝ), ∀ ξ, φ n ξ = M (φ (n + 1) ξ)) : (∀ n : ℕ, liftedAdrLevels P Ξ (φ n) ⊆ liftedAdrLevels P Ξ (φ (n + 1)) ∧ liftedAdrLevels P Ξ (φ n) ⊆ aroLevels P Ξ) ∧ (BddBelow (aroLevels P Ξ) → (liftedAdrLevels P Ξ (φ 0)).Nonempty → ∀ n : ℕ, sInf (aroLevels P Ξ) ≤ sInf (liftedAdrLevels P Ξ (φ (n + 1))) ∧ sInf (liftedAdrLevels P Ξ (φ (n + 1))) ≤ sInf (liftedAdrLevels P Ξ (φ n))) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem nested_grid_relaxation_lower_bounds_monotone {d m k : ℕ} (P : FixedRecourseARO d m k) (Ξ : Set (Fin d → ℝ)) (G : ℕ → Set (Fin d → ℝ)) (hmono : ∀ n : ℕ, G n ⊆ G (n + 1)) (hsub : ∀ n : ℕ, G n ⊆ Ξ) : (∀ n : ℕ, aroLevels P Ξ ⊆ aroLevels P (G (n + 1)) ∧ aroLevels P (G (n + 1)) ⊆ aroLevels P (G n)) ∧ (BddBelow (aroLevels P (G 0)) → (aroLevels P Ξ).Nonempty → ∀ n : ℕ, sInf (aroLevels P (G n)) ≤ sInf (aroLevels P (G (n + 1))) ∧ sInf (aroLevels P (G (n + 1))) ≤ sInf (aroLevels P Ξ)) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem breakpoint_hinge_lifting_error_bound_and_convergence (K : ℝ) (hK : 0 ≤ K) : (∀ (m : ℕ) (_hm : 0 < m) (f : ℝ → ℝ), (∀ x y, |f x - f y| ≤ K * |x - y|) → ∀ x ∈ Set.Icc (-1 : ℝ) 1, |breakpointPwaInterp m f x - f x| ≤ K / (m : ℝ)) ∧ (∀ (m : ℕ) (_hm : 0 < m) (f : ℝ → ℝ), (∀ r < m, ∀ x ∈ Set.Icc (gridPoint m r) (gridPoint m (r + 1)), f x = f (gridPoint m r) + pwaSlope m f r * (x - gridPoint m r)) → ∀ x ∈ Set.Icc (-1 : ℝ) 1, breakpointPwaInterp m f x = f x) ∧ (∀ (Vstar : ℝ) (L U : ℕ → ℝ), (∀ m : ℕ, 0 < m → L m ≤ Vstar ∧ Vstar ≤ U m ∧ Vstar - L m ≤ K / (m : ℝ) ∧ U m - Vstar ≤ K / (m : ℝ)) → (∀ m : ℕ, 0 < m → U m - L m ≤ 2 * K / (m : ℝ)) ∧ Tendsto (fun m : ℕ => 2 * K / (m : ℝ)) atTop (nhds 0)) :="
+        },
+        {
+          "decl": "AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd",
+          "file": "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+          "lean_signature": "theorem kuhn_pwa_exact_on_box_nd {d m k : ℕ} (P : FixedRecourseARO d m k) (eta : ℝ) (haro : eta ∈ aroLevels P (boxND d)) : ∃ yVert : (Fin d → ℝ) → (Fin m → ℝ), ∀ ξ ∈ boxND d, (∀ i : Fin k, P.B (kuhnPwaPolicy yVert ξ) i ≤ P.h0 i + P.H ξ i) ∧ P.c (kuhnPwaPolicy yVert ξ) ≤ eta :="
+        }
+      ],
+      "oracles": [
+        "domains/ogu_aro/program_b/p7_causal_lifting.py"
+      ],
+      "guides": [
+        "research/guides/07-o1-adr-exactness/01-intuition-and-map.md"
+      ],
+      "sources": [
+        "verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean",
+        "domains/ogu_aro/program_b/p7_lifting_phase.csv"
+      ]
     }
   ],
   "edges": [
@@ -1616,6 +1791,56 @@
       "source": "ce-p1-memory-merge-loss",
       "target": "thm-g1-reachable-reconstruction",
       "relation": "related_gap"
+    },
+    {
+      "source": "thm-p5-causal-local-affine",
+      "target": "thm-o1-adr-simplex-1d-2d",
+      "relation": "depends_on"
+    },
+    {
+      "source": "thm-p5-causal-local-affine",
+      "target": "conj-o1-adr-exactness-char",
+      "relation": "special_case_of"
+    },
+    {
+      "source": "ce-p5-causal-local-affine-gap",
+      "target": "thm-p5-causal-local-affine",
+      "relation": "related_gap"
+    },
+    {
+      "source": "ce-p5-causal-local-affine-gap",
+      "target": "conj-o1-adr-exactness-char",
+      "relation": "refutes"
+    },
+    {
+      "source": "thm-p6-ldr-sparsity-dichotomy",
+      "target": "conj-o1-adr-exactness-char",
+      "relation": "related_gap"
+    },
+    {
+      "source": "thm-p6-ldr-sparsity-dichotomy",
+      "target": "gen-multistage-k-closures",
+      "relation": "related_gap"
+    },
+    {
+      "source": "thm-o8-parametric-suffix-coverage",
+      "target": "ce-o8-sion-gap",
+      "relation": "generalizes"
+    },
+    {
+      "source": "thm-o8-parametric-suffix-coverage",
+      "target": "conj-o8-quantifier-gap",
+      "relation": "special_case_of"
+    },
+    {
+      "source": "thm-p7-causal-lifting-hierarchy",
+      "target": "thm-o1-adr-simplex-1d-2d",
+      "relation": "generalizes"
+    },
+    {
+      "source": "thm-p7-causal-lifting-hierarchy",
+      "target": "conj-o1-adr-exactness-char",
+      "relation": "special_case_of"
     }
   ]
 }

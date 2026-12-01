@@ -199,6 +199,27 @@ BUILTIN_WITNESSES: tuple[tuple[str, str, tuple, tuple], ...] = (
         (("measurable reachable decoder", "injective on reachable histories"),),
     ),
     (
+        "P5-causal-local-affine-gap",
+        "Simplicity of the full 3-stage support polytope implies causal local affine feasibility under non-anticipativity.",
+        (
+            (
+                ("simple", "simplicity"),
+                ("3-stage", "three-stage", "causal", "non-anticipativ", "nonanticipativ"),
+                ("local affine", "locally affine", "affine gluing", "local linear"),
+            ),
+        ),
+        (
+            (
+                "product of simplices",
+                "simplex projection",
+                "simplex_projection",
+                "fiber-preserving affine retraction",
+                "fiber_preserving_affine_retraction",
+                "product_or_simplex_projection",
+            ),
+        ),
+    ),
+    (
         "O1-fullrank-shear-gap",
         "H-O1-1: invertible recourse and coordinate terminal bounds suffice "
         "for ADR exactness.",

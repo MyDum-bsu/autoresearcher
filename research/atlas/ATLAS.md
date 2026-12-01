@@ -7,14 +7,14 @@
 
 | Метрика | Значение |
 |---|---|
-| Всего узлов в графе | **40** |
-| Направленных связей (DAG) | **63** |
-| Доказано в Lean 4 (`lean_proved`) | **18 узлов (63 живых деклараций)** |
-| Проверено точными оракулами (`oracle_verified`) | **8** |
-| Контрпримеры / границы (`falsified`) | **9** |
+| Всего узлов в графе | **45** |
+| Направленных связей (DAG) | **73** |
+| Доказано в Lean 4 (`lean_proved`) | **21 узлов (74 живых деклараций)** |
+| Проверено точными оракулами (`oracle_verified`) | **9** |
+| Контрпримеры / границы (`falsified`) | **10** |
 | Открытые гипотезы и цели обобщения (`open`) | **5** |
 
-Распределение по типам узлов: Предпосылка (`axiom_assumption`): **1**, Контрпример (`counterexample`): **10**, Определение (`definition`): **4**, Цель обобщения (`generalization_target`): **2**, Лемма (`lemma`): **3**, Открытая гипотеза (`open_conjecture`): **4**, Теорема (`theorem`): **16**.
+Распределение по типам узлов: Предпосылка (`axiom_assumption`): **1**, Контрпример (`counterexample`): **11**, Определение (`definition`): **4**, Цель обобщения (`generalization_target`): **2**, Лемма (`lemma`): **3**, Открытая гипотеза (`open_conjecture`): **4**, Теорема (`theorem`): **20**.
 
 ## 2. Граф зависимостей и исследовательской границы (Mermaid DAG)
 
@@ -60,6 +60,11 @@ flowchart TD
     thm_g1_reachable_reconstruction["thm-g1-reachable-reconstruction (lean_proved)"]
     thm_o4_additive_radius["thm-o4-additive-radius (lean_proved)"]
     ce_p1_memory_merge_loss["ce-p1-memory-merge-loss (falsified)"]
+    ce_p5_causal_local_affine_gap["ce-p5-causal-local-affine-gap (falsified)"]
+    thm_p5_causal_local_affine["thm-p5-causal-local-affine (lean_proved)"]
+    thm_p6_ldr_sparsity_dichotomy["thm-p6-ldr-sparsity-dichotomy (oracle_verified)"]
+    thm_o8_parametric_suffix_coverage["thm-o8-parametric-suffix-coverage (lean_proved)"]
+    thm_p7_causal_lifting_hierarchy["thm-p7-causal-lifting-hierarchy (lean_proved)"]
     def_exogenous_deviation -->|depends_on| def_ogu_system
     def_exogenous_deviation -->|depends_on| ax_fixed_recourse_box
     def_borel_policies -->|depends_on| def_exogenous_deviation
@@ -123,6 +128,16 @@ flowchart TD
     thm_g1_reachable_reconstruction -->|depends_on| thm_g1_multistage_bridge
     thm_o4_additive_radius -->|special_case_of| conj_o4_closure_scheduling
     ce_p1_memory_merge_loss -.->|related_gap| thm_g1_reachable_reconstruction
+    thm_p5_causal_local_affine -->|depends_on| thm_o1_adr_simplex_1d_2d
+    thm_p5_causal_local_affine -->|special_case_of| conj_o1_adr_exactness_char
+    ce_p5_causal_local_affine_gap -.->|related_gap| thm_p5_causal_local_affine
+    ce_p5_causal_local_affine_gap -.->|refutes| conj_o1_adr_exactness_char
+    thm_p6_ldr_sparsity_dichotomy -.->|related_gap| conj_o1_adr_exactness_char
+    thm_p6_ldr_sparsity_dichotomy -.->|related_gap| gen_multistage_k_closures
+    thm_o8_parametric_suffix_coverage ==>|generalizes| ce_o8_sion_gap
+    thm_o8_parametric_suffix_coverage -->|special_case_of| conj_o8_quantifier_gap
+    thm_p7_causal_lifting_hierarchy ==>|generalizes| thm_o1_adr_simplex_1d_2d
+    thm_p7_causal_lifting_hierarchy -->|special_case_of| conj_o1_adr_exactness_char
 ```
 
 ## 3. Карта узлов по доменам
@@ -159,6 +174,9 @@ flowchart TD
 | `thm-t7-simplex-exact` | Теорема | Проверено точным оракулом | T7: Точность линейных/аффинных правил на симплексе Delta_2 | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `conj-o1-adr-exactness-char` | Открытая гипотеза | Открытая гипотеза / цель | O1: Проверяемое необходимое и достаточное условие точности ADR за пределами M1–M2 | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `thm-o1-adr-simplex-1d-2d` | Теорема | Доказано в Lean 4 | O1 (частично): точность ADR на симплексе, барицентрические сизигии T3 и дихотомия 1D против 2D в BridgeFormalV2 | Lean 4: `AroProofs.BridgeO1ADRExactness.static_subset_adr_subset_aro`, `AroProofs.BridgeO1ADRExactness.adr_exact_on_simplex`, `AroProofs.BridgeO1ADRExactness.barycentric_syzygy_adr_coupling`, `AroProofs.BridgeO1ADRExactness.chen_zhang_t3_adr_gap`, `AroProofs.BridgeO1ADRExactness.bridge_adr_subset_aro_and_source`, `AroProofs.BridgeO1ADRExactness.bridge_adr_exact_1d`, `AroProofs.BridgeO1ADRExactness.exists_bridge_2d_strict_adr_gap`; Оракул: `verification/falsifiers/run01/falsify_o1.py` |
+| `thm-p5-causal-local-affine` | Теорема | Доказано в Lean 4 | P5: 3-этапная каузальная локально-аффинная допустимость — опровержение простого носителя и достаточность симплициальной проекции | Lean 4: `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_product_or_simplex_projection`, `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product`, `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction`, `AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap`; Оракул: `research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py` |
+| `thm-p6-ldr-sparsity-dichotomy` | Теорема | Проверено точным оракулом | P6: дихотомия разреженности LDR при бюджетном связывании (Lu-Sturt) и разделение двух разрывов | Оракул: `domains/ogu_aro/program_b/p6_ldr_sparsity.py` |
+| `thm-p7-causal-lifting-hierarchy` | Теорема | Доказано в Lean 4 | P7: сходящаяся иерархия каузальных поднятий [L_m, U_m], скорость O(1/m) для кусочно-аффинных шарниров и точность триангуляции Куна в произвольной размерности | Lean 4: `AroProofs.BridgeP7CausalLiftingO8.nested_lifted_adr_hierarchy_monotone`, `AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone`, `AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence`, `AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd`; Оракул: `domains/ogu_aro/program_b/p7_causal_lifting.py` |
 
 ### Ценность информации и выбор расписания R (O4, O8)
 
@@ -171,6 +189,7 @@ flowchart TD
 | `conj-o8-quantifier-gap` | Открытая гипотеза | Открытая гипотеза / цель | O8: Зазор порядка квантификаторов minimax против maximin (V(R) - V_mm) | Оракул: `research/counterexamples/O8-sion-gap/checks/check_o8_gap.py`, `verification/oracles/exact_lp.py`, `verification/oracles/m0/pilot/checkers/finite_bellman.py` |
 | `thm-o4-single-closure-value` | Теорема | Доказано в Lean 4 | O4 (одно замыкание): критерий строгого выигрыша от измерения и машинный свидетель разрыва 4 > 2 | Lean 4: `AroProofs.BridgeO4ClosureValue.openLoop_subset_aro`, `AroProofs.BridgeO4ClosureValue.openLoop_subset_source`, `AroProofs.BridgeO4ClosureValue.zero_gain_of_unconstrained_terminal`, `AroProofs.BridgeO4ClosureValue.zero_gain_of_prefix_in_terminal_kernel`, `AroProofs.BridgeO4ClosureValue.openLoop_eq_shared_corner_lp`, `AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation`, `AroProofs.BridgeO4ClosureValue.exists_strict_value_of_measurement_gap`; Оракул: `verification/falsifiers/run01/falsify_o4.py` |
 | `thm-o4-additive-radius` | Теорема | Доказано в Lean 4 | Сумма независимых минимумов и вогнутый отклик на раскрытие информации | Lean 4: `AroProofs.BridgeO4SubmodularSubclass.separable_epigraph`, `AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular`, `AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation`, `AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular`, `AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex`; Оракул: `domains/ogu_aro/program_a/sweep.py` |
+| `thm-o8-parametric-suffix-coverage` | Теорема | Доказано в Lean 4 | H-O8-1: параметрическая формула разрыва кванторов и многомерный критерий покрытия суффиксным управлением | Lean 4: `AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula`, `AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_of_suffix_coverage`, `AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_nd_integrator`; Оракул: `domains/ogu_aro/program_b/p7_causal_lifting.py` |
 
 ### Границы и контрпримеры (D1-D2, E, A-S1, T2-T5)
 
@@ -186,6 +205,7 @@ flowchart TD
 | `ce-t5-beg18-separating` | Контрпример | Опровергнуто / контрпример | Контрпример T5: разделяющее семейство BEG18 (m=900, зазор Omega(sqrt(m))) | Оракул: `verification/falsifiers/battery_t1_t7.py` |
 | `ce-o8-sion-gap` | Контрпример | Опровергнуто / контрпример | Контрпример O8: строгий зазор порядка квантификаторов V({1})=2 > 0=V_mm на 1D-системе | Оракул: `research/counterexamples/O8-sion-gap/checks/check_o8_gap.py` |
 | `ce-p1-memory-merge-loss` | Контрпример | Опровергнуто / контрпример | Стирание устойчивого знака перед терминальным управлением | Оракул: `research/counterexamples/P1-memory-merge-loss/checks/check_merge.py` |
+| `ce-p5-causal-local-affine-gap` | Контрпример | Опровергнуто / контрпример | P5-causal-local-affine-gap: простой 3-этапный многогранник носителя с несовместимой склейкой аффинных правил 1-го этапа | Оракул: `research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py` |
 
 ### Естественные обобщения (G1-G2)
 

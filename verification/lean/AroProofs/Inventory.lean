@@ -13,6 +13,8 @@ import AroProofs.BridgeO1FullRankRecourse
 import AroProofs.BridgeO2LiftedADR
 import AroProofs.BridgeG1MarkovSufficiency
 import AroProofs.BridgeO4SubmodularSubclass
+import AroProofs.BridgeP5CausalLocalAffine
+import AroProofs.BridgeP7CausalLiftingO8
 
 -- BridgeFormalV2 F1/F2 (10 targets)
 #print axioms BridgeFormalV2.Proofs.nonempty_blocks
@@ -135,3 +137,20 @@ import AroProofs.BridgeO4SubmodularSubclass
 #print axioms AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation
 #print axioms AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular
 #print axioms AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex
+
+-- Program B O1 (P5): Three-Stage Causal Local Affine Feasibility vs. Non-Anticipativity (4 targets)
+#print axioms AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_product_or_simplex_projection
+#print axioms AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product
+#print axioms AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction
+#print axioms AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap
+
+-- Program B O8 (H-O8-1): Parametric Quantifier-Gap Formula & Multidimensional Suffix Coverage (3 targets)
+#print axioms AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula
+#print axioms AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_of_suffix_coverage
+#print axioms AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_nd_integrator
+
+-- Program B O2/O5 (P7): Nested Causal Lifting Hierarchy, O(1/m) Convergence & d-D Kuhn Exactness (4 targets)
+#print axioms AroProofs.BridgeP7CausalLiftingO8.nested_lifted_adr_hierarchy_monotone
+#print axioms AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone
+#print axioms AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence
+#print axioms AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd

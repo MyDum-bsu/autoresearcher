@@ -5,9 +5,9 @@
 
 ## Summary
 
-- **Blueprint nodes:** 40 (63 directed edges)
-- **Lean 4 kernel-proved nodes:** 18 (63 live-audited declarations)
-- **Status breakdown:** `falsified`=9, `lean_proved`=18, `open`=5, `oracle_verified`=8
+- **Blueprint nodes:** 45 (73 directed edges)
+- **Lean 4 kernel-proved nodes:** 21 (74 live-audited declarations)
+- **Status breakdown:** `falsified`=10, `lean_proved`=21, `open`=5, `oracle_verified`=9
 
 ## Formal Dependency Graph (Lean Core + Open Formalization Frontier)
 
@@ -36,6 +36,9 @@ flowchart LR
     thm_o1_adr_simplex_1d_2d["thm-o1-adr-simplex-1d-2d [PROVED]"]
     thm_g1_reachable_reconstruction["thm-g1-reachable-reconstruction [PROVED]"]
     thm_o4_additive_radius["thm-o4-additive-radius [PROVED]"]
+    thm_p5_causal_local_affine["thm-p5-causal-local-affine [PROVED]"]
+    thm_o8_parametric_suffix_coverage["thm-o8-parametric-suffix-coverage [PROVED]"]
+    thm_p7_causal_lifting_hierarchy["thm-p7-causal-lifting-hierarchy [PROVED]"]
     def_ogu_system --> def_exogenous_deviation
     def_exogenous_deviation --> def_borel_policies
     def_ogu_system --> def_future_support
@@ -64,6 +67,11 @@ flowchart LR
     thm_p3_1d_adr_exactness --> thm_o1_adr_simplex_1d_2d
     thm_g1_multistage_bridge --> thm_g1_reachable_reconstruction
     conj_o4_closure_scheduling --> thm_o4_additive_radius
+    conj_o1_adr_exactness_char --> thm_p5_causal_local_affine
+    thm_o1_adr_simplex_1d_2d --> thm_p5_causal_local_affine
+    conj_o8_quantifier_gap --> thm_o8_parametric_suffix_coverage
+    conj_o1_adr_exactness_char --> thm_p7_causal_lifting_hierarchy
+    thm_o1_adr_simplex_1d_2d --> thm_p7_causal_lifting_hierarchy
 ```
 
 ## Lean 4 Proved Declarations & Formalized Scope
@@ -133,13 +141,24 @@ flowchart LR
 | `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
 | `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
 | `thm-o4-additive-radius` | `AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex` | `verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean` | Product epigraph and modularity; marginal and union/intersection inequalities; three-date quasiconvexity for arbitrary finite horizon. |
+| `thm-p5-causal-local-affine` | `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_product_or_simplex_projection` | `verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean` | Exact refutation on the simple 2D l1-diamond (`exists_simple_support_causal_local_affine_gap`) and arbitrary-dimension sufficient gluing theorems for shared simplex projection, simplex product, and fiber-preserving affine retractions. |
+| `thm-p5-causal-local-affine` | `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product` | `verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean` | Exact refutation on the simple 2D l1-diamond (`exists_simple_support_causal_local_affine_gap`) and arbitrary-dimension sufficient gluing theorems for shared simplex projection, simplex product, and fiber-preserving affine retractions. |
+| `thm-p5-causal-local-affine` | `AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction` | `verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean` | Exact refutation on the simple 2D l1-diamond (`exists_simple_support_causal_local_affine_gap`) and arbitrary-dimension sufficient gluing theorems for shared simplex projection, simplex product, and fiber-preserving affine retractions. |
+| `thm-p5-causal-local-affine` | `AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap` | `verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean` | Exact refutation on the simple 2D l1-diamond (`exists_simple_support_causal_local_affine_gap`) and arbitrary-dimension sufficient gluing theorems for shared simplex projection, simplex product, and fiber-preserving affine retractions. |
+| `thm-o8-parametric-suffix-coverage` | `AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Exact parametric 1D formula (`parametric_1d_quantifier_gap_formula`), arbitrary-dimension suffix-coverage zero-gap theorem (`prefix_quantifier_gap_zero_of_suffix_coverage`) via geometric Hahn-Banach inside frozen `BridgeFormalV2.Data`, and arbitrary-dimension integrator instantiation (`prefix_quantifier_gap_zero_nd_integrator`). |
+| `thm-o8-parametric-suffix-coverage` | `AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_of_suffix_coverage` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Exact parametric 1D formula (`parametric_1d_quantifier_gap_formula`), arbitrary-dimension suffix-coverage zero-gap theorem (`prefix_quantifier_gap_zero_of_suffix_coverage`) via geometric Hahn-Banach inside frozen `BridgeFormalV2.Data`, and arbitrary-dimension integrator instantiation (`prefix_quantifier_gap_zero_nd_integrator`). |
+| `thm-o8-parametric-suffix-coverage` | `AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_nd_integrator` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Exact parametric 1D formula (`parametric_1d_quantifier_gap_formula`), arbitrary-dimension suffix-coverage zero-gap theorem (`prefix_quantifier_gap_zero_of_suffix_coverage`) via geometric Hahn-Banach inside frozen `BridgeFormalV2.Data`, and arbitrary-dimension integrator instantiation (`prefix_quantifier_gap_zero_nd_integrator`). |
+| `thm-p7-causal-lifting-hierarchy` | `AroProofs.BridgeP7CausalLiftingO8.nested_lifted_adr_hierarchy_monotone` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Nested feature upper-bound monotonicity (`nested_lifted_adr_hierarchy_monotone`), nested grid lower-bound monotonicity (`nested_grid_relaxation_lower_bounds_monotone`), explicit O(1/m) breakpoint-hinge error & Tendsto-0 convergence (`breakpoint_hinge_lifting_error_bound_and_convergence`), and arbitrary-dimension Kuhn/Freudenthal box exactness (`kuhn_pwa_exact_on_box_nd`). |
+| `thm-p7-causal-lifting-hierarchy` | `AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Nested feature upper-bound monotonicity (`nested_lifted_adr_hierarchy_monotone`), nested grid lower-bound monotonicity (`nested_grid_relaxation_lower_bounds_monotone`), explicit O(1/m) breakpoint-hinge error & Tendsto-0 convergence (`breakpoint_hinge_lifting_error_bound_and_convergence`), and arbitrary-dimension Kuhn/Freudenthal box exactness (`kuhn_pwa_exact_on_box_nd`). |
+| `thm-p7-causal-lifting-hierarchy` | `AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Nested feature upper-bound monotonicity (`nested_lifted_adr_hierarchy_monotone`), nested grid lower-bound monotonicity (`nested_grid_relaxation_lower_bounds_monotone`), explicit O(1/m) breakpoint-hinge error & Tendsto-0 convergence (`breakpoint_hinge_lifting_error_bound_and_convergence`), and arbitrary-dimension Kuhn/Freudenthal box exactness (`kuhn_pwa_exact_on_box_nd`). |
+| `thm-p7-causal-lifting-hierarchy` | `AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd` | `verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean` | Nested feature upper-bound monotonicity (`nested_lifted_adr_hierarchy_monotone`), nested grid lower-bound monotonicity (`nested_grid_relaxation_lower_bounds_monotone`), explicit O(1/m) breakpoint-hinge error & Tendsto-0 convergence (`breakpoint_hinge_lifting_error_bound_and_convergence`), and arbitrary-dimension Kuhn/Freudenthal box exactness (`kuhn_pwa_exact_on_box_nd`). |
 
 ## Open Formalization Targets (Stage 2 -> Stage 3 Queue)
 
 | Target Node | Kind | Dependencies | Refuting Boundaries | ADR Constraints |
 |---|---|---|---|---|
 | `conj-o4-closure-scheduling` | `open_conjecture` | `lem-wave5-support-bound`, `thm-m0-finite-bellman` | — | — |
-| `conj-o1-adr-exactness-char` | `open_conjecture` | `thm-t1-bridge-exact`, `thm-t6-box-static-exact`, `thm-t7-simplex-exact` | `ce-t2-soc-temporal`, `ce-t3-chen-zhang`, `ce-t4-gtw25-cond-b`, `ce-t5-beg18-separating` | — |
+| `conj-o1-adr-exactness-char` | `open_conjecture` | `thm-t1-bridge-exact`, `thm-t6-box-static-exact`, `thm-t7-simplex-exact` | `ce-p5-causal-local-affine-gap`, `ce-t2-soc-temporal`, `ce-t3-chen-zhang`, `ce-t4-gtw25-cond-b`, `ce-t5-beg18-separating` | — |
 | `conj-o8-quantifier-gap` | `open_conjecture` | `lem-p2-info-monotone`, `thm-f2-epigraph-equality` | — | — |
 | `gen-multistage-k-closures` | `generalization_target` | `conj-f4-vertex-lp-selector`, `thm-f3-future-tightening` | `ce-d1-prefix-merge`, `ce-d2-pairwise-vs-joint` | — |
 | `gen-nonbox-conic-uncertainty` | `generalization_target` | `thm-f3-future-tightening` | — | `ce-t2-soc-temporal`, `ce-t3-chen-zhang` |

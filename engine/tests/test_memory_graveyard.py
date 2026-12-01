@@ -34,9 +34,10 @@ def test_all_registered_witnesses_self_kill(bank: GraveyardBank) -> None:
         "D1", "D2", "E-rank1", "A-S1", "O8-sion-gap", "O4-supermodular-synergy",
         "O1-fullrank-shear-gap", "O2-separable-lifting-gap", "T2-xu-burer-soc",
         "T3-chen-zhang", "T4-gtw25", "T5-beg18", "P1-memory-merge-loss",
+        "P5-causal-local-affine-gap",
     }
     assert set(texts) == expected_ids
-    assert bank.witness_count == 13
+    assert bank.witness_count == 14
     for witness_id, refuted_text in sorted(texts.items()):
         verdict = bank.screen_conjecture(refuted_text)
         assert verdict.killed, f"{witness_id} failed to self-kill"
@@ -265,7 +266,7 @@ def test_register_witness_dynamic(bank: GraveyardBank) -> None:
             )
         ],
     )
-    assert bank.witness_count == 14
+    assert bank.witness_count == 15
     assert "X-test-1" in bank.witness_ids
     verdict = bank.screen_conjecture("all frobnicate matrices commute")
     assert verdict.killed
@@ -298,7 +299,7 @@ def test_register_duplicate_id_raises(bank: GraveyardBank) -> None:
     with pytest.raises(ValueError):
         bank.register_witness("X-test-dup", "text", [(("y",),)])
     # Builtins are immutable: screening behaviour for D1 unchanged.
-    assert bank.witness_count == 14
+    assert bank.witness_count == 15
     verdict = bank.screen_conjecture(_registry_texts()["D1"])
     assert "D1" in verdict.witness_ids
 
@@ -309,7 +310,7 @@ def test_register_duplicate_id_raises(bank: GraveyardBank) -> None:
 
 def test_registry_consistency_loads_cleanly() -> None:
     bank = GraveyardBank(repo_root=REPO_ROOT)
-    assert bank.witness_count == 13
+    assert bank.witness_count == 14
     assert set(bank.witness_ids) == set(_registry_texts())
 
 
@@ -317,7 +318,7 @@ def test_standalone_without_registry(tmp_path: pathlib.Path) -> None:
     # An empty directory acts as a repo root without the registry: the bank
     # must still operate standalone (engine portability).
     bank = GraveyardBank(repo_root=tmp_path)
-    assert bank.witness_count == 13
+    assert bank.witness_count == 14
     verdict = bank.screen_conjecture(_registry_texts()["T2-xu-burer-soc"])
     assert verdict.killed
 
@@ -338,4 +339,12 @@ def test_reconstruction_excludes_memory_merge_witness(bank: GraveyardBank) -> No
     text = _registry_texts()[witness]
     assert witness in bank.screen_conjecture(text).witness_ids
     restricted = {"statement": text, "assumptions": ["injective on reachable histories"]}
+    assert witness not in bank.screen_conjecture(restricted).witness_ids
+
+
+def test_simplex_projection_excludes_p5_causal_gluing_witness(bank: GraveyardBank) -> None:
+    witness = "P5-causal-local-affine-gap"
+    text = _registry_texts()[witness]
+    assert witness in bank.screen_conjecture(text).witness_ids
+    restricted = {"statement": text, "assumptions": ["product of simplices"]}
     assert witness not in bank.screen_conjecture(restricted).witness_ids
