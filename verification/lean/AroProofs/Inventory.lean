@@ -3,6 +3,7 @@ import AroProofs.Aroform
 import AroProofs.BridgeF3Draft
 import AroProofs.BridgeF4CornerLP
 import AroProofs.BridgeF4ExtremeLP
+import AroProofs.BridgeZonotopeEnvelope
 import AroProofs.BridgeG2ConicSupport
 import AroProofs.BridgeO4ClosureValue
 import AroProofs.BridgeG1Multistage
@@ -51,6 +52,24 @@ import AroProofs.BridgeP7CausalLiftingO8
 #print axioms AroProofs.BridgeF4VertexLP.extreme_vertex_lp_epigraph_eq_aro
 #print axioms AroProofs.BridgeF4VertexLP.extreme_vertex_lp_epigraph_eq_source
 #print axioms AroProofs.BridgeF4VertexLP.extreme_vertex_lp_eq_corner_lp
+
+-- One-closure F4: exact suffix elimination and prefix zonotope support.
+-- Private helpers are inventoried in the defining module, where their names resolve.
+#print axioms AroProofs.BridgeZonotopeEnvelope.Row.value_cons
+#print axioms AroProofs.BridgeZonotopeEnvelope.Row.pair_value
+#print axioms AroProofs.BridgeZonotopeEnvelope.step_exact
+#print axioms AroProofs.BridgeZonotopeEnvelope.project_exact
+#print axioms AroProofs.BridgeZonotopeEnvelope.project_level_nonpos
+#print axioms AroProofs.BridgeZonotopeEnvelope.frozen_level_nonpos
+#print axioms AroProofs.BridgeZonotopeEnvelope.frozen_project_exact
+#print axioms AroProofs.BridgeZonotopeEnvelope.prefix_support_attained
+#print axioms AroProofs.BridgeZonotopeEnvelope.envelopeAt_iff_vertex
+#print axioms AroProofs.BridgeZonotopeEnvelope.envelopeAt_iff_policy
+#print axioms AroProofs.BridgeZonotopeEnvelope.envelope_eq_vertex
+#print axioms AroProofs.BridgeZonotopeEnvelope.envelope_eq_aro
+#print axioms AroProofs.BridgeZonotopeEnvelope.envelope_eq_source
+#print axioms AroProofs.BridgeZonotopeEnvelope.nominalFloor_le
+#print axioms AroProofs.BridgeZonotopeEnvelope.two_sided_certificate
 
 -- R12 Run-01 G2: General Compact Convex / Conic Support Tightening (7 targets)
 #print axioms AroProofs.BridgeG2ConicSupport.general_attained_support

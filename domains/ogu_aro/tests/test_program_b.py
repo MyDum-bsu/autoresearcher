@@ -143,7 +143,8 @@ def test_p6_sparsity_dichotomy_and_entry_necessity():
         for entry in nec["necessary_entries"]:
             assert F(entry["strict_loss"]) > 0
 
-    # Non-unit affine demand box scaling equivariance check
+    # Non-unit demand box: raw nonnegativity permits negative normalized increments.
+    # For this exact input the terminal buffer refutes the parent's dense 2046/13.
     inst_scaled = p6.BudgetInventoryInstance(
         horizon=4,
         k_budget_cut=2,
@@ -154,10 +155,10 @@ def test_p6_sparsity_dichotomy_and_entry_necessity():
     )
     rep_scaled = p6.certify_gap_separation(inst_scaled, include_full_tradeoff=False)
     assert rep_scaled.aro.value == F(156)
-    assert rep_scaled.dense_ldr.value == F(2046, 13)
+    assert rep_scaled.dense_ldr.value == rep_scaled.aro.value < F(2046, 13)
     assert rep_scaled.sparse_1lag_ldr.value == F(4131, 26)
-    assert rep_scaled.policy_class_suboptimality == F(18, 13)
-    assert rep_scaled.sparsification_gap_1lag == F(3, 2)
+    assert rep_scaled.policy_class_suboptimality == 0
+    assert rep_scaled.sparsification_gap_1lag == F(75, 26)
 
 
 def test_p6_phase_csv_integrity_and_high_horizon_certification():

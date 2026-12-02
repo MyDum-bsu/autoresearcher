@@ -9,12 +9,15 @@ rev = "c58b47adb340faa641e363aef2a460dc534bf172"
 
 [[lean_lib]]
 name = "AroCore"
+globs = ["AroCore.+"]
 
 [[lean_lib]]
 name = "AroProofs"
+globs = ["AroProofs.+"]
 
 [[lean_lib]]
 name = "BridgeFormalV2"
+globs = ["BridgeFormalV2.+"]
 
 [[lean_lib]]
 name = "BridgeFormalV3"

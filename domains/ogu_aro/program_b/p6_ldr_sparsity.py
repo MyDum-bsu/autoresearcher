@@ -12,28 +12,20 @@ subject to non-negative production x_t(zeta) >= 0 and no-backlogging cumulative 
 minimizing worst-case total production + holding cost
     max_{zeta in U_k} sum_{t=0}^{T-1} (c * x_t(zeta) + h * I_t(zeta)).
 
-Main certified findings across T in {3, 4, 5, 6, 8, 10, 12} (zero `assert`, exact `Fraction`):
-  1. Sharp Structural Dichotomy in c / h:
-     - **O(T)-sparse subclass (c <= h)**: even at strong budget coupling k = floor(T/2), the
-       1-lag base-stock LDR (x_0 = D_hi[0], x_t = zeta_{t-1}, only T - 1 slope nonzeros) is
-       globally optimal among ALL dense LDRs (zero sparsification gap, certified L = U).
-     - **Omega(T^2) lower-bound family (c > h, e.g. c = 10, h = 1)**: EVERY optimal LDR in the
-       raw demand basis has strictly necessary slope support
-           S*(T, k) = {(t, t-1) : 1 <= t < Gamma} U {(t, s) : Gamma <= t < T, 0 <= s < t}
-       of exact cardinality
-           N_min(T, k) = (T - k - 1) + k * (2T - k - 1) / 2 = Theta(k * T) = Omega(T^2)
-       when k = floor(T / 2), matching Lu-Sturt's O(k T) upper bound up to constant factor.
-       Zeroing ANY single entry in S*(T, k) strictly raises V_LDR (verified via full unreduced
-       dual LP knockouts). Remarkably, in the causal running-budget basis (zeta_{t-1}, sum_{s<t-1} z_s),
-       the exact same optimal LDR compresses to O(T) parameters (2k + Gamma - 1).
+Exact zero-floor sweep at k = floor(T/2), T in {3, 4, 5, 6, 8, 10, 12}:
+  1. For c <= h the 1-lag base-stock LDR is optimal. For c=10, h=1 the returned
+     optimal policies have canonical support of size (Gamma - 1) + sum_{t=Gamma}^{T-1} t.
+     This count grows quadratically at strong coupling, but counting one optimum does not
+     lower-bound every optimum. Entry knockouts test necessity instance by instance; the
+     regression suite checks all entries at T=3,4,5, not an asymptotic lower bound.
   2. Strict Separation of the Two Gaps (both with verified `TwoSidedCertificate` objects):
      - **Sparsification gap** (`taxonomy="ldr_sparsity"`): V_{sparse-LDR} - V*_{LDR};
      - **Policy-class suboptimality** (`taxonomy="policy_class_exactness"`): V*_{LDR} - V*_{ARO},
-       where V*_{ARO} = c * sum(D_lo) + Delta * (c * Gamma + h * (k + 1)) is certified exact by
+       where, for c >= h, V*_{ARO} = c * sum(D_lo) + Delta * (c * Gamma + h * (k + 1)) is certified exact by
        an explicit causal nonlinear policy X_t*(z) = min(Gamma, 1 + sum_{s<t} z_s) and a matching
        single adversarial trajectory z* = (0^k, 1^{Gamma-1}, 0).
-     At T = 3, k = 1, policy-class suboptimality is 0 while 1-lag sparsification gap is 3/4 > 0;
-     for T >= 4, k >= 2, BOTH gaps are strictly positive with disjoint certified [L, U] intervals.
+     At c=10, h=1, T=3, k=1 the policy-class gap is 0 and the 1-lag gap is 3/4;
+     both gaps are positive at the larger horizons in the zero-floor sweep.
 """
 from __future__ import annotations
 
@@ -89,6 +81,8 @@ class BudgetInventoryInstance:
             hi = tuple(rational(v) for v in self.d_hi)
         if len(lo) != self.horizon or len(hi) != self.horizon:
             raise ValueError("d_lo and d_hi must have length equal to horizon")
+        if any(v < 0 for v in lo):
+            raise ValueError("d_lo must be nonnegative for inventory demand")
         widths = [hi[s] - lo[s] for s in range(self.horizon)]
         if any(w <= 0 for w in widths):
             raise ValueError("d_hi[s] must strictly exceed d_lo[s] for every period s")
@@ -105,6 +99,11 @@ class BudgetInventoryInstance:
     @property
     def width(self) -> Fraction:
         return self.d_hi[0] - self.d_lo[0]
+
+    @property
+    def production_offsets(self) -> tuple[Fraction, ...]:
+        """Raw nonnegativity requires x_norm[t] >= -d_lo[t] / width."""
+        return tuple(lo / self.width for lo in self.d_lo)
 
     @property
     def base_cost(self) -> Fraction:
@@ -139,7 +138,7 @@ class DenseLDRResult:
     Y_raw: dict[tuple[int, int], Fraction]
     slope_nnz: int
     total_nnz: int
-    compressed_basis_params: int
+    compressed_basis_params: int | None
     certificate: TwoSidedCertificate
 
 
@@ -189,13 +188,16 @@ def verify_full_primal_ldr_normalized(
     h: Fraction,
     y0: list[Fraction],
     Y: dict[tuple[int, int], Fraction],
+    *,
+    production_offsets: tuple[Fraction, ...] = (),
 ) -> Fraction:
     """Independently replay EVERY constraint of the FULL UNREDUCED LDR on Z_Gamma."""
-    # 1. Production nonnegativity x_t(z) >= 0 <=> max_z (-x_t(z)) <= 0
+    # 1. Raw production nonnegativity: max_z (-x_norm[t]) <= d_lo[t] / width.
+    offsets = production_offsets or (Fraction(0),) * T
     for t in range(T):
         a_vec = [-Y.get((t, s), Fraction(0)) for s in range(T)]
         val, _ = _row_max_and_threshold(-y0[t], a_vec, gamma)
-        _require(val <= 0, f"primal x_{t} violated nonnegativity: max(-x) = {val}")
+        _require(val <= offsets[t], f"primal x_{t} violated production floor: {val} > {offsets[t]}")
     # 2. Inventory nonnegativity I_t(z) >= 0 <=> max_z (sum_{s<=t} z_s - sum_{tau<=t} x_tau) <= 0
     for t in range(T):
         a0 = -sum(y0[tau] for tau in range(t + 1))
@@ -229,16 +231,20 @@ def verify_full_dual_ldr_normalized(
     *,
     allowed_entries: set[tuple[int, int]] | None = None,
     pn_override: dict[tuple[int, int], Fraction] | None = None,
+    production_offsets: tuple[Fraction, ...] = (),
 ) -> Fraction:
     """Independently check EVERY inequality & stationarity equality of the FULL UNREDUCED DUAL."""
     w = [c + h * Fraction(T - t) for t in range(T)]
     for s in range(T):
         _require(0 <= po[s] <= 1, f"dual po[{s}]={po[s]} outside [0,1]")
     _require(sum(po) <= gamma, f"dual sum(po)={sum(po)} > Gamma={gamma}")
+    floor_penalty = Fraction(0)
     for t in range(T):
         _require(qi[t] >= 0, f"dual qi[{t}] < 0")
         qn_t = w[t] - sum(qi[tau] for tau in range(t, T))
         _require(qn_t >= 0, f"dual qn[{t}]={qn_t} < 0")
+        if production_offsets:
+            floor_penalty += production_offsets[t] * qn_t
         for s in range(t + 1):
             v = pi[(t, s)]
             _require(0 <= v <= qi[t], f"dual pi[{t},{s}]={v} outside [0, {qi[t]}]")
@@ -258,7 +264,7 @@ def verify_full_dual_ldr_normalized(
         _require(pn_sum <= gamma * qn_t, f"dual sum pn[{t}] exceeds Gamma * qn[{t}]")
     return sum(pi[(t, s)] for t in range(T) for s in range(t + 1)) - sum(
         h * Fraction(T - s) * po[s] for s in range(T)
-    )
+    ) - floor_penalty
 
 
 def _norm_to_raw_ldr(
@@ -337,8 +343,8 @@ def certify_aro_optimum(inst: BudgetInventoryInstance) -> AROResult:
             policy_formula="X_t*(z) = min(Gamma, 1 + sum_{s<t} z_s)",
         )
 
-    # Subcase c < h or k == 0 (pure box): X_t*(z) = min(Gamma, 1 + S_{t-1}), worst z = all zeros!
-    worst_z = tuple([0] * T)
+    # For a pure box and c > h, maximize prefix production but leave the last unit in stock.
+    worst_z = (0,) * T if c <= h else (1,) * (T - 1) + (0,)
     norm_val = c + h * Fraction(T) if c <= h else c * Fraction(T) + h
     val = inst.base_cost + inst.width * norm_val
     cert = make_certificate(
@@ -673,16 +679,22 @@ def certify_dense_ldr_optimum(inst: BudgetInventoryInstance) -> DenseLDRResult:
     gamma = inst.gamma
     c = inst.production_cost
     h = inst.holding_cost
-    u_norm, y0_norm, Y_norm = _solve_primal_tail_ldr(T, gamma, c, h)
-    l_norm = _solve_cs_guided_full_dual(T, gamma, c, h, y0_norm, Y_norm)
+    if any(inst.d_lo):
+        allowed = {(t, s) for t in range(T) for s in range(t)}
+        offsets = inst.production_offsets
+        u_norm, y0_norm, Y_norm = _solve_restricted_support_ldr_primal(T, gamma, c, h, allowed, offsets)
+        l_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, allowed, offsets, y0_norm, Y_norm)
+        compressed = None  # The unrestricted LP does not impose running-budget symmetry.
+    else:
+        u_norm, y0_norm, Y_norm = _solve_primal_tail_ldr(T, gamma, c, h)
+        l_norm = _solve_cs_guided_full_dual(T, gamma, c, h, y0_norm, Y_norm)
+        compressed = (T - 1) if (c <= h or gamma == T) else ((gamma - 1) + 2 * inst.k_budget_cut)
     _require(l_norm == u_norm, f"dense LDR primal-dual gap nonzero: L={l_norm} != U={u_norm}")
 
     val = inst.base_cost + inst.width * u_norm
     y0_raw, Y_raw = _norm_to_raw_ldr(inst, y0_norm, Y_norm)
     slope_nnz = sum(1 for v in Y_raw.values() if v != 0)
     total_nnz = slope_nnz + sum(1 for v in y0_raw if v != 0)
-    # In the running-budget basis (z_{t-1}, S_{t-2}), each t < Gamma has 1 slope and each t >= Gamma has 2 slopes
-    compressed = (T - 1) if (c <= h or gamma == T) else ((gamma - 1) + 2 * inst.k_budget_cut)
     cert = make_certificate(
         val,
         val,
@@ -712,6 +724,7 @@ def _solve_restricted_support_ldr_primal(
     c: Fraction,
     h: Fraction,
     allowed_entries: set[tuple[int, int]],
+    production_offsets: tuple[Fraction, ...],
 ) -> tuple[Fraction, list[Fraction], dict[tuple[int, int], Fraction]]:
     """Exact rational primal LP for LDR restricted to slope support `allowed_entries`."""
     idx: dict[tuple[Any, ...], int] = {}
@@ -732,13 +745,14 @@ def _solve_restricted_support_ldr_primal(
     def add_robust(
         a0: dict[int, Fraction],
         a_s: list[tuple[dict[int, Fraction], Fraction]],
+        rhs: Fraction = Fraction(0),
     ) -> None:
         nonlocal nv
         # Only create dual vars for nonzero s-columns (major speedup for sparse supports!)
         active_s = [s for s in range(T) if a_s[s][0] or a_s[s][1] != 0]
         if not active_s:
             rows_A.append(dict(a0))
-            rows_b.append(Fraction(0))
+            rows_b.append(rhs)
             return
         lam = nv
         nv += 1
@@ -749,7 +763,7 @@ def _solve_restricted_support_ldr_primal(
         for i in range(len(active_s)):
             r[mus[i]] = Fraction(1)
         rows_A.append(r)
-        rows_b.append(Fraction(0))
+        rows_b.append(rhs)
         for i, s in enumerate(active_s):
             terms, cs = a_s[s]
             rs = dict(terms)
@@ -767,6 +781,7 @@ def _solve_restricted_support_ldr_primal(
                 else ({}, Fraction(0))
                 for s in range(T)
             ],
+            rhs=production_offsets[t],
         )
     for t in range(T):
         a0 = {idx[("y0", tau)]: Fraction(-1) for tau in range(t + 1)}
@@ -806,7 +821,7 @@ def _solve_restricted_support_ldr_primal(
         for (t, s) in allowed_entries
         if res.x[idx[("Y", t, s)]] != 0
     }
-    replayed = verify_full_primal_ldr_normalized(T, gamma, c, h, y0, Y)
+    replayed = verify_full_primal_ldr_normalized(T, gamma, c, h, y0, Y, production_offsets=production_offsets)
     _require(replayed == res.objective, "restricted primal replay mismatch")
     return replayed, y0, Y
 
@@ -817,6 +832,7 @@ def _solve_restricted_support_ldr_dual(
     c: Fraction,
     h: Fraction,
     allowed_entries: set[tuple[int, int]],
+    production_offsets: tuple[Fraction, ...],
     y0: list[Fraction] | None = None,
     Y: dict[tuple[int, int], Fraction] | None = None,
 ) -> Fraction:
@@ -833,7 +849,7 @@ def _solve_restricted_support_ldr_dual(
         pn_zero = {(t, s): Fraction(0) for t in range(1, T) for s in range(t)}
         return verify_full_dual_ldr_normalized(
             T, gamma, c, h, qi_closed, pi_closed, po_closed,
-            allowed_entries=allowed_entries, pn_override=pn_zero,
+            allowed_entries=allowed_entries, pn_override=pn_zero, production_offsets=production_offsets,
         )
 
     # For restricted support, variables are qi[t], pi[t, s], po[s] (CS-pruned when primal given)
@@ -987,6 +1003,13 @@ def _solve_restricted_support_ldr_dual(
         if m == "var" and arg is not None:
             dc[arg] += h * Fraction(T - s)
 
+    # Minimize minus the lower bound: add sum_t offset[t] * qn[t], where
+    # qn[t] = w[t] - sum_{tau>=t} qi[tau]. Replay includes the constant as well.
+    prefix_offset = Fraction(0)
+    for tau, offset in enumerate(production_offsets):
+        prefix_offset += offset
+        dc[d_idx[("qi", tau)]] -= prefix_offset
+
     dres = solve_exact_lp(dc, A_ub=dA, b_ub=db)
     _require(dres.status == "optimal" and dres.x is not None, f"restricted dual failed: {dres.status}")
     qi = [dres.x[d_idx[("qi", t)]] for t in range(T)]
@@ -1009,7 +1032,7 @@ def _solve_restricted_support_ldr_dual(
     pn_zero = {(t, s): Fraction(0) for t in range(1, T) for s in range(t) if (t, s) not in allowed_entries}
     return verify_full_dual_ldr_normalized(
         T, gamma, c, h, qi, pi, po,
-        allowed_entries=allowed_entries, pn_override=pn_zero,
+        allowed_entries=allowed_entries, pn_override=pn_zero, production_offsets=production_offsets,
     )
 
 
@@ -1049,22 +1072,14 @@ def certify_sparse_ldr_lag(
         )
 
     allowed = {(t, s) for t in range(1, T) for s in range(t) if t - s <= max_lag}
-    if max_lag == 0:
-        # Static LDR (0 slope nonzeros): x_t = y0_t >= 0, sum_{tau<=t} y0_tau >= min(t+1, Gamma)
-        # Optimal static policy: y0_t = 1 for t < Gamma, 0 for t >= Gamma!
-        # Worst-case cost attained at z = 0: c*Gamma + h * sum_{t=0}^{Gamma-1} (T - t).
-        # Dual witness: po = 0, qi[t] = h for t < Gamma-1, qi[Gamma-1] = c + h*(T - Gamma + 1)?
-        # Wait: solve exact tiny static LP (T vars) for exact optimal static rule for all c, h!
-        u_norm, y0_norm, Y_norm = _solve_restricted_support_ldr_primal(T, gamma, c, h, set())
-        l_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, set(), y0_norm, Y_norm)
-    elif max_lag == 1 and c <= h:
+    offsets = inst.production_offsets
+    if max_lag == 1 and c <= h:
         y0_norm = [Fraction(1)] + [Fraction(0)] * (T - 1)
         Y_norm = {(t, t - 1): Fraction(1) for t in range(1, T)}
-        u_norm = verify_full_primal_ldr_normalized(T, gamma, c, h, y0_norm, Y_norm)
-        l_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, allowed, y0_norm, Y_norm)
+        u_norm = verify_full_primal_ldr_normalized(T, gamma, c, h, y0_norm, Y_norm, production_offsets=offsets)
     else:
-        u_norm, y0_norm, Y_norm = _solve_restricted_support_ldr_primal(T, gamma, c, h, allowed)
-        l_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, allowed, y0_norm, Y_norm)
+        u_norm, y0_norm, Y_norm = _solve_restricted_support_ldr_primal(T, gamma, c, h, allowed, offsets)
+    l_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, allowed, offsets, y0_norm, Y_norm)
 
     _require(l_norm == u_norm, f"sparse lag={max_lag} primal-dual mismatch: {l_norm} vs {u_norm}")
     val = inst.base_cost + inst.width * u_norm
@@ -1096,7 +1111,7 @@ def certify_sparse_ldr_lag(
 
 
 def certify_entry_necessity(inst: BudgetInventoryInstance) -> dict[str, Any]:
-    """Prove via exact dual LP knockouts that EVERY entry of S*(T, k) is strictly necessary.
+    """Determine which entries are strictly necessary for this instance by exact LP knockouts.
 
     If zeroing a single slope entry (t, s) raises the exact dual lower bound L_{(t,s)=0}
     strictly above V*_LDR, then NO optimal LDR can have Y[t, s] == 0.
@@ -1112,7 +1127,7 @@ def certify_entry_necessity(inst: BudgetInventoryInstance) -> dict[str, Any]:
     for t in range(1, T):
         for s in range(t):
             reduced = all_entries - {(t, s)}
-            l_ko_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, reduced)
+            l_ko_norm = _solve_restricted_support_ldr_dual(T, gamma, c, h, reduced, inst.production_offsets)
             l_ko = inst.base_cost + inst.width * l_ko_norm
             if l_ko > dense.value:
                 necessary.append(
