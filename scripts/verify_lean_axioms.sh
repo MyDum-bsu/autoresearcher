@@ -3,6 +3,7 @@
 # The demo sources this function under its own process-group deadline.
 verify_lean_axioms() (
     set -euo pipefail
+    if [ -d "$HOME/.elan/bin" ]; then export PATH="$HOME/.elan/bin:$PATH"; fi
     export TMPDIR="$HOME/.local/state/autoresearcher/tmp"
     export TMP="$TMPDIR" TEMP="$TMPDIR"
     export LAKE_NO_CACHE=true GIT_ALLOW_PROTOCOL=file
