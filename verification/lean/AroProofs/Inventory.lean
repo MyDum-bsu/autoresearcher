@@ -16,6 +16,43 @@ import AroProofs.BridgeG1MarkovSufficiency
 import AroProofs.BridgeO4SubmodularSubclass
 import AroProofs.BridgeP5CausalLocalAffine
 import AroProofs.BridgeP7CausalLiftingO8
+import AroProofs.P6SupportFrontier
+
+-- Scalar durable inventory: distinct from the frozen envelope and perishable benchmark.
+#print axioms AroProofs.P6.blind_column_lower
+#print axioms AroProofs.P6.blind_zero_cost_lower
+#print axioms AroProofs.P6.staticStock_affine
+#print axioms AroProofs.P6.staticStock_support
+#print axioms AroProofs.P6.staticStock_feasible
+#print axioms AroProofs.P6.staticStock_worst
+#print axioms AroProofs.P6.lag_feasible
+#print axioms AroProofs.P6.capped_feasible
+#print axioms AroProofs.P6.lag_worst
+#print axioms AroProofs.P6.capped_worst
+#print axioms AroProofs.P6.lag_affine
+#print axioms AroProofs.P6.lag_support_card
+#print axioms AroProofs.P6.adaptive_lower
+#print axioms AroProofs.P6.buffered_zero
+#print axioms AroProofs.P6.buffered_causal
+#print axioms AroProofs.P6.buffered_covers
+#print axioms AroProofs.P6.buffered_inc_before
+#print axioms AroProofs.P6.buffered_inc_terminal
+#print axioms AroProofs.P6.buffered_raw_nonneg
+#print axioms AroProofs.P6.buffered_cost_of_balance
+#print axioms AroProofs.P6.buffered_cost
+#print axioms AroProofs.P6.bufferRawAffine_eq
+#print axioms AroProofs.P6.bufferRawSupport_le
+#print axioms AroProofs.P6.demand_prefix
+#print axioms AroProofs.P6.normalized_covers
+#print axioms AroProofs.P6.raw_cost_of_agreement
+#print axioms AroProofs.P6.raw_cost_normalized
+#print axioms AroProofs.P6.affine_causal
+#print axioms AroProofs.P6.sparse_value_lower
+#print axioms AroProofs.P6.static_value
+#print axioms AroProofs.P6.adaptive_value
+#print axioms AroProofs.P6.sparse_bracket
+#print axioms AroProofs.P6.terminal_buffer_exact
+#print axioms AroProofs.P6.refuted_parent_c83f2a6
 
 -- BridgeFormalV2 F1/F2 (10 targets)
 #print axioms BridgeFormalV2.Proofs.nonempty_blocks

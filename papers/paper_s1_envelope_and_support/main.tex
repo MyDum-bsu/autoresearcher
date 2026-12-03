@@ -1,0 +1,252 @@
+\documentclass[11pt]{article}
+% Avoid path- and time-dependent PDF IDs in builds across scratch directories.
+\pdftrailerid{}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,array,longtable,tabularx,graphicx}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{corollary}[theorem]{Corollary}
+\newcommand{\R}{\mathbb R}
+\newcommand{\one}{\mathbf 1}
+\newcommand{\ARO}{\mathrm{ad}}
+\newcommand{\dense}{\mathrm{dense}}
+\hypersetup{pdftitle={Eliminating recourse and counting decision-rule coefficients in robust control and inventory},pdflang={en}}
+\setlength{\emergencystretch}{1.5em}
+\title{Eliminating recourse and counting decision-rule coefficients\\in robust control and inventory}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+How much of a causal robust decision must be represented explicitly? We answer three versions of the question. For a linear terminal control problem with one exact state observation, we project a joint suffix action before taking support over prefix disturbances. The resulting linear inequalities describe the feasible cost levels at each prefix, including prefixes where no level is feasible. For scalar durable inventory with a shared demand budget, we bound the cost of every affine rule with a given number of raw-history coefficients, irrespective of their positions. With a budget proportional to the horizon $T$, fixed relative accuracy requires at least $T-O(\sqrt T)$ coefficients and at most $T-1$. A sufficient final-period demand floor gives an exactly optimal affine rule with at most $2T-3$ coefficients. Finally, on a family of perishable, routed, two-grade instances, dense-affine optimality requires $\Theta(d^2T^2)$ raw coefficients although a $d$-dimensional running state suffices. The three results concern, respectively, a projection, a support budget, and a choice of coordinates; none is a general dimension bound for multistage recourse.
+\end{abstract}
+
+\section{Three questions about representation}
+When a controller receives an exact state measurement, it need not distinguish past disturbances that lead to the same future decision problem. When a controller uses an affine order rule, however, the number of past demands it reads depends on the coordinates in which the rule is written. These observations lead to different mathematical questions:
+\begin{enumerate}
+\item Can one decide whether a committed prefix admits recourse at a specified cost without storing a suffix action for each prefix scenario?
+\item In a durable-stock system, how much does one lose by limiting the \emph{number}, rather than the ages, of demand coefficients in an order rule?
+\item In a routed perishable system, what part of the cost is due to forgetting observations, and what part is due to requiring affinity in the observations one keeps?
+\end{enumerate}
+We use minimization throughout. A two-sided value certificate consists of a lower bound $L$ valid for every policy in the stated class and a feasible causal policy of worst cost at most $U$. We report exactness only when $U-L=0$. An equality of feasible \emph{level sets} says more than equality of optimal values, but does not imply equality of policy classes. A support bound below always counts entries in order increments in the stated raw basis, not entries in cumulative orders, dimensions of sufficient states, or numbers of fitted parameters after tying coefficients together.
+
+Dmitruk already treated guaranteed control with a single observation in a nonstationary linear system \cite[physical pp.~1, 3]{single}. Kastsiukevich and Dmitruk explicitly use one exact state observation and a polyhedral epigraph \cite[physical pp.~4--5]{kd}. Here we fix the observation time in the stationary terminal system of \cite[physical pp.~2--4, Eqs.~(1.1)--(1.3) and Assumption~1]{dmitruk}; the object projected is its entire feasible prefix--level relation. Adjustable robust linear programs \cite[physical pp.~3--4]{bt}, Fourier--Motzkin elimination for adjustable optimization \cite[physical pp.~11--12]{zhen}, sparse decision rules for boxes \cite[physical pp.~1, 8]{lu}, and lifted recourse \cite[physical pp.~2, 4]{lift} are the pertinent comparisons. Lu and Sturt also treat a shared budget $T-k$: for feasible, finite-valued LDR-4 they exhibit an optimal rule with at most $2+8E+10T+6ET+12kT$ nonzero parameters for $E$ factories (source theorem \texttt{thm:nonbox}). At fixed $E$ this upper bound is quadratic when $k=\Theta(T)$; it is not a quadratic lower bound. Our scalar family has a different objective, including holding costs, and no capacity constraint. We bound the value at a specified support budget, and prove exact linear support under a sufficient demand floor, not an improved bound for all of LDR-4. We do not claim a new principle of polyhedral elimination or a sparsity theorem for general uncertainty sets. Our comparisons use the particular information patterns, budgets and feasible actions defined below. The proofs are included so that no external policy-class equivalence is needed.
+
+\section{Terminal control with one exact observation}\label{sec:env}
+Let $x_{t+1}=Ax_t+B u_t+E w_t$, $x_0$ known, $0\le t<N=r+q$. Controls and disturbances range over nonempty compact coordinate boxes. All disturbance blocks vary over their Cartesian product; this is a set assumption, not a probabilistic independence hypothesis. Before any disturbance, choose $r$ controls. At date $r$ observe $x_r$ exactly and choose the remaining $q$ controls \emph{as one block}. Require $g_{\min}\le Hx_N\le g_{\max}$ and minimize worst-case $d^\top x_N$ for signed $d$. Equivalently, at level $\eta$ stack the rows of $H,-H,d^\top$ in $R\in\R^{l\times n}$ and use bounds $b+e\eta$, with $b=(g_{\max},-g_{\min},0)$ and $e$ the cost-row unit vector.
+
+Absorb box centers and the known initial condition into $p_0$. Write the terminal state as
+\begin{equation}\label{eq:terminal}
+ p(a)+k+Gu+f,\qquad p(a)=p_0+Pa,\quad a\in[-1,1]^h,\quad u\in[-1,1]^g,
+ \quad k\in K,\ f\in F .
+\end{equation}
+Here $a,u$ are normalized chronological control blocks, $K,F$ the centered prefix and future disturbance zonotopes, and $S=G[-1,1]^g$. A column at time $t$ is the corresponding column of $A^{N-1-t}B$ or $A^{N-1-t}E$, multiplied by its box half-width. In particular a disturbance image computed at the closure must still be multiplied by $A^q$. The measured state and known offsets give $x=p(a)+k$ without inverting any propagation matrix. Only this $x$ enters the suffix constraints. For a zonotope $Z$ with centered generators $Z_j$ its support is $h_Z(t)=\max_{z\in Z}t^\top z=\sum_j|t^\top Z_j|$, by choosing generator signs. Set $v_i=h_F(R_i^\top)$ where $R_i$ is row $i$.
+
+Partition the multiplier simplex $\{\lambda\ge0:\one^\top\lambda=1\}$ by the signs of $(RG_j)^\top\lambda$ for all columns $G_j$. Take the vertices of \emph{all closed cells}, removing duplicates; call the resulting finite set $\Lambda$. A zero form needs no cut.
+\begin{theorem}[Pointwise projection]\label{thm:env}
+For every $(a,\eta)$ with $a$ in its box, there exists a Borel suffix block depending only on the observation and satisfying all rows for all disturbances if and only if, for every $\lambda\in\Lambda$,
+\begin{equation}\label{eq:envelope}
+ t^\top p(a)+\lambda^\top(v-b)+h_K(t)-h_S(t)\ \le\ s\eta,
+ \qquad t=R^\top\lambda,\quad s=e^\top\lambda .
+\end{equation}
+Rows with $s=0$ define the hard prefix domain. On that domain the least level is the maximum of the left side divided by $s$ over $s>0$.
+\end{theorem}
+\begin{proof}
+At a given $x$, the quantifiers are $\exists u\;\forall f$. Taking the support of $F$ separately in each universal row is exact. The resulting rows must have a \emph{common} action: equivalently $Rx+v-b-e\eta\in -RG[-1,1]^g-\R^l_+$. This set is closed (compact plus closed), convex and nonempty. A point outside is strictly separated by a nonzero normal; finite upper support forces the normal to be nonnegative, so it may be scaled into the simplex. Its support on that set is $h_S(R^\top\lambda)$ by symmetry. Thus membership is equivalent to $\lambda^\top(Rx+v-b-e\eta)\le h_S(R^\top\lambda)$ for every simplex multiplier. Each side is linear on each closed sign cell at fixed $x$. It suffices to check vertices. Now commute the two universal tests, over $k$ and over vertices. The maximum of $t^\top k$ is $h_K(t)$: the prefix support acts \emph{after} combining rows. This gives \eqref{eq:envelope}. The cost unit is among the vertices, so there is at least one positive denominator.
+
+For sufficiency as a policy statement, order the nonsingular $g$-row bases of $[RG;I;-I]$ once. At $x$ compute their basic points with right-hand side $(b+e\eta-v-Rx,\one,\one)$, and return the first feasible point. A nonempty bounded fiber has a vertex. Even in lower affine dimension the active rows there span the ambient space: otherwise one can move a little in both directions along a common null vector. Thus some basis works. Each feasibility test is a finite list of affine inequalities in $x$, and the fixed tie rule yields a Borel selector (extend by a constant off the feasible domain). This action uses no future disturbance. The empty control block, if present, needs no selector.
+\end{proof}
+
+Consequently the prefix optimization is one LP in $(a,\eta)$, not an assertion that a globally affine feedback is optimal. If its domain is nonempty, the continuous finite envelope attains its minimum on the compact hard domain. For a rational instance write the complete system including the box as $Mz\le d_0$, $z=(a,\eta)$ free, objective $e_0^\top z=\eta$. A primal point and $y\ge0$ with $M^\top y=-e_0$ certify $[-d_0^\top y,\eta]$ by multiplying inequalities. The upper witness must check \emph{all} generated rows and use the selector; a lower witness need only list its nonzero weights. LP duality supplies matching witnesses at a finite optimum. An empty hard domain has no finite upper certificate.
+
+\paragraph{Counting multipliers.} Write $\rho=\operatorname{rank}(RG)$. A vertex in the relative interior of a simplex face with $j$ positive coordinates has $j-1$ independent vanishing cut forms on the face tangent; otherwise the putative vertex lies on a small line segment in its cell. Hence $j-1\le\rho$. Enumerate the support and $j-1$ cut columns, solve with normalization, and discard singular systems and nonpositive face coordinates. This uses at most
+\[
+ \sum_{j=1}^{\min(l,\rho+1)} \binom{l}{j}\binom{g}{j-1}
+\]
+candidate systems. This arithmetic enumeration is polynomial in $l,g$ for fixed $\rho$. The row count is independent of the number of prefix generators, not the work to evaluate their supports. It is not a bit-complexity or irredundant-facet bound. In the test with a 120-dimensional prefix cube and one suffix generator, five multipliers replace enumeration of $2^{120}$ true vertices. In fixed state dimension many raw corners may already project to few true vertices; neither approach dominates generally.
+
+\paragraph{Why mixed and zero-level rows matter.} With terminal state $(u,u)$, $|u|\le1$, first coordinate at least $1/2$ and second coordinate to be minimized, the cost unit gives only $-1$. The half-and-half multiplier of the hard and cost rows cancels $u$ and gives $\eta\ge1/2$, attained by $u=1/2$. By contrast $u\ge1$, $u\le-1$ are individually feasible but jointly infeasible at \emph{every} level; a multiplier ignoring the cost row detects this. These checks distinguish joint projection from separate rowwise optimization of the action.
+
+\section{Durable stock under one demand budget}\label{sec:p6}
+At dates $j=1,\ldots,T$ order $q_j\ge0$ before demand $z_j$ is revealed. There is no capacity, backlog, disposal or initial stock. Put
+\[
+ \mathcal Z=\{z\in[0,1]^T:\textstyle\sum_j z_j\le G\},\qquad G\in\{1,\ldots,T\}.
+\]
+Cumulative demand and production are $D_j=\sum_{i\le j}z_i$ and $X_j=\sum_{i\le j}q_i$, with $D_0=X_0=0$. End-of-date inventory must satisfy $I_j=X_j-D_j\ge0$ for every admissible path. Minimize the supremum of $J=cX_T+h\sum_{j=1}^T I_j$ for fixed $c,h>0$. Write $V_{\ARO}$ for the infimum over causal policies. An affine order has $q_j=a_j+\sum_{i<j} A_{ji}z_i$. Let $V_s$ be the infimum over all feasible affine rules with $|\{(j,i):i<j,\ A_{ji}\ne0\}|\le s$; intercepts are free. Write $V_{\dense}=V_{T(T-1)/2}$. A prescribed lag window is just one possible mask.
+
+\begin{theorem}[Adaptive benchmark and sparse witnesses]\label{thm:upper}
+Writing $x_+=\max(0,x)$, the unrestricted value and the worst cost $B$ of the last-demand rule $X_j=1+D_{j-1}$ are
+\begin{align}
+ V_{\ARO}&=c+hT+(c-h)_+(G-1),\label{eq:aro}\\
+ B&=c+hT+(c-h)_+\min(G,T-1).\label{eq:lag}
+\end{align}
+The capped rule $X_j=\min(G,1+D_{j-1})$ attains \eqref{eq:aro}; the uncapped rule uses $T-1$ slopes.
+\end{theorem}
+\begin{proof}
+At any admissible history, consider the continuation with current demand $\min(1,G-D_{j-1})$ and future zeros. The order cannot depend on this choice, so every feasible policy has $X_j\ge\min(G,1+D_{j-1})$ there. The capped rule meets that bound simultaneously, covers $D_j$, and is nondecreasing. For this rule $I_j\le1-z_j$, $1\le X_T\le G$ and $D_T\ge X_T-1$. Thus $J\le(c-h)X_T+h(T+1)$, at most \eqref{eq:aro}. On zero demand all inventories of the capped rule are one; on $(0^{T-G},1^{G-1},0)$ the terminal target is $G$ and inventory is one at each of the $T-G+1$ zero dates, zero otherwise. These paths realize the bound for $c\le h$ and $c\ge h$, respectively. The prefix lower bound forces any policy to pay at least as much on the corresponding path.
+
+The uncapped orders are $1,z_1,\ldots,z_{T-1}$, with $I_j=1-z_j$. Hence $J=c+hT+(c-h)D_{T-1}-hz_T$. Setting $z_T=0$ and either filling $\min(G,T-1)$ prior slots or leaving all empty attains \eqref{eq:lag}. The inequalities hold on the whole continuous budget set.
+\end{proof}
+
+\begin{theorem}[Blind demand columns]\label{thm:blind}
+Put $b_j(s)=\min\{G,\max(1,j-s)\}$. Then
+\begin{align}
+ V_s&\ge \max\{V_{\ARO},\ c b_T(s)+h\textstyle\sum_{j=1}^T b_j(s)\},\label{eq:blind}\\
+ V_0&=cG+h\textstyle\sum_{j=1}^T\min(j,G).
+\end{align}
+For all $s$, $V_s\le V_0$; if $s\ge T-1$, also $V_s\le B$.
+\end{theorem}
+\begin{proof}
+Among demand columns $1,\ldots,j$ at most $s$ occur in rows through $j$. Column $j$ cannot occur at all. Set $b_j(s)$ blind demands to one, all other coordinates to zero. This path belongs to $\mathcal Z$; all orders through $j$ agree with their values at zero, yet coverage requires $X_j(0)\ge b_j(s)$. The test path may change with $j$, but every inferred inequality holds on the \emph{same} zero path. Summing holding charges and adding production there proves \eqref{eq:blind}. With no slopes $X_j=\min(j,G)$ is feasible and worst at zero. Monotonicity in the support budget and Theorem~\ref{thm:upper} give the upper bounds.
+\end{proof}
+
+\begin{corollary}[Near-optimal support]\label{cor:near}
+Let $G/T$ stay bounded away from zero and one, and fix $c,h>0$. For every fixed $\epsilon>0$, the minimum $s$ with $V_s\le(1+\epsilon)V_{\dense}$ lies between $T-O(\sqrt T)$ and $T-1$ for all sufficiently large $T$.
+\end{corollary}
+\begin{proof}
+The lag rule costs $O(T)$; the blind bound contains $h\sum_{i=1}^{w}\min(G,i)$, $w=(T-s)_+$. Any bounded-factor optimum thus has $w<G$ eventually (otherwise this sum costs order $T^2$), whence $hw(w+1)/2=O(T)$. For the upper bound, $V_{\dense}\ge V_{\ARO}\ge c+hT$ and $B-V_{\dense}\le(c-h)_+$.
+\end{proof}
+
+Static cost is of order $T^2$ in this regime. For $G=T$ or $c\le h$ lag one is exactly optimal, and for $G=1$ the static order of a single unit at date one is exactly optimal. For $c>h$ and an interior budget the near-optimality result does not bound the size of the smallest \emph{exact} optimizer from above by $T-1$. At $(T,G,c,h)=(120,60,10,1)$ the certificates are $[6030,6030]$ at $s=0$, $[2490,6030]$ at $s=60$, and $[661,670]$ at $s=119$. A width of nine is not a measured loss of nine.
+\begin{figure}[htbp]\centering
+\includegraphics[width=.93\linewidth,height=.42\textheight,keepaspectratio]{figures/p6_frontier.pdf}
+\caption{Scalar durable stock. The two curves bound the optimum over all supports of size at most $s$. The lower bound uses blind columns and unrestricted recourse; the upper uses explicit orders. Separation of the curves denotes uncertainty about the optimum, not a policy-class gap.}\label{fig:frontier}
+\end{figure}
+
+\subsection{A terminal demand floor changes exact support}
+Let raw demand now be $d_j=\ell_j+\Delta z_j$, $\ell_j\ge0$, $\Delta>0$ common across dates. Use $X_j$ here for \emph{normalized} cumulative production: raw cumulative production is $\sum_{i\le j}\ell_i+\Delta X_j$. Raw inventory is $\Delta(X_j-D_j)$, and raw order is $\ell_j+\Delta(X_j-X_{j-1})$. Thus normalized increments need not be nonnegative. Raw cost is $c\sum_j\ell_j+\Delta J$. Denote raw optimal values by a superscript $\mathrm{raw}$.
+
+\begin{theorem}[Sufficient terminal buffer]\label{thm:buffer}
+Suppose $T\ge2$, $1\le G<T$ and $c\ge h>0$. Put $\alpha=2h/(c+h)$, $\delta_*=\Delta(1-\alpha)$ and
+\[
+ L=c\sum_j\ell_j+\Delta\{cG+h(T-G+1)\}.
+\]
+If $\ell_T\ge\delta_*$, then $V_{\ARO}^{\mathrm{raw}}=V_{\dense}^{\mathrm{raw}}=L$. There is an attaining affine order map with at most $2T-3$ nonzero raw slopes. For any $\ell_T\ge0$ there is a rule of the same support bound whose worst cost is exactly $L+\Delta(1-\theta)(c-h)$, where $\theta=\min(1,\ell_T/\delta_*)$ if $\delta_*>0$, and $\theta=1$ otherwise.
+\end{theorem}
+\begin{proof}
+Use $X_j=1+D_{j-1}$ for $j<T$. At $T$ set
+\begin{equation}\label{eq:buffer}
+ X_T=G+\alpha(D_{T-1}-G+1).
+\end{equation}
+For $D_{T-1}\le G-1$ this is at least $1+D_{T-1}$, and otherwise it is at least $G$. Thus it covers every terminal demand total. The final normalized increment is
+\[
+ (1-\alpha)(G-1-D_{T-2})+\alpha z_{T-1}\ge -(1-\alpha).
+\]
+The floor pays for this possible decrement, so the actual order is nonnegative. Strict causality is explicit. Earlier rows need at most $T-2$ slopes, the last at most $T-1$. Replacing $z_i$ by $(d_i-\ell_i)/\Delta$ preserves their positions. Earlier inventories sum in normalized units to $T-1-D_{T-1}$. Substitution of \eqref{eq:buffer} gives
+\begin{align*}
+ J&=(c+h)X_T+h(T-1-2D_{T-1}-z_T)\\
+  &=cG+h(T-G+1)-hz_T .
+\end{align*}
+Every admissible path with $z_T=0$ attains the upper. For \emph{any} raw causal policy the continuation argument of Theorem~\ref{thm:upper} still gives $X_j\ge\min(G,1+D_{j-1})$: it used coverage, not nonnegative normalized increments. On $(0^{T-G},1^{G-1},0)$ it forces cost at least $L$. The capped adaptive rule has nonnegative normalized increments and attains $L$ regardless of the floor.
+
+Below the sufficient floor take the convex combination of the terminal increment above with the last-demand increment, with weights $\theta$ and $1-\theta$. Raw nonnegativity follows from $\ell_T-\theta\delta_*\ge0$, coverage by linearity. The two plans (before imposing the raw floor) each attain their own maximum on a common path with $D_{T-1}=G$ and $z_T=0$, which exists since $G<T$. Hence the mixed maximum equals the mixture of maxima, giving the stated cost.
+\end{proof}
+
+The blind-path argument subtracts the deterministic production cost before counting: changing blind innovations does not change any raw orders through $j$. In the buffered exact regime the optimal excess over $c\sum_j\ell_j$, divided by $\Delta$, is $O(T)$. Thus for interior proportional budgets the minimum support of an exactly optimal affine rule is $\Theta(T)$, even if $c>h$. No necessity of the floor is asserted. With zero floor and general $c>h$, a quadratic exact-support lower bound for an interior family is neither proved nor ruled out here.
+
+\paragraph{A refuted lower bound.} Keep $T=4$, $G=2$, $c=10$, $h=1$, $\Delta=2$, $\ell=(2,3,1,5)$ and the same observation schedule. Here $\alpha=2/11$, $\delta_*=18/11<5$ and $L=110+2(20+3)=156$. Equation~\eqref{eq:buffer} supplies a feasible affine rule, whereas the earlier claimed dense lower bound was $2046/13=156+18/13$. It fails on its own input. For instance, $z=(1,1,0,0)$ makes the last normalized increment $-9/11$: the raw order is $5-18/11=37/11$, not a withdrawal. The prescribed one-lag optimum is $4131/26$ in the rational check of Appendix~\ref{sec:replay}; the lag-minus-dense gap is $75/26$, but dense-minus-adaptive is zero. Subtracting offsets and then enforcing nonnegative \emph{normalized} orders would discard valid raw actions.
+
+\section{Perishable stock with routed signed revisions}\label{sec:scale}
+We change both the stock physics and the observations. There are $d$ sites indexed from zero, dates $t=0,\ldots,T-1$, and no carryover or holding charge. Revisions $z_{sj}$, $0\le s<T-1$, obey $|z_{sj}|\le1$, $\sum_{s,j}|z_{sj}|\le G$ with integer $1\le G\le d(T-1)$. Let $B_{ij}=1$ if $(j-i)\bmod d<m$ and zero otherwise, $1\le m<d$, $\gcd(m,d)=1$. At $t$ the routed prefix $v_t=B\sum_{s<t}z_s$ is known from past revisions. Two grades at site $i$ each have $mt$ units prepositioned; their demands are $mt\pm v_{ti}$. Supplements $x^\pm_{ti}\ge0$ must satisfy $x^\pm_{ti}\ge\pm v_{ti}$. Minimize worst $\sum_{t,i} c_i(x^+_{ti}+x^-_{ti})$, $c_i=i+1$, $C=\sum_i c_i$. There is no order needed at zero. This is not the durable-stock demand process of Section~\ref{sec:p6}.
+
+\begin{theorem}[Four costs on the same uncertainty set]\label{thm:scale}
+At delivery $t$, allow a raw affine order to read just the most recent $r_t$ dates, $0\le r_t\le t$. Put $M_t=\min(G,mt)$, $H_t=\min(G,m(t-r_t))$, $g_t=\min(G,mr_t)$. Then the optimum is
+\begin{equation}\label{eq:lagrow}
+ 2C\sum_{t=1}^{T-1} b_t,\qquad b_t=\max\left\{H_t,\frac{g_t M_t}{g_t+M_t-H_t}\right\},
+\end{equation}
+using $b_t=H_t$ at zero denominator. In particular static and dense affine costs are $2C\sum_t M_t$ and $C\sum_t M_t$, respectively. Adding the features $|v_{ti}|$ to the \emph{full} raw history (so the signed $v_{ti}$ is also available) gives the unrestricted optimum: the sum of the $G$ largest entries of $w_{sj}=(T-1-s)(B^\top c)_j$.
+\end{theorem}
+\begin{proof}
+Fix a grade row, reverse signs for the minus grade and suppress $t$. Set off-region shocks to zero. Permuting the $mr_t$ visible in-region slots preserves every constraint on this restricted set. Averaging the feasible row over these permutations keeps its intercept $b$ and yields a common slope $a$. Clipping $a$ to $[0,1]$ can only decrease $|a|$ and $|1-a|$, the visible magnitudes in the two support tests. Nonnegativity gives $b\ge ga$. For service, hidden slots have residual magnitude one, visible slots $1-a$. Filling hidden slots first gives $b\ge H+(M-H)(1-a)$. These two lines on $[0,1]$ give the lower bound in \eqref{eq:lagrow}. It is attained with $a=\min\{1,M/(g+M-H)\}$ for positive denominator and $a=0$ otherwise, using zero off-region coefficients. The same two tests suffice on the full budget set because no other shocks affect this row. All intercept lower bounds are paid together on the zero path. Opposite slopes for the two grades cancel in their sum on \emph{every} path, proving the matching upper. Substituting $r_t=0,t$ gives the two endpoint cases.
+
+With the lift, $x^\pm_{ti}=(|v_{ti}|\pm v_{ti})/2$ is pointwise minimal, even among nonlinear orders. The triangle inequality and $B\ge0$ give total cost at most $\sum_{sj}w_{sj}|z_{sj}|$. The box and integer budget bound this by the top-$G$ sum (exchange a unit of weight from smaller to larger entries). Put $+1$ on exactly these slots and zero elsewhere: all triangle inequalities are equalities. This is a joint space-time adversary, not one adversary per site.
+\end{proof}
+
+\begin{theorem}[Necessary raw support at the dense optimum]\label{thm:exchange}
+The smallest support of a dense-optimal affine rule lies in
+\[
+ \left[2dm\sum_{t:\,mt>G}t,\quad 2dm\sum_{t=1}^{T-1}t\right],\qquad 1\le t\le T-1 .
+\]
+If $m=\Theta(d)$ and $G=\lfloor m(T-1)/2\rfloor\ge1$, this is $\Theta(d^2T^2)$. The dense witness nevertheless needs just a running $d$-vector of revisions.
+\end{theorem}
+\begin{proof}
+Each dense grade-row intercept is at least $M_t/2$; positivity of all costs and payment of all intercepts at zero force equality for every row at optimum. At $mt>G$ select \emph{any} $G$ in-region slots. For a plus grade, service when all selected entries equal $+1$ and nonnegativity at their negatives force the sum of their slopes to be exactly $G/2$. Swapping one slot while retaining $G-1$ others forces any two in-region slopes to coincide, hence every slope there equals $1/2$. Minus grades reverse signs. Counting these entries gives the lower endpoint; slopes $\pm1/2$ on the region at all dates, zero elsewhere, attain the upper count. For the asserted scaling, dates in the latter half contribute order $T^2$ to the first sum. For implementation one can update $\sum_{s<t} z_s$ instead of storing raw history. In fact the routing is full rank: zero consecutive moving sums imply coordinates $m$ apart coincide, hence all coincide by coprimality, and the common sum then forces zero. Rank is not a count of nonzero coefficients.
+\end{proof}
+
+\paragraph{Two gaps, not two estimates of the same loss.} The lag-one minus dense value keeps the raw affine class but deletes columns. Dense minus lifted keeps the history and changes features. At $(d,T,m,G)=(200,30,99,1435)$ the two differences are $585\,894\,900$ and $231\,562\,184$; the necessary-to-sufficient dense support interval is $[13\,068\,000,17\,226\,000]$. Reduced LP sizes and timings are not evidence of having fitted all of those slopes. Giving each site a private copy of the budget would allow each to spend the full budget on its own region at early dates and would give lifted value $C\sum_t M_t$, a different problem.
+\begin{figure}[htbp]\centering
+\includegraphics[width=.95\linewidth,height=.42\textheight,keepaspectratio]{figures/scale_gaps.pdf}
+\caption{Perishable routed stock. Each comparison subtracts two exact policy costs on the same instance with one shared budget. These gaps are distinct from the width of the scalar certificate in Figure~\ref{fig:frontier}.}\label{fig:gaps}
+\end{figure}
+
+\section{Limits and implications}
+The terminal envelope exploits the order of three operations: tighten for future noise, eliminate a \emph{joint} action, then maximize a combined row over the prefix. A shared prefix/future budget can invalidate marginal tightening. For example, if $k,f\in[0,1]$ and $k+f\le1$, the terminal state $k+f$ never exceeds one; replacing the conditional future interval $[0,1-k]$ by its marginal $[0,1]$ gives the spurious upper endpoint two. If an observation merges propagated states, a single action must work on the entire observation fiber. Nonconvex actions can leave holes that separation cannot see; a nonpolyhedral action image need not have a finite polyhedral projection. The theorem gives an equivalence within its class, not a characterization of all finite envelopes.
+
+The inventory lower bounds instead exploit indistinguishable demands. For durable stock the blind-column test costs all inferred reserves on one path. For perishable stock the two signs of a selected set of slots first pin a sum of coefficients; exchanges then pin each coefficient. Opposite grades cancel slopes in total cost and force the optimal intercepts. Once a row's intercept is pinned, the exchange uses service and nonnegativity of that same row on opposite shocks and requires $mt>G$. Neither an entry knockout at a short horizon nor the multi-site exchange theorem resolves exact support for unbuffered scalar interior budgets. A practical choice follows from the distinctions: use the lag witness for fixed relative accuracy in scalar stock, check the terminal floor before demanding a dense rule for exactness, and compare features as well as memory windows in the routed model.
+
+\appendix
+\section{Quantitative certificates on the scale grid}\label{sec:grid}
+The following generated table uses $d\in\{20,40,80,120,160,200\}$, $T\in\{10,20,30\}$, $m=9,19,39,59,79,99$ respectively, $G=\lfloor m(T-1)/2\rfloor$ and lag one. Each reported policy objective denotes $[v,v]$ with zero residual and zero declared tolerance, by Theorem~\ref{thm:scale}. The source \path{research/ASTRA_S1_SCALE.csv} records all four policies at all 18 grid points; the raw support columns there describe the dense-optimal bracket, not nonzero counts measured from the particular row's solver output.
+
+\input{tables/scale_d20_200.tex}
+
+\section{What the formal crosswalk means}\label{sec:cross}
+The mathematical proofs and the executable checks have different scopes. In the frozen control formalization the projection is by iterated scalar elimination, not by sign-cell enumeration. In \path{AroProofs.BridgeZonotopeEnvelope}, \texttt{project\_exact} concerns feasibility after eliminating the suffix coordinates, \texttt{project\_level\_nonpos} retains the level sign, and \texttt{envelopeAt\_iff\_policy} relates a prefix and level to policy existence. These are the appropriate comparisons for Theorem~\ref{thm:env}; no identity of generated row lists is required. The combinatorial count and Python enumerator are not certified by those declarations.
+
+In \path{AroProofs.P6}, \texttt{D n z} is the sum of the first $n$ innovations, \texttt{Causal} excludes the current slot, \texttt{Covers} imposes no backlog, and \texttt{Feasible} adds initial zero and monotone cumulative production. \texttt{J} uses end-of-date inventories; \texttt{Worst} means an upper bound on every admissible path together with a path attaining it. \texttt{support} counts strictly lower-triangular entries of the increment map \texttt{affine}. The normalized monotonicity constraint in this model is \emph{not} the raw-order floor of Theorem~\ref{thm:buffer}. For the raw model \texttt{RawFeasible} enforces monotone physical production on the actual demand history. The declarations \texttt{sparse\_bracket}, \texttt{adaptive\_value} and \texttt{terminal\_buffer\_exact} establish, respectively, both sides of the normalized support bracket, the unrestricted value, and the attained raw optimum under the sufficient floor. The below-floor interpolation in Theorem~\ref{thm:buffer} is an analytic extension, not part of the Lean certificate.
+
+\begingroup\setlength{\LTcapwidth}{.94\linewidth}
+\input{tables/lean_inventory.tex}
+\endgroup
+
+Use the generated crosswalk above with the candidate-specific build and axiom receipts in \path{research/ASTRA_S1_WAVE2_REPORT.md}. A listed declaration covers only its actual hypotheses and conclusion; a name in a source file is not a build receipt. In particular, do not infer the formal status of an entire numbered theorem from an audited auxiliary lemma. The asymptotics, the perishable-model reductions, numerical LP checks and plots are mathematical or computational evidence, not consequences of checking a Lean inventory.
+
+\section{Reproduction at the candidate revision}\label{sec:replay}
+Paths below are relative to the repository root. Use the pinned Lean toolchain and local Mathlib checkout under \path{verification/lean}, and the project Python environment with SciPy, pytest and the figure-generator dependencies. Direct temporary and TeX output to a writable local work directory. Do not update dependencies to resolve a different revision. These are replay instructions, not a claim that every target has passed at every revision.
+\begin{verbatim}
+export TMPDIR="$HOME/.cache/astra-s1/replay"
+export SOURCE_DATE_EPOCH=0 FORCE_SOURCE_DATE=1
+mkdir -p "$TMPDIR"
+(cd verification/lean && lake build && lake build \
+  AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier \
+  AroProofs.Inventory)
+python -B -m domains.ogu_aro.graveyard_witnesses.replay
+python -B -m pipeline.check_falsification
+make verify-falsifiers
+python -B -m pytest -q -p no:cacheprovider domains/ogu_aro/tests
+python -B -m domains.ogu_aro.program_b.scale_benchmark_d20_200
+paper=papers/paper_s1_envelope_and_support
+python -B "$paper/build_figures_and_tables.py"
+(cd "$paper" && for pass in 1 2; do
+  pdflatex -no-shell-escape -halt-on-error -interaction=nonstopmode \
+    -output-directory="$TMPDIR" main.tex || exit 1
+done)
+\end{verbatim}
+For kernel coverage inspect the actual \texttt{\#print axioms} output for every audited declaration, rejecting placeholders and custom axioms; compare the candidate revision, formal statement and report, not just exit status. The rational and numerical controls serve different purposes:
+\begin{itemize}
+\item \path{domains/ogu_aro/tests/test_zonotope_envelope.py} compares exact primal/dual endpoints with a chronological corner LP, uses rotation dynamics to detect mispropagated columns, and checks both the mixed-normal example and the empty hard domain.
+\item \path{domains/ogu_aro/tests/test_p6_support_frontier.py} enumerates small causal masks and uses an independent exact LP to check their optima against the support brackets. \path{domains/ogu_aro/tests/test_program_b.py} retains the same-instance refutation and the one-lag value. These finite controls do not prove the asymptotic statements.
+\item \path{domains/ogu_aro/tests/test_astra_s1_frontier.py} recomputes the 18 scale instances, compares exact endpoints, support brackets and LP dimensions to the CSV, and includes an unreduced small scenario LP and a budget-relaxation control. The HiGHS solves are floating-point diagnostics. Top-$G$ weights, row certificates and the adversarial witnesses, not solver tolerances or timings, determine the rational endpoints.
+\end{itemize}
+Physical pages count from the first PDF page of the versions indexed in \path{research/literature/catalog.json} and \path{research/claims/bridge-transfer-v1/sources.json}. The LDR-4 comparison can also be checked directly in \path{corpus/tex_src/11_Lu_Sturt_2022/main_final.tex}, lines 1058--1085 (SHA-256 \path{bb8f307671bb4a5f989cb79dcd01774eb150c0b2f61a9ff301d9193932ef42c5}). The following SHA-256 digests identify those versions; no private source PDF is needed to run the proofs or recompute a figure.
+\begin{center}\footnotesize\begin{tabular}{@{}ll@{}}\toprule Source & PDF digest \\ \midrule
+\cite{single} & \texttt{fca596196bdfe1f8740a767427fe1fd761a8c0712f6b3b314bf0832fe9d29dc9}\\
+\cite{kd} & \texttt{2330f4ac22dd57b924b17f130a7937769ea6f6f56f825f1779102a038a347288}\\
+\cite{dmitruk} & \texttt{4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420}\\
+\cite{bt} & \texttt{3ff5e8479fac4326cd4369ac01cefc30fd468681fa4a99af846eb05a4db44f3a}\\
+\cite{zhen} & \texttt{4dd3a2459894eefe1267516892cfd4df9d20af133484c886ccc377883b90b6c3}\\
+\cite{lu} & \texttt{932d5b83462c6b1a94f4a805195d89e188105d47c708e6afaa379d69aa9fa16d}\\
+\cite{lift} & \texttt{4c958b0111192ffd050c9d6a8bd4370a69a6ebbe8924bbe5fe8e60578b70086f}\\ \bottomrule
+\end{tabular}\end{center}
+
+\begin{thebibliography}{9}
+\bibitem{kd} D.~A. Kastsiukevich and N.~M. Dmitruk. A method for constructing an optimal control strategy in a linear terminal problem. \emph{Journal of the Belarusian State University. Mathematics and Informatics} 2, 38--50, 2021. \href{https://doi.org/10.33581/2520-6508-2021-2-38-50}{doi:10.33581/2520-6508-2021-2-38-50}.
+\bibitem{single} N.~M. Dmitruk. Optimal guaranteed control with one closure in linear nonstationary systems. \emph{Computational Mathematics and Mathematical Physics} 58, 664--681, 2018.
+\bibitem{dmitruk} N.~M. Dmitruk. Multiply closed control strategy in a linear terminal problem of optimal guaranteed control. \emph{Trudy Instituta Matematiki i Mekhaniki UrO RAN} 28(3), 66--82, 2022. \href{https://doi.org/10.21538/0134-4889-2022-28-3-66-82}{doi:10.21538/0134-4889-2022-28-3-66-82}.
+\bibitem{bt} A.~Ben-Tal, A.~Goryashko, E.~Guslitzer and A.~Nemirovski. Adjustable robust solutions of uncertain linear programs. \emph{Mathematical Programming} 99, 351--376, 2004. \href{https://doi.org/10.1007/s10107-003-0454-y}{doi:10.1007/s10107-003-0454-y}.
+\bibitem{zhen} J.~Zhen, D.~den Hertog and M.~Sim. Adjustable robust optimization via Fourier--Motzkin elimination. \emph{Operations Research} 66, 1086--1100, 2018. \href{https://doi.org/10.1287/opre.2017.1714}{doi:10.1287/opre.2017.1714}.
+\bibitem{lu} H.~Lu and B.~Sturt. On the sparsity of optimal linear decision rules for a class of robust optimization problems with box uncertainty sets. \href{https://arxiv.org/abs/2203.10661v4}{arXiv:2203.10661v4}.
+\bibitem{lift} A.~Georghiou, A.~Tsoukalas and W.~Wiesemann. A primal-dual lifting scheme for two-stage robust optimization. \emph{Operations Research} 68, 572--590, 2020. \href{https://doi.org/10.1287/opre.2019.1873}{doi:10.1287/opre.2019.1873}.
+\end{thebibliography}
+\end{document}
