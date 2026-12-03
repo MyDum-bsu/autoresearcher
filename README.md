@@ -4,6 +4,8 @@
 
 | If you want to ... | Read ... |
 |---|---|
+| Reproduce the 55-target OPR-02 advisor demo | [Presentation (RU)](docs/ADVISOR_DEMO_RU.md) · [English source](docs/ADVISOR_DEMO_EN.md) · [`scripts/advisor_demo.sh`](scripts/advisor_demo.sh) |
+| Run or resume a bounded local research card | [v4 engine and review handoff](docs/V4_ENGINE.md) |
 | Identify the next paper and its open claims | [Publication roadmap](docs/ROADMAP.md) |
 | Compare models, information patterns and notions of exactness | [Unified mathematical foundation](docs/FOUNDATIONS.md) (planned in AR3-05); the [bridge correspondence](research/claims/bridge-transfer-v1/correspondence.md) is available now |
 | Inspect the statements checked by Lean | [Declaration inventory](verification/lean/AroProofs/Inventory.lean) |
@@ -14,7 +16,7 @@
 
 ## 86-Theorem Verified Results Table
 
-The Lean 4 inventory audits **86 declarations in 13 imported modules, with 0 `sorry`**. Counts link to the individual `#print axioms` commands; they count the public proof targets, not auxiliary lemmas. The axiom audit permits only `propext`, `Classical.choice` and `Quot.sound`.
+This historical table covers **86 declarations in 13 imported modules, with 0 `sorry`**; its line ranges refer to the inventory at that milestone. The current inventory contains 154 `#print axioms` commands. The [advisor declaration map](docs/ADVISOR_DEMO_EN.md) explains why the 55-target demonstration is a different count. The axiom audit permits only `propext`, `Classical.choice` and `Quot.sound`.
 
 | Track | Imported module | Declarations | What is proved |
 |---|---|---:|---|

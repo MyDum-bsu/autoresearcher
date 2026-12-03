@@ -14,7 +14,7 @@ from domains.ogu_aro import OguAroDomainAdapter
 from verification.falsifiers import battery_t1_t7
 
 
-def replay(check, root, scratch):
+def replay(check, root, scratch, *, use_fixture_tmp=False):
     root = Path(root).resolve()
     scratch = Path(scratch)
     adapter = OguAroDomainAdapter(root)
@@ -73,6 +73,9 @@ def replay(check, root, scratch):
             "PYTHONHASHSEED": "0",
             "PATH": os.defpath,
             "LC_ALL": "C.UTF-8",
+            # Direct callers retain the historical hermetic environment. The
+            # CLI owns a private directory and can route nested temporary IO there.
+            **({"TMPDIR": str(scratch.resolve())} if use_fixture_tmp else {}),
         },
         timeout=180,
     )
@@ -90,7 +93,8 @@ def main():
         parser.error("unknown_witness")
     with tempfile.TemporaryDirectory() as scratch:
         for witness in selected:
-            results = [replay(c, adapter.root, Path(scratch)) for c in witness["checks"]]
+            results = [replay(c, adapter.root, Path(scratch), use_fixture_tmp=True)
+                       for c in witness["checks"]]
             if not results or not all(isinstance(r, dict) and r for r in results):
                 raise ValueError(f"empty_witness_result: {witness['id']}")
             evidence = json.dumps(results, sort_keys=True).encode()

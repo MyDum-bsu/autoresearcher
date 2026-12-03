@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "registry_annotations": {
+    "D1": {
+      "aliases": ["D1-baseline", "D1-P1", "D1-P1 v1", "D1-P1-v1", "D1-E1", "D1-E1 v1", "ce-d1-prefix-merge"],
+      "witness": "At q=3/2 on four correlated paths, the three prefix continuations intersect pairwise but not jointly."
+    },
+    "D2": {
+      "aliases": ["D2-structured", "D2-P1", "D2-P1-v1", "D2-E1-v1", "ce-d2-pairwise-vs-joint"],
+      "witness": "At q=1 every pair is feasible; the three joint rows sum to 0 <= -1. At q=2 there is a common continuation."
+    },
+    "E-rank1": {
+      "aliases": ["E-parent-singleton-v1", "D2-C1", "D2-C1-v1", "ce-e-rank1-singleton"],
+      "witness": "One prefix, empty residual set: distinct-pair tests are vacuous. This does not refute the child requiring individual feasibility."
+    },
+    "A-S1": {
+      "aliases": ["astra-probe-AS1", "ce-as1-rank2-separable"],
+      "status": "positive_probe",
+      "claim": "Coordinate-separable rank-two residual rows over a common box admit coordinatewise assembly, given individual and pair feasibility.",
+      "witness": "Written subclass argument and finite rational controls; neither arbitrary rank-two sufficiency nor a Lean proof."
+    },
+    "O1-fullrank-shear-gap": {
+      "aliases": ["O1", "H-O1-1"],
+      "witness": "For B=((1,1),(0,1)), det B=1, ADR=6 > ARO=5; the diagonal control has no gap."
+    },
+    "O2-separable-lifting-gap": {
+      "aliases": ["O2", "H-O2-1"],
+      "witness": "On the rank-one box witness, separable lift=8 > ARO=6; diagonal-hinge lift=6."
+    },
+    "O4-supermodular-synergy": {
+      "aliases": ["O4", "hyp-o4-submodularity-and-single-closure-dominance"],
+      "witness": "G(empty), G(1), G(2), G(1,2) = 0,0,0,1. Separate scalar contrasts favor opposite single dates."
+    },
+    "O8-sion-gap": {
+      "aliases": ["O8", "hyp-o8-1d-sion-zero-gap", "ce-o8-sion-gap"],
+      "witness": "Scalar one-closure example: V({1})=2 > V_mm_prefix=V_mm_full=0."
+    },
+    "P1-memory-merge-loss": {
+      "aliases": ["P1", "ce-p1-memory-merge-loss"],
+      "witness": "Opposite hidden signs merge to state zero: current-only cost=1, one-bit history cost=0."
+    },
+    "P5-causal-local-affine-gap": {
+      "aliases": ["P5", "ce-p5-causal-local-affine-gap"],
+      "witness": "On the diamond, vertices with the same first observation require incompatible stage-one slopes +1 and -1."
+    },
+    "T2-xu-burer-soc": {
+      "aliases": ["T2", "ce-t2-soc-temporal"],
+      "witness": "Euclidean temporal network at s=4: full-matrix ADR=4 > ARO=3."
+    },
+    "T3-chen-zhang": {
+      "aliases": ["T3", "ce-t3-chen-zhang"],
+      "witness": "Cross-polytope N=3: unlifted ADR=3 > ARO=EAARC=1."
+    },
+    "T4-gtw25": {
+      "aliases": ["T4", "ce-t4-gtw25-cond-b"],
+      "witness": "Without condition (B), expected affine cost 3/2 exceeds adaptive expectation 5/4."
+    },
+    "T5-beg18": {
+      "aliases": ["T5", "ce-t5-beg18-separating"],
+      "witness": "At m=900, affine value=1800/929; explicit adaptive feasible cost <= 1 (upper bound)."
+    }
+  },
+  "additional_records": {
+    "D2-P2-v1": {
+      "aliases": ["D2-P2"],
+      "status": "refuted",
+      "claim": "Identical directional residual signatures are necessary for common feasibility at a fixed cost bound.",
+      "witness": "At q=2, b=(1,1) is common despite distinct signatures; this does not identify the two level sets.",
+      "evidence": ["research/counterexamples/D2-structured/results.json#D2-P2-v1", "research/counterexamples/D2-structured/checks/certificate_check_v2.py"]
+    },
+    "rank-one-necessity": {
+      "status": "refuted",
+      "claim": "Rank at most one is necessary for a structural pairwise-to-joint subclass guarantee.",
+      "witness": "Coordinate-separable rank-two rows on a common box admit such a guarantee; rank two alone does not.",
+      "evidence": ["research/counterexamples/astra-probe-AS1/derivation.md", "research/counterexamples/astra-probe-AS1/checks/check.py"]
+    },
+    "E-R1-child-v1": {
+      "status": "unproved_sketch",
+      "claim": "For finite common-box residuals of rank at most one, add individual feasibility to distinct-pair feasibility.",
+      "evidence": ["research/counterexamples/E-rank1/results.json#E-R1-child-v1"]
+    },
+    "c83f2a6/156": {
+      "aliases": ["c83f2a6", "refuted_parent_c83f2a6", "AroProofs.P6.refuted_parent_c83f2a6", "AR3-08 dense lower"],
+      "status": "refuted",
+      "claim": "2046/13 is a dense-affine lower bound for the historical scalar durable P6 input.",
+      "instance": {"T": 4, "G": 2, "c": 10, "h": 1, "delta": 2, "lo": [2, 3, 1, 5]},
+      "witness": "T=4,G=2,c=10,h=1,delta=2,lo=(2,3,1,5): dense affine = unrestricted = 156 < 2046/13; one-lag value 4131/26 is not the dense value.",
+      "evidence": ["verification/lean/AroProofs/P6SupportFrontier.lean#refuted_parent_c83f2a6", "domains/ogu_aro/tests/test_program_b.py#test_p6_sparsity_dichotomy_and_entry_necessity"]
+    },
+    "terminal_buffer_exact": {
+      "status": "lean_proved",
+      "claim": "Under the scalar durable P6 terminal-buffer hypotheses, a raw affine rule with at most 2T-3 slopes is optimal.",
+      "evidence": ["verification/lean/AroProofs/P6SupportFrontier.lean#terminal_buffer_exact"]
+    },
+    "H-O4-1": {
+      "status": "lean_proved",
+      "claim": "There exists a strict supermodular synergy example; this existential is not the refuted universal submodularity claim.",
+      "evidence": ["verification/lean/AroProofs/BridgeO4Scheduling.lean#exists_strict_supermodular_synergy", "docs/TLDR_AND_RESEARCH_ROADMAP.md"]
+    }
+  },
+  "atlas_records": {
+    "thm-t1-bridge-exact": ["T1"],
+    "thm-t6-box-static-exact": ["T6"],
+    "thm-t7-simplex-exact": ["T7"],
+    "gen-multistage-k-closures": [],
+    "conj-o1-adr-exactness-char": [],
+    "conj-o4-closure-scheduling": [],
+    "conj-o8-quantifier-gap": [],
+    "thm-o8-parametric-suffix-coverage": ["H-O8-1"]
+  },
+  "edges": [
+    ["D1", "constrains", "gen-multistage-k-closures"],
+    ["D2", "constrains", "gen-multistage-k-closures"],
+    ["D2-P2-v1", "shares_instance_with", "D2"],
+    ["E-rank1", "narrows_parent", "D2"],
+    ["E-R1-child-v1", "repairs", "E-rank1"],
+    ["A-S1", "counters_necessity", "rank-one-necessity"],
+    ["P1-memory-merge-loss", "constrains", "gen-multistage-k-closures"],
+    ["O1-fullrank-shear-gap", "constrains", "conj-o1-adr-exactness-char"],
+    ["O2-separable-lifting-gap", "constrains", "conj-o1-adr-exactness-char"],
+    ["P5-causal-local-affine-gap", "constrains", "conj-o1-adr-exactness-char"],
+    ["T2-xu-burer-soc", "constrains", "conj-o1-adr-exactness-char"],
+    ["T3-chen-zhang", "constrains", "conj-o1-adr-exactness-char"],
+    ["T4-gtw25", "constrains", "conj-o1-adr-exactness-char"],
+    ["T5-beg18", "constrains", "conj-o1-adr-exactness-char"],
+    ["thm-t1-bridge-exact", "positive_control_for", "conj-o1-adr-exactness-char"],
+    ["thm-t6-box-static-exact", "positive_control_for", "conj-o1-adr-exactness-char"],
+    ["thm-t7-simplex-exact", "positive_control_for", "conj-o1-adr-exactness-char"],
+    ["O4-supermodular-synergy", "constrains", "conj-o4-closure-scheduling"],
+    ["H-O4-1", "explains_witness", "O4-supermodular-synergy"],
+    ["O8-sion-gap", "constrains", "conj-o8-quantifier-gap"],
+    ["thm-o8-parametric-suffix-coverage", "special_case_of", "conj-o8-quantifier-gap"],
+    ["terminal_buffer_exact", "supplies_counterexample_to", "c83f2a6/156"]
+  ]
+}

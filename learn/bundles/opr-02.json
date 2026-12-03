@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "topic": "opr-02",
+  "title": "OPR-02: What must a causal decision remember?",
+  "sections": {
+    "map": [
+      "Two questions sound alike: can we eliminate a decision variable, and can we delete a past observation from a decision rule? Follow the information available when the action is chosen. The first question concerns feasibility at a cost level. The second concerns the cost of restricting a policy class.",
+      "**One exact state observation.** In a linear terminal control problem, commit a prefix before disturbances, observe the state once, then commit the entire suffix before future noise. Both controls and disturbances range over boxes; prefix and future noise blocks vary over their Cartesian product. The observed state and committed prefix determine the propagated prefix disturbance. There is no need to recover its entire history. At each prefix and candidate cost level, ask whether a common action at each observation can meet *all* terminal rows.",
+      "**Scalar durable inventory (P6).** Order before the current demand, carry unused stock forward, and never backlog or dispose. Start empty. Normalized demands satisfy 0 ≤ zⱼ ≤ 1 and Σ zⱼ ≤ G, one shared integer budget, 1 ≤ G ≤ T. With cumulative production Xⱼ and demand Dⱼ, pay cX_T + hΣ(Xⱼ − Dⱼ). Count strictly past demand coefficients in affine **order increments**, not intercepts or coefficients in cumulative orders. A budget of s coefficients permits *any* mask of size at most s, not just the last s dates.",
+      "**Outside both models.** The d = 20…200 scale grid uses perishable stock, routed signed revisions and two grades. A lag-minus-dense gap there compares different information windows. A dense-minus-lifted gap compares features. Neither is an interval width for scalar P6; neither follows from the two Lean targets in this brief."
+    ],
+    "propositions": [
+      "## 1. One closure: preserve every feasible prefix–level pair",
+      "For a fixed prefix a and level η, the order is: for each observable prefix deviation, there exists one suffix action such that every future disturbance satisfies every row. Tighten each row against future noise, project out the *joint* suffix action, then take prefix support on each resulting row. A projected row with zero coefficient on η can exclude a prefix at every cost. In `AroProofs.BridgeZonotopeEnvelope`, `project_exact` eliminates suffix coordinates and `envelopeAt_iff_policy` identifies the envelope at (a,η) with existence of a deviation policy. Allowing the prefix to vary gives `envelope_eq_source` and `envelope_eq_aro`: the original guaranteed-control and adjustable-robust models admit exactly the same cost levels. This does not make the policy globally affine.",
+      {"source": "verification/lean/AroProofs/BridgeZonotopeEnvelope.lean", "lines": [272, 273]},
+      "## 2. Scalar P6: a lower and an upper bound on the *same* optimum",
+      "Let bⱼ = min(G, max(1, j−s)). Among the first j demand slots at least bⱼ can be set to one without changing orders through j on the zero path: at most s columns are read and the current slot is unread. A policy that never runs short must therefore produce Xⱼ(0) ≥ bⱼ. Different test paths justify different j, but all these reserves are charged on the *one* zero path. Hence c b_T + hΣ bⱼ is a lower bound for the minimum worst cost V_s over all permitted masks (c,h ≥ 0).",
+      "Without a support restriction, order up to Xⱼ = min(G, 1 + Dⱼ₋₁), with D₀ = 0. Any causal policy must cover the continuation taking the maximum remaining demand now. This forces the same cumulative lower target; a worst path for the capped rule gives a matching lower bound. `AroProofs.P6.adaptive_value` gives V_ad = c + hT + max(0,c−h)(G−1). `AroProofs.P6.sparse_bracket` takes the larger of V_ad and the blind-column lower bound. A static schedule Xⱼ = min(j,G) supplies an upper bound; for s ≥ T−1 one may also use Xⱼ = 1 + Dⱼ₋₁, paying at most c + hT + max(0,c−h) min(G,T−1). A nonzero bracket width is not a measured policy loss.",
+      {"source": "verification/lean/AroProofs/P6SupportFrontier.lean", "lines": [49, 50]},
+      "## 3. A sufficient floor for an exactly optimal affine rule",
+      "Change raw demands to dⱼ = ℓⱼ + Δzⱼ. Assume nonnegative offsets, Δ > 0, 1 ≤ G < T and c ≥ h > 0. Write α = 2h/(c+h). Keep the uncapped normalized target through T−1, then use X_T = G + α(D_{T−1}−G+1). The worst possible normalized terminal **increment** is bounded below by −(1−α). If ℓ_T ≥ Δ(1−α), the physical final order stays nonnegative. The terminal target covers the remaining demand; substituting it into the cost cancels the coefficient of D_{T−1}. The resulting cost is L − Δh z_T, where L = cΣℓⱼ + Δ[cG + h(T−G+1)]. Thus z_T = 0 attains L. For any competitor a path with G−1 late unit innovations followed by zero forces at least L by causal coverage. `AroProofs.P6.terminal_buffer_exact` supplies both sides and a raw affine witness with at most 2T−3 slopes. The floor is sufficient, not necessary.",
+      {"source": "verification/lean/AroProofs/P6SupportFrontier.lean", "lines": [95, 98]}
+    ],
+    "traps": [
+      "**Swapping a decision and a universal quantifier changes the answer.** At a single observation let the hard rows demand u ≥ 1 and u ≤ −1 with u ∈ [−1,1]. Each row admits an action; no action meets both. Eliminating each row's private copy of u would declare a false feasible level. Similarly, coupled prefix/future disturbances need conditional future sets, not marginal boxes.",
+      "**A negative normalized increment need not be a negative order.** Keep the refuted parent `c83f2a6`: (T,G,c,h,Δ) = (4,2,10,1,2), ℓ = (2,3,1,5). The sufficient floor is 18/11, less than 5. On innovations (1,1,0,0) the final normalized increment is −9/11, but the raw order is 5 − 18/11 = 37/11. Forbidding that normalized decrement would change the feasible policies.",
+      "The buffered rule costs at most 10·11 + 2(10·2 + 1·3) = 156, with equality at zero terminal innovation. No causal feasible policy beats 156 in the worst case. `AroProofs.P6.refuted_parent_c83f2a6` states both raw optimality and **156 < 2046/13**. Subtracting gives 18/13, a contradiction to the proposed *dense lower bound*, not a dense-minus-adaptive gap. A finite rational LP regression checks this instance separately; it is not a kernel proof of the LP solver.",
+      {"source": "verification/lean/AroProofs/P6SupportFrontier.lean", "lines": [138, 139]}
+    ],
+    "practice": [
+      "1. At (T,G,c,h,s) = (4,2,10,1,0), compute the blind lower bound. **Check:** b = (1,2,2,2), hence L = 20 + 7 = 27. The same cumulative static schedule covers every path and pays most at zero, so U = 27. This is the normalized, zero-offset model; do not compare 27 with the raw value 156.",
+      "2. Why not project after maximizing each row separately over prefix disturbances? **Check:** the choice of suffix depends on the observed prefix. Rowwise worst cases can correspond to different observations; they need not impose simultaneous obligations on a single action. Future disturbances, by contrast, are unknown when that action is chosen.",
+      "3. Which computations would need new evidence? **Check:** Lean uses iterated elimination for the frozen envelope, not the Python sign-cell enumeration. Exact rational LP checks on finite instances do not establish asymptotics. The perishable scale grid and below-floor interpolation are not certified by `terminal_buffer_exact`.",
+      "### Reproduce locally, from the checkout root",
+      "Use the pinned local Lean/Mathlib installation and the project Python environment. The Wave 1 report records the envelope audit (21 declarations including six private helpers); Wave 2 records 34 public P6 declarations across the P6 modules. These are historical local receipts. A matching source digest is not a fresh kernel check. To replay, inspect the named axiom outputs, not just the build exit code. The reported allowed dependencies are `propext`, `Classical.choice`, and `Quot.sound`.",
+      "```sh\nexport TMPDIR=\"$HOME/.local/state/autoresearcher/tmp\"\ntimeout 5s mkdir -p \"$TMPDIR\"\n(cd verification/lean && timeout 120s lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.Inventory && timeout 120s lake env lean AroProofs/Inventory.lean)\ntimeout 120s python -B -m pytest -q -p no:cacheprovider --basetemp=\"$TMPDIR/opr02-study-replay\" domains/ogu_aro/tests/test_zonotope_envelope.py domains/ogu_aro/tests/test_p6_support_frontier.py domains/ogu_aro/tests/test_program_b.py::test_p6_sparsity_dichotomy_and_entry_necessity\n```"
+    ]
+  },
+  "evidence": {
+    "verification/lean/AroProofs/BridgeZonotopeEnvelope.lean": "de07154ff38ad7d5156cd24c738473ec76f1598b9fd5e35c2d9337a4e15d8938",
+    "verification/lean/AroProofs/P6SupportFrontier.lean": "c2c3577217a915edb6dec78f5663cb257bdb394bf56485168983c4f34ecc2402",
+    "verification/lean/AroProofs/Inventory.lean": "5f65d237be383da7498f1146aadbf40fefcafa6428c91a1646d7993ded347c33",
+    "research/ASTRA_S1_BREAKTHROUGH_REPORT.md": "351810f4f6b0cf59c90ecd5a8f4c16d1a8dc40695371176239d4d7bd3f4e26a3",
+    "research/ASTRA_S1_WAVE2_REPORT.md": "24029eddf992f75e030e8649f22730630f426624c2e2036ba78f8435a1cd2510",
+    "research/ASTRA_S1_P6_AXIOMS.txt": "357cf71db3fb2b2f13bac3fc125624bc657267d658ff5c0970502d87cbfdad92",
+    "domains/ogu_aro/tests/test_zonotope_envelope.py": "1f3b609f2ef11fe9c430c3b030914b904c972e2cce06552f772ca63f94005cbf",
+    "domains/ogu_aro/tests/test_p6_support_frontier.py": "af32920371cf71072425957ebdf3672e72d3b62dbbeeaaa2911b87a8c94800d7",
+    "domains/ogu_aro/tests/test_program_b.py": "5753fcba3f33793463c515e7a2f812c9acf7616b3c2bf6ea4255a0a01826edfa"
+  }
+}

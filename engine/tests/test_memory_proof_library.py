@@ -20,6 +20,8 @@ EXPECTED_TRACK_COUNTS = {
     "P1-P3": 5,
     "F3": 4,
     "F4": 9,
+    "F4-Envelope": 15,
+    "P6": 34,
     "G2": 7,
     "O4": 12,
     "G1": 9,
@@ -45,7 +47,7 @@ def test_decl_count_and_no_duplicates(library: ProofLibrary) -> None:
     assert all(isinstance(decl, ProofDecl) for decl in catalog)
 
 
-def test_all_twelve_tracks_with_expected_counts(library: ProofLibrary) -> None:
+def test_all_inventory_tracks_with_expected_counts(library: ProofLibrary) -> None:
     by_track = library.by_track()
     assert list(by_track) == sorted(by_track)
     assert set(by_track) == set(EXPECTED_TRACK_COUNTS)
@@ -59,6 +61,8 @@ def test_all_twelve_tracks_with_expected_counts(library: ProofLibrary) -> None:
 def test_named_anchors_present(library: ProofLibrary) -> None:
     anchors = (
         "AroProofs.Aroform.one_d_exactness",
+        "AroProofs.BridgeZonotopeEnvelope.envelopeAt_iff_policy",
+        "AroProofs.P6.refuted_parent_c83f2a6",
         "AroProofs.BridgeO1ADRExactness.adr_exact_on_simplex",
         "AroProofs.BridgeO2LiftedADR.exists_bridge_2d_separable_strict_gap",
         "AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective",

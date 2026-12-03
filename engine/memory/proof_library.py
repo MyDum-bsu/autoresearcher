@@ -39,6 +39,8 @@ _TRACK_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"O1/O2/O5", "O1/O2/O5"),
         (r"O4/O7", "O4/O7"),
         (r"O2/O5", "O2/O5-Lifting"),  # Autonomous Cycle 04 lifting header.
+        (r"^Scalar durable inventory:", "P6"),
+        (r"^One-closure F4:", "F4-Envelope"),
         (r"F1/F2", "F1/F2"),
         (r"P1-P3|Aroform", "P1-P3"),
         (r"\bF3\b", "F3"),
@@ -113,17 +115,24 @@ def parse_inventory(text: str) -> list[ProofDecl]:
     decls: list[ProofDecl] = []
     current_header: str | None = None
     current_track: str | None = None
+    in_header = False
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if not line:
-            continue
-        if _IMPORT_RE.match(line):
+        if not line or _IMPORT_RE.match(line):
+            in_header = False
             continue
         comment = _COMMENT_RE.match(line)
         if comment:
-            current_header = comment.group(1).strip()
-            current_track = _track_for_header(current_header)
+            # A track heading may occupy multiple consecutive comment lines.
+            # Only the first line names the track; retain the rest for search.
+            if in_header:
+                current_header = f"{current_header} {comment.group(1).strip()}"
+            else:
+                current_header = comment.group(1).strip()
+                current_track = _track_for_header(current_header)
+            in_header = True
             continue
+        in_header = False
         printed = _PRINT_AXIOMS_RE.match(line)
         if printed:
             if current_header is None or current_track is None:
