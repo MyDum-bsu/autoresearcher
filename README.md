@@ -1,21 +1,53 @@
 # Autoresearcher: Optimal Guaranteed Control and Adaptive Robust Optimization
 
-An automated falsify-first mathematical research workbench for Optimal Guaranteed Control (OGU) and Adaptive Robust Optimization (ARO), pairing **Z3 / SymPy falsification**, **exact rational LP & Bellman oracles**, and **154 axiom-checked Lean 4 declarations (`0 sorry`)** across 19 imported proof modules.
+[![CI](https://github.com/MyDum-bsu/autoresearcher/actions/workflows/ci.yml/badge.svg)](https://github.com/MyDum-bsu/autoresearcher/actions/workflows/ci.yml)
+
+An automated falsify-first mathematical research workbench for Optimal Guaranteed Control (OGU) and Adaptive Robust Optimization (ARO), pairing **SymPy exact-grid falsification (T1–T7)**, **exact rational LP & Bellman oracles**, and a **154-entry `#print axioms` inventory (55 required by name in G3, `0 sorry`)** across 19 imported proof modules.
 
 ## Verification Cycle
 
-![Autoresearcher — Formal Mathematical Discovery & Verification Loop](docs/architecture-sketchnote.jpg)
+![Autoresearcher v4 — Falsify-First Research Loop with a Lean 4 Kernel Boundary](docs/architecture-sketchnote.png)
 
 <details>
 <summary>Text / Mermaid verification cycle diagram</summary>
 
 ```mermaid
 flowchart LR
-    Conj["Mathematical Conjecture"] --> Falsify["Z3 / SymPy Automated Falsification (T1-T7 Battery)"]
-    Falsify -->|"Counterexample"| Refuted["Graveyard Witness (Refine Hypothesis)"]
-    Refuted --> Conj
-    Falsify -->|"Survives"| Oracles["Exact Rational LP + Bellman Oracles"]
-    Oracles -->|"Certified Bounds"| Lean["Lean 4 Formal Proof (154 Audited Declarations, 0 sorry, Axiom-Checked)"]
+    subgraph ZoneA["Zone A: Empirical / Search (evidence, not proof)"]
+        intake["1. intake (problem spec + full Git SHA)"]
+        literature_pin["2. literature_pin (PDF page + SHA-256)"]
+        graveyard["Graveyard Filter (entry: 14 witnesses, -B == -B -O)"]
+        falsify_first["3. falsify_first (14 witnesses + T1-T7 SymPy grids)"]
+        oracles["Exact Oracles (Fraction simplex in falsify_first; Finite Bellman M0 CI gate)"]
+        conjecture_refine["4. conjecture_refine (lookup refuted prior; refine = new child node)"]
+        intake -->|"advance"| literature_pin
+        literature_pin -->|"advance"| graveyard
+        graveyard -->|"into falsify"| falsify_first
+        falsify_first -.-> oracles
+        falsify_first -->|"controls OK"| conjecture_refine
+    end
+
+    subgraph ZoneB["Zone B: Formal Kernel (Lean 4)"]
+        lean_proof["5. lean_proof (engine: verify_lean_axioms.sh 55/55 OPR-02; CI G3: 154 Inventory entries, 0 sorry)"]
+        frozen["Frozen core (AroCore + BridgeFormalV2 Model/Goals, pinned SHA-256)"]
+        lean_proof --- frozen
+    end
+
+    subgraph ZoneC["Zone C: Review & Owner"]
+        cross_family_audit["6. cross_family_audit (same SHA, distinct L1/L2 receipts, distinct author/reviewer families)"]
+        study_guide["7. study_guide"]
+        ready_for_attestation["8. ready_for_attestation"]
+        attested["attested (owner only)"]
+        cross_family_audit -->|"receipts OK"| study_guide
+        study_guide -->|"advance"| ready_for_attestation
+        ready_for_attestation -.->|"owner decision"| attested
+    end
+
+    refuted["refuted (terminal)"]
+
+    conjecture_refine -->|"statement only, no oracle data"| lean_proof
+    conjecture_refine -->|"refuted prior"| refuted
+    lean_proof -->|"55/55 OPR-02 receipt"| cross_family_audit
 ```
 
 </details>
@@ -34,9 +66,9 @@ flowchart LR
 | Replay a case in which an assumption fails | [Counterexamples and certificates](research/counterexamples/) |
 | Identify a primary source by its file digest | [Corpus manifest](corpus/MANIFEST.md) |
 
-## 154 Verified Lean 4 Declarations (0 sorry)
+## Lean 4 Declaration Inventory (154 entries, 0 sorry)
 
-[`verification/lean/AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) imports **19 proof modules** and audits **154 unique Lean 4 declarations** via `#print axioms` (`352` total `theorem`/`lemma` declarations across all 27 non-Control `.lean` source files), with **0 `sorry`**, **0 `admit`**, and **0 custom axioms** — the axiom audit permits only `propext`, `Classical.choice`, and `Quot.sound`. The [advisor declaration map](docs/ADVISOR_DEMO_EN.md) explains why the 55-target OPR-02 demonstration (`15` public + `6` private `BridgeZonotopeEnvelope` + `34` public `P6`) is a separate curated slice.
+[`verification/lean/AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) imports **19 proof modules** and lists **154 unique Lean 4 declarations** via `#print axioms` (`352` total `theorem`/`lemma` declarations across all 38 non-Control `.lean` source files, `315` in the 27 `AroProofs/` files), with **0 `sorry`**, **0 `admit`**, and **0 custom axioms**. In CI, Gate G3 (`verification/gates/verify_claim.py`) checks every printed entry against `{propext, Classical.choice, Quot.sound}` and requires **55** entries by name. Separately, the local OPR-02 advisor demo and engine `lean_proof` gate (`scripts/verify_lean_axioms.sh`) checks **55** distinct OPR-02 names (`15` public + `6` private `BridgeZonotopeEnvelope` + `34` public `P6`); see the [advisor declaration map](docs/ADVISOR_DEMO_EN.md).
 
 | Track | Imported module | Declarations | What is proved |
 |---|---|---:|---|
@@ -63,7 +95,7 @@ flowchart LR
 
 ### Exact Oracles, Counterexamples and Falsifiers
 
-These checks are distinct from the 154 audited Lean declarations. A rational interval certifies its endpoints, not an exact optimum unless the endpoints coincide. A falsifier that passes on a finite family is not a proof on a larger class.
+These checks are distinct from the 154 listed Lean declarations. A rational interval certifies its endpoints, not an exact optimum unless the endpoints coincide. A falsifier that passes on a finite family is not a proof on a larger class.
 
 | Evidence | What the checker distinguishes |
 |---|---|
@@ -113,6 +145,12 @@ python3 -B verification/gates/verify_guides.py --no-style
 LEAN_NUM_THREADS=1 make verify-atlas
 ```
 
-`verify-lean` checks sources and negative controls; it is not the live kernel audit. For the separate compiler and claim gates, run `LEAN_NUM_THREADS=1 make verify-lean-compile verify-claim`. The portable guide command checks structure and anchors without an external Russian style linter. With that linter configured, `make verify-guides` also checks style.
+`verify-lean` checks sources and negative controls (`BridgeFormalV2` only, 10 targets); it is not the live kernel audit. In GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+
+- **`verify-lean`** builds `AroProofs.Inventory`, `BridgeFormalV2.Model`, and `BridgeFormalV2.Goals`, then runs `LEAN_NUM_THREADS=1 make verify-lean verify-lean-compile verify-atlas verify-claim`.
+- **`verify-python`** runs `verify_public_hygiene.py` (`make verify-public-hygiene` under `-B` and `-B -O`), read-only `verify-m0` and `verify-counterexamples`, plus `verify-corpus`, `verify-transfer`, `verify-falsifiers`, `verify-lean`, `verify-literature`, `verify-discovery`, `verify-remote`, `verify-run02`, `verify_guides.py --no-style` (and `--self-test`), and `verify-learn`.
+- **`scripts/verify_lean_axioms.sh`** is the local OPR-02 advisor demo and the v4 engine's `lean_proof` stage gate; it is not run in CI.
+
+The portable guide command checks structure and anchors without an external Russian style linter. With that linter configured, `make verify-guides` also checks style.
 
 See [CITATION.cff](CITATION.cff) for citation metadata and [LICENSE](LICENSE) for the repository license. Third-party corpus materials retain their original licenses.
