@@ -1,6 +1,6 @@
 # Autoresearcher: Optimal Guaranteed Control and Adaptive Robust Optimization
 
-[![CI](https://github.com/MyDum-bsu/autoresearcher/actions/workflows/ci.yml/badge.svg)](https://github.com/MyDum-bsu/autoresearcher/actions/workflows/ci.yml)
+[![CI: Google Cloud Build](https://img.shields.io/badge/CI-Google_Cloud_Build-4285F4?logo=googlecloud&logoColor=white)](cloudbuild.yaml)
 
 An automated falsify-first mathematical research workbench for Optimal Guaranteed Control (OGU) and Adaptive Robust Optimization (ARO), pairing **SymPy exact-grid falsification (T1–T7)**, **exact rational LP & Bellman oracles**, and a **154-entry `#print axioms` inventory (55 required by name in G3, `0 sorry`)** across 19 imported proof modules.
 
@@ -132,7 +132,7 @@ The pre-v3 archives remain available at Git tag `archive/v2-pre-v3-clean`. Archi
 
 ## Reproducing the Checks
 
-Run from the repository root with Git, Make, Python 3.12, PyYAML, SymPy and pypdf. For the live atlas audit, use `elan` with the version in [lean-toolchain](verification/lean/lean-toolchain) and the dependencies in [lake-manifest.json](verification/lean/lake-manifest.json). On a fresh checkout, populate the Mathlib cache before running the offline gates:
+Run from the repository root with Git, Make, Python 3.12, PyYAML, SymPy, pypdf, pytest, NumPy and SciPy. For the live atlas audit and Lean-backed engine tests, use `elan` with the version in [lean-toolchain](verification/lean/lean-toolchain) and the dependencies in [lake-manifest.json](verification/lean/lake-manifest.json). On a fresh checkout, populate the Mathlib cache before running the offline gates:
 
 ```sh
 (cd verification/lean && lake exe cache get && LEAN_NUM_THREADS=1 lake build AroProofs.Inventory BridgeFormalV2.Model BridgeFormalV2.Goals)
@@ -140,16 +140,16 @@ Run from the repository root with Git, Make, Python 3.12, PyYAML, SymPy and pypd
 
 ```sh
 make verify-public-hygiene
-make verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-literature verify-discovery verify-remote verify-run02 verify-learn
+make verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-literature verify-discovery verify-remote verify-run02 verify-learn verify-engine
 python3 -B verification/gates/verify_guides.py --no-style
 LEAN_NUM_THREADS=1 make verify-atlas
 ```
 
-`verify-lean` checks sources and negative controls (`BridgeFormalV2` only, 10 targets); it is not the live kernel audit. In GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+`verify-lean` checks sources and negative controls (`BridgeFormalV2` only, 10 targets); it is not the live kernel audit. In Google Cloud Build CI ([`cloudbuild.yaml`](cloudbuild.yaml); setup runbook in [`docs/CLOUD_BUILD_CI.md`](docs/CLOUD_BUILD_CI.md)):
 
-- **`verify-lean`** builds `AroProofs.Inventory`, `BridgeFormalV2.Model`, and `BridgeFormalV2.Goals`, then runs `LEAN_NUM_THREADS=1 make verify-lean verify-lean-compile verify-atlas verify-claim`.
-- **`verify-python`** runs `verify_public_hygiene.py` (`make verify-public-hygiene` under `-B` and `-B -O`), read-only `verify-m0` and `verify-counterexamples`, plus `verify-corpus`, `verify-transfer`, `verify-falsifiers`, `verify-lean`, `verify-literature`, `verify-discovery`, `verify-remote`, `verify-run02`, `verify_guides.py --no-style` (and `--self-test`), and `verify-learn`.
-- **`scripts/verify_lean_axioms.sh`** is the local OPR-02 advisor demo and the v4 engine's `lean_proof` stage gate; it is not run in CI.
+- **`python-verify`** (`python:3.12-slim-bookworm`, installing `pyyaml`, `sympy`, `pypdf`, `pytest`, `numpy`, `scipy`) runs `make verify-public-hygiene` (`-B` and `-B -O`), read-only `git archive` `verify-m0` and `verify-counterexamples`, `make verify-corpus verify-transfer verify-falsifiers verify-lean verify-literature verify-discovery verify-remote verify-run02 verify-learn`, `verify_guides.py --no-style` (and `--self-test`, `-B` and `-B -O`), plus the pure-Python `pytest` suite across `engine` and `domains` (`-B` and `-B -O`).
+- **`lean-verify`** (`python:3.12-slim-bookworm` + `elan` pinned to `verification/lean/lean-toolchain`) hydrates the Mathlib cache (`lake exe cache get || true`), builds `AroProofs.Inventory`, `BridgeFormalV2.Model`, and `BridgeFormalV2.Goals` with `LEAN_NUM_THREADS=1`, then runs `LEAN_NUM_THREADS=1 make verify-lean verify-lean-compile verify-atlas verify-claim` plus the Lean-backed `test_ogu_live_controls_and_lean_receipt` (`scripts/verify_lean_axioms.sh` 55/55 OPR-02 check) under `-B` and `-B -O`.
+- **`scripts/verify_lean_axioms.sh`** is also the standalone local OPR-02 advisor demo and the v4 engine's `lean_proof` stage gate.
 
 The portable guide command checks structure and anchors without an external Russian style linter. With that linter configured, `make verify-guides` also checks style.
 
