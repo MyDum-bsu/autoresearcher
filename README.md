@@ -4,6 +4,11 @@ An automated falsify-first mathematical research workbench for Optimal Guarantee
 
 ## Verification Cycle
 
+![Autoresearcher — Formal Mathematical Discovery & Verification Loop](docs/architecture-sketchnote.jpg)
+
+<details>
+<summary>Text / Mermaid verification cycle diagram</summary>
+
 ```mermaid
 flowchart LR
     Conj["Mathematical Conjecture"] --> Falsify["Z3 / SymPy Automated Falsification (T1-T7 Battery)"]
@@ -12,6 +17,8 @@ flowchart LR
     Falsify -->|"Survives"| Oracles["Exact Rational LP + Bellman Oracles"]
     Oracles -->|"Certified Bounds"| Lean["Lean 4 Formal Proof (154 Audited Declarations, 0 sorry, Axiom-Checked)"]
 ```
+
+</details>
 
 ## 2-Minute Reading Map
 
