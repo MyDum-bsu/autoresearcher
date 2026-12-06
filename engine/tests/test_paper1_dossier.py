@@ -15,5 +15,7 @@ def test_paper1_dossier():
     anchors = anchor_lint(DOSSIER, ROOT)
     assert anchors.checked > 0 and anchors.valid and not anchors.violations
     report = RefereePanel(ROOT).review(DOSSIER, live=False).to_dict()
-    assert report['decision'] == 'ACCEPT', report['blocking_issues']
+    assert report['mode'] == 'offline_deterministic'
+    assert report['decision'] == 'NEEDS_LIVE_REFEREE', report['blocking_issues']
+    assert report['blocking_issues'] == []
     assert report == json.loads((DOSSIER / 'referee_report.json').read_text())

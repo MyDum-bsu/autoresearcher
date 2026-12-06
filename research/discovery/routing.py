@@ -1,16 +1,18 @@
-"""Declarative and verifiable model & reasoning routing matrix (R12 #1275).
+"""Declarative and verifiable model & reasoning routing matrix (R12 #1275 / D-76).
 
 Enforces strict routing and separation-of-duties invariants:
   - Engineering / scripts / tests / builds: `pi/sol (medium)`, `opencode-go/deepseek-v4.1-flash`,
     `swe-2-1-medium`, or `swe-2-1-high`; strictly ZERO `zcode`, and strictly DeepSeek-only
     under `opencode-go`.
-  - Creative mathematics (Atlas, conjectures, decomposition, proof & literature synthesis):
-    `google/gemini-4-neon (high)` or `google/gemini-4-carbon (high)`.
-  - Hard math review & Semantic Alignment Audit: independent cross-family reviewer
-    (`author_family != reviewer_family`, verified against canonical family inference so
-    `family` cannot be spoofed), plus `pi/sol` and the Lean 4 formal kernel; surgical
-    `anthropic/opus-5.5 (high)` is permitted ONLY with explicit `surgical_trigger=True`
-    and `opus_quota_remaining > 0`.
+  - Heavy mathematics (Atlas, conjectures, decomposition, proof, formalist critique &
+    grounded literature verification): strictly `google/gemini-4-neon (high/xhigh)` or
+    `openai/gpt-6.2-astra (high)`. Deprecated `gemini-4-carbon` is rejected fail-closed.
+  - Hard math review, Semantic Alignment Audit & 3-family referee panels: independent
+    cross-family reviewer (`author_family != reviewer_family`, verified against canonical
+    family inference so `family` cannot be spoofed), plus the Lean 4 formal kernel;
+    `anthropic/claude-opus-5.5 (high)` is reserved strictly as the 3rd independent
+    referee/arbiter family (or explicit surgical review with `surgical_trigger=True`
+    and `opus_quota_remaining > 0`).
   - Formal kernel verdicts (Lean 4 `0 sorry`, `0 custom axioms`, intact frozen `AroCore/`)
     cannot be bypassed or substituted by LLM approval.
 """
@@ -30,6 +32,9 @@ from research.discovery import (
 
 _DEEPSEEK_MODEL_RE = re.compile(r"^deepseek-[a-z0-9._-]+$", re.IGNORECASE)
 _ZCODE_RE = re.compile(r"zcode", re.IGNORECASE)
+_BANNED_CARBON_RE = re.compile(r"gemini-4-carbon", re.IGNORECASE)
+_HEAVY_MATH_ROLES = frozenset({"creative_math", "formalist_review", "literature_grounding"})
+_REFEREE_ARBITER_ROLES = frozenset({"siam_referee", "hard_math_review", "semantic_alignment_audit"})
 
 
 class RoutingPolicyError(RuntimeError):
@@ -48,6 +53,10 @@ def infer_model_family(provider: str, model: str) -> str:
 
     if _ZCODE_RE.search(combined):
         raise RoutingPolicyError(f"Banned provider/model 'zcode' detected in {combined!r}")
+    if _BANNED_CARBON_RE.search(combined):
+        raise RoutingPolicyError(
+            f"Policy violation (D-76): deprecated/banned model 'gemini-4-carbon' is rejected fail-closed ({combined!r})"
+        )
 
     if "deepseek" in mod:
         return "deepseek"
@@ -149,11 +158,17 @@ MODEL_GEMINI_4_NEON = ModelSpec(
     reasoning_level="high",
     family="gemini",
 )
-MODEL_GEMINI_4_CARBON = ModelSpec(
+MODEL_GEMINI_4_NEON_XHIGH = ModelSpec(
     provider="google",
-    model="gemini-4-carbon",
-    reasoning_level="high",
+    model="gemini-4-neon",
+    reasoning_level="xhigh",
     family="gemini",
+)
+MODEL_GPT_6_2_ASTRA = ModelSpec(
+    provider="openai",
+    model="gpt-6.2-astra",
+    reasoning_level="high",
+    family="openai",
 )
 MODEL_GEMINI_4_HYDROGEN = ModelSpec(
     provider="google",
@@ -161,13 +176,14 @@ MODEL_GEMINI_4_HYDROGEN = ModelSpec(
     reasoning_level="medium",
     family="gemini",
 )
-MODEL_OPUS_5_5_SURGICAL = ModelSpec(
+MODEL_CLAUDE_OPUS_5_5 = ModelSpec(
     provider="anthropic",
-    model="opus-5.5",
+    model="claude-opus-5.5",
     reasoning_level="high",
     family="anthropic",
     surgical_only=True,
 )
+MODEL_OPUS_5_5_SURGICAL = MODEL_CLAUDE_OPUS_5_5
 
 
 STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
@@ -175,16 +191,19 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="SELECT_OPEN_NODE",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
+        fallbacks=(MODEL_GPT_6_2_ASTRA,),
     ),
     "NOVELTY_CHECK": StageRoute(
         stage="NOVELTY_CHECK",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
+        fallbacks=(MODEL_GPT_6_2_ASTRA,),
     ),
     "CONJECTURE_PROPOSAL": StageRoute(
         stage="CONJECTURE_PROPOSAL",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
+        fallbacks=(MODEL_GPT_6_2_ASTRA,),
     ),
     "FALSIFY_FIRST": StageRoute(
         stage="FALSIFY_FIRST",
@@ -196,6 +215,7 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="SUBGOAL_DECOMPOSITION",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
+        fallbacks=(MODEL_GPT_6_2_ASTRA,),
     ),
     "LEAN4_BLUEPRINT_VERIFY": StageRoute(
         stage="LEAN4_BLUEPRINT_VERIFY",
@@ -207,8 +227,8 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
     "SEMANTIC_ALIGNMENT_AUDIT": StageRoute(
         stage="SEMANTIC_ALIGNMENT_AUDIT",
         role="semantic_alignment_audit",
-        primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_GEMINI_4_NEON, MODEL_OPUS_5_5_SURGICAL),
+        primary=MODEL_GPT_6_2_ASTRA,
+        fallbacks=(MODEL_GEMINI_4_NEON, MODEL_CLAUDE_OPUS_5_5),
         requires_lean_kernel=True,
         requires_cross_family_review=True,
     ),
@@ -221,14 +241,22 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
 }
 
 
+def _is_heavy_neon_or_astra(canonical_id: str, reasoning: str) -> bool:
+    return (
+        (canonical_id == "google/gemini-4-neon" and reasoning in {"high", "xhigh"})
+        or (canonical_id == "openai/gpt-6.2-astra" and reasoning == "high")
+    )
+
+
 def validate_model_spec(
     spec: ModelSpec,
     *,
     role: str | None = None,
     surgical_trigger: bool = False,
     opus_quota_remaining: int = 0,
+    third_family_referee: bool = False,
 ) -> None:
-    """Validate a single ModelSpec against hard R12 routing policies (zero `assert`)."""
+    """Validate a single ModelSpec against hard R12/D-76 routing policies (zero `assert`)."""
     if not isinstance(spec, ModelSpec):
         raise RoutingPolicyError(f"Expected ModelSpec, got {type(spec).__name__}")
 
@@ -243,6 +271,15 @@ def validate_model_spec(
     if _ZCODE_RE.search(prov) or _ZCODE_RE.search(mod) or _ZCODE_RE.search(fam):
         raise RoutingPolicyError(
             f"Policy violation: 'zcode' is strictly forbidden ({spec.canonical_id})"
+        )
+
+    if (
+        _BANNED_CARBON_RE.search(prov)
+        or _BANNED_CARBON_RE.search(mod)
+        or _BANNED_CARBON_RE.search(fam)
+    ):
+        raise RoutingPolicyError(
+            f"Policy violation (D-76): deprecated/banned model 'gemini-4-carbon' is rejected fail-closed ({spec.canonical_id})"
         )
 
     if prov == "opencode-go" and not _DEEPSEEK_MODEL_RE.match(mod):
@@ -264,7 +301,7 @@ def validate_model_spec(
             f"declared {fam!r}, canonical {inferred!r}"
         )
 
-    is_opus = "opus" in mod
+    is_opus = "opus" in mod or fam == "anthropic"
     if is_opus and not spec.surgical_only:
         raise RoutingPolicyError(
             f"Model {spec.canonical_id!r} must be flagged surgical_only=True"
@@ -273,14 +310,12 @@ def validate_model_spec(
     if role is not None:
         if role not in ALLOWED_ROLES:
             raise RoutingPolicyError(f"Unknown routing role {role!r}")
-        if role in {"creative_math", "siam_referee"} and (
-            spec.canonical_id not in {"google/gemini-4-neon", "google/gemini-4-carbon"}
-            or reasoning != "high"
-        ):
-            raise RoutingPolicyError(
-                f"Role {role!r} requires google/gemini-4-neon or google/gemini-4-carbon "
-                f"(high); got {spec!r}"
-            )
+        if role in _HEAVY_MATH_ROLES:
+            if not _is_heavy_neon_or_astra(spec.canonical_id, reasoning):
+                raise RoutingPolicyError(
+                    f"Role {role!r} strictly requires google/gemini-4-neon (high/xhigh) or "
+                    f"openai/gpt-6.2-astra (high) under D-76; got {spec!r}"
+                )
         if role in {"fast_extraction", "screening"} and spec.canonical_id != "google/gemini-4-hydrogen":
             raise RoutingPolicyError(
                 f"Role {role!r} requires google/gemini-4-hydrogen; got {spec!r}"
@@ -297,14 +332,9 @@ def validate_model_spec(
                     f"Model {spec.canonical_id!r} (reasoning={reasoning!r}) "
                     "is not permitted for role 'engineering'"
                 )
-        if role in {"hard_math_review", "semantic_alignment_audit"}:
-            allowed_review = (
-                (
-                    spec.canonical_id in {"google/gemini-4-neon", "google/gemini-4-carbon"}
-                    and reasoning == "high"
-                )
-                or (spec.canonical_id == "pi/sol" and reasoning in {"medium", "high"})
-                or (spec.canonical_id == "anthropic/opus-5.5" and reasoning == "high")
+        if role in _REFEREE_ARBITER_ROLES:
+            allowed_review = _is_heavy_neon_or_astra(spec.canonical_id, reasoning) or (
+                spec.canonical_id == "anthropic/claude-opus-5.5" and reasoning == "high"
             )
             if not allowed_review:
                 raise RoutingPolicyError(
@@ -312,16 +342,19 @@ def validate_model_spec(
                     f"is not permitted for role {role!r}"
                 )
         if is_opus:
-            if role not in {"hard_math_review", "semantic_alignment_audit"}:
+            if role not in _REFEREE_ARBITER_ROLES:
                 raise RoutingPolicyError(
-                    f"Surgical {spec.canonical_id!r} is only allowed for hard math review / "
-                    f"semantic alignment audit, not role {role!r}"
+                    f"Anthropic {spec.canonical_id!r} is permitted only as the 3rd independent "
+                    f"referee/arbiter family, not role {role!r}"
                 )
-            if not surgical_trigger or opus_quota_remaining <= 0:
+            authorized_third_family = role == "siam_referee" and third_family_referee
+            authorized_surgical = surgical_trigger and opus_quota_remaining > 0
+            if not (authorized_third_family or authorized_surgical):
                 raise RoutingPolicyError(
-                    f"Surgical {spec.canonical_id!r} requires surgical_trigger=True and "
-                    f"opus_quota_remaining > 0 (got trigger={surgical_trigger}, "
-                    f"quota={opus_quota_remaining})"
+                    f"Surgical/3rd-family {spec.canonical_id!r} requires surgical_trigger=True and "
+                    f"opus_quota_remaining > 0 (or third_family_referee=True for siam_referee); "
+                    f"got trigger={surgical_trigger}, quota={opus_quota_remaining}, "
+                    f"third_family_referee={third_family_referee}"
                 )
 
 
@@ -383,8 +416,8 @@ def select_reviewer_route(
         validate_review_separation(author, MODEL_GEMINI_4_NEON)
         return MODEL_GEMINI_4_NEON
 
-    validate_review_separation(author, MODEL_PI_SOL)
-    return MODEL_PI_SOL
+    validate_review_separation(author, MODEL_GPT_6_2_ASTRA)
+    return MODEL_GPT_6_2_ASTRA
 
 
 def validate_formal_kernel_verdict(verdict: dict[str, Any] | None) -> None:

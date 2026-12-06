@@ -18,7 +18,9 @@ import yaml
 from engine.dossier_builder import (
     AnchorLintVerdict,
     DossierVerdict,
+    ManuscriptHygieneVerdict,
     anchor_lint,
+    manuscript_hygiene_lint,
     scaffold_dossier,
     validate_dossier,
 )
@@ -676,3 +678,79 @@ def test_scaffold_spawn_text_and_bad_specs_rejected(tmp_path):
         scaffold_dossier(tmp_path / "d3", paper_id=PAPER_ID, spawn_specs=[42])
     with pytest.raises(ValueError):
         scaffold_dossier(tmp_path / "d4", paper_id="bad/id")
+
+
+# ---------------------------------------------------------------------------
+# manuscript_hygiene_lint: LaTeX pipeline artifact leak rejection
+# ---------------------------------------------------------------------------
+
+
+def test_manuscript_hygiene_lint_passes_clean_manuscript_and_ignores_comments(fixture_repo):
+    repo, dossier = fixture_repo
+    clean_tex = (
+        "\\documentclass{article}\n"
+        "% internal comment with sha 4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420\n"
+        "\\begin{document}\n"
+        "We prove exactness with 100\\% precision; see \\cite{bn99}, pp.~12--15.\n"
+        "\\end{document}\n"
+    )
+    (repo / "papers" / PAPER_ID / "main.tex").write_text(clean_tex, encoding="utf-8")
+    verdict = manuscript_hygiene_lint(dossier, repo)
+    assert isinstance(verdict, ManuscriptHygieneVerdict)
+    assert verdict.valid, verdict.violations
+    assert verdict.checked == 1
+    strict = validate_dossier(dossier, repo, check_manuscript_hygiene=True)
+    assert strict.valid, strict.violations
+
+
+@pytest.mark.parametrize(
+    "snippet,expected_code",
+    [
+        ("Status: unattested_draft", "unattested_draft"),
+        ("Status: \\texttt{unattested\\_draft}", "unattested_draft"),
+        (
+            "Digest: 4f26e650ec6c86e7058e9a2228d8b12bd20fbcd1f8a4ba0c45a3cae8135ec420.",
+            "sha256_hash",
+        ),
+        (
+            "Split digest: 4f26e650ec6c86e7058e9a2228d8b12b\\,d20fbcd1f8a4ba0c45a3cae8135ec420.",
+            "sha256_hash",
+        ),
+        ("Run python -m domains.ogu_aro.program_a.paper2_sweep.", "repo_internal_path"),
+        ("Evaluated by engine.referee_panel.", "repo_internal_path"),
+        ("These are stable executable Graveyard IDs.", "graveyard_id"),
+        ("The distinct Run-02 observation-map experiment.", "run_id"),
+        ("See \\cite[physical pp.~2--6]{a4}.", "physical_pages"),
+        ("See preprint physical p.~12.", "physical_pages"),
+    ],
+)
+def test_manuscript_hygiene_lint_rejects_each_pipeline_artifact_leak(fixture_repo, snippet, expected_code):
+    repo, dossier = fixture_repo
+    tex_path = repo / "papers" / PAPER_ID / "main.tex"
+    tex_path.write_text(f"\\documentclass{{article}}\n\\begin{{document}}\n{snippet}\n\\end{{document}}\n", encoding="utf-8")
+
+    direct = manuscript_hygiene_lint(tex_path, repo)
+    assert not direct.valid
+    assert any(f"manuscript_leak:{expected_code}:" in v for v in direct.violations), direct.violations
+
+    via_dossier = manuscript_hygiene_lint(dossier, repo)
+    assert not via_dossier.valid
+    assert any(f"manuscript_leak:{expected_code}:" in v for v in via_dossier.violations), via_dossier.violations
+
+    strict = validate_dossier(dossier, repo, check_manuscript_hygiene=True)
+    assert not strict.valid
+    assert any(f"manuscript_leak:{expected_code}:" in v for v in strict.violations), strict.violations
+
+
+def test_validate_dossier_rejects_leak_in_local_dossier_tex_by_default(fixture_repo):
+    repo, dossier = fixture_repo
+    (dossier / "draft_appendix.tex").write_text("See Run-02 and Graveyard IDs.\n", encoding="utf-8")
+    verdict = validate_dossier(dossier, repo)
+    assert not verdict.valid
+    assert any("manuscript_leak:run_id:" in v for v in verdict.violations)
+    assert any("manuscript_leak:graveyard_id:" in v for v in verdict.violations)
+
+
+def test_manuscript_hygiene_lint_raises_on_missing_path(tmp_path):
+    with pytest.raises(ValueError):
+        manuscript_hygiene_lint(tmp_path / "does_not_exist.tex", tmp_path)

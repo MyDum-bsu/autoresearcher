@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "b097312de4be14011d6c8dac7de5024e2be8a40c034e85779dee820d228a7338",
+  "bundle_sha256": "6b45f68c0df774397e7620d7fff26e3387f9113d007a4219129e154f1e0459de",
   "bundle_type": "notebooklm-plus-reading-audio",
   "file_count": 21,
   "files": [
@@ -80,8 +80,8 @@
     },
     {
       "path": "dossier/referee_report.json",
-      "sha256": "13b2badf6cf3a8ed9982e144b2401773748c34838ff284d4fd8809dc3f7f9101",
-      "size_bytes": 177
+      "sha256": "90272b03677c1f32e7ec642835476b82c6d1dd6bd6f9c7811c84fbe851fa4a9a",
+      "size_bytes": 1701
     },
     {
       "path": "dossier/theorem_inventory.json",
@@ -111,5 +111,5 @@
   ],
   "privacy": "relative-paths-only; no upload performed; no secrets included",
   "schema_version": 1,
-  "total_bytes": 725927
+  "total_bytes": 727451
 }

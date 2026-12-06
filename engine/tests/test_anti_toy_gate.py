@@ -198,3 +198,58 @@ def test_verdict_type_and_determinism():
     assert isinstance(first, AntiToyVerdict)
     for _ in range(3):
         assert evaluate_anti_toy(claim) == first
+
+
+def test_scalability_claim_rejects_toy_dimensions_below_20():
+    # Explicit flag with d=19 (boundary below 20) rejected even when T is large
+    v_19 = evaluate_anti_toy(
+        positive_claim(claims_scalability=True, dimensions={"d": 19, "T": 200})
+    )
+    assert not v_19.passed
+    assert "toy_dimension_scaling_claim" in v_19.reasons
+
+    # Missing tested dimension on scalability claim fails closed
+    v_missing = evaluate_anti_toy(positive_claim(high_dimensional=True))
+    assert not v_missing.passed
+    assert "toy_dimension_scaling_claim" in v_missing.reasons
+
+    # Prose scalability/high-dimensional claim with d=4 rejected
+    v_prose = evaluate_anti_toy(
+        positive_claim(
+            statement="Our method provides high-dimensional scalability for multistage ARO.",
+            tested_dimensions=[2, 4, 8],
+        )
+    )
+    assert not v_prose.passed
+    assert "toy_dimension_scaling_claim" in v_prose.reasons
+
+    # Invalid / boolean / negative dimension fails closed
+    for bad_dim in (True, False, 0, -25, "25"):
+        v_bad = evaluate_anti_toy(
+            positive_claim(claims_scalability=True, tested_dimension=bad_dim)
+        )
+        assert not v_bad.passed, bad_dim
+        assert "toy_dimension_scaling_claim" in v_bad.reasons
+
+
+def test_scalability_claim_passes_at_and_above_dimension_20():
+    # Boundary d=20 passes
+    v_20 = evaluate_anti_toy(
+        positive_claim(claims_scalability=True, dimensions={"d": 20, "T": 10})
+    )
+    assert v_20.passed, v_20.reasons
+
+    # Tested dimension list containing >= 20 passes
+    v_grid = evaluate_anti_toy(
+        positive_claim(
+            statement="High-dimensional scaling certified across the d=20..200 grid.",
+            tested_dimensions=[20, 40, 80, 120, 160, 200],
+        )
+    )
+    assert v_grid.passed, v_grid.reasons
+
+    # Explicit tested_dimension=20 passes
+    v_explicit = evaluate_anti_toy(
+        positive_claim(claim_type="scalability", tested_dimension=20)
+    )
+    assert v_explicit.passed, v_explicit.reasons

@@ -13,6 +13,7 @@ no ``assert`` statements; it is correct under ``python3 -O``.
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -37,7 +38,31 @@ APPROXIMATE_CLAIM_TYPES = frozenset({"approximate", "algorithmic", "heuristic"})
 
 REQUIRED_CERTIFICATE_KEYS = ("lower_bound", "upper_bound", "tolerance")
 
+MIN_SCALABILITY_DIMENSION = 20
+
 _DIMENSION_KEYS = ("n", "d", "T")
+_SCALABILITY_FLAG_KEYS = (
+    "claims_scalability",
+    "high_dimensional",
+    "claims_high_dimensional",
+    "scalability_claim",
+)
+_SCALABILITY_CLAIM_TYPES = frozenset({"scalability", "high_dimensional", "high_dimensional_scaling"})
+_SCALABILITY_TEXT_KEYS = (
+    "statement",
+    "title",
+    "summary",
+    "description",
+    "claim",
+    "parameter_quantification",
+    "structure_class",
+)
+_SCALABILITY_CLAIM_RE = re.compile(
+    r"\b(?:scalab\w*|scal(?:ing|es)\s+(?:to|with|in|well)|high[- ]dimension\w*|large[- ]scale|curse of dimensionality)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_TESTED_DIM_KEYS = ("tested_dimension", "max_tested_dimension", "max_tested_d")
+_DIM_MAPPING_PRIORITY_KEYS = ("d", "state_dim", "dim", "dimension", "state", "n")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -90,6 +115,59 @@ def _minimal_dimension_valid(value: Any) -> bool:
     return False
 
 
+def _is_scalability_claim(claim: Mapping) -> bool:
+    """True when a positive claim asserts high-dimensionality or scalability."""
+    for flag_key in _SCALABILITY_FLAG_KEYS:
+        if claim.get(flag_key):
+            return True
+    claim_type = claim.get("claim_type")
+    if isinstance(claim_type, str) and claim_type.strip().lower() in _SCALABILITY_CLAIM_TYPES:
+        return True
+    tags = claim.get("tags")
+    if isinstance(tags, (list, tuple, set, frozenset)):
+        for tag in tags:
+            if isinstance(tag, str) and tag.strip().lower() in _SCALABILITY_CLAIM_TYPES:
+                return True
+    for text_key in _SCALABILITY_TEXT_KEYS:
+        text = claim.get(text_key)
+        if isinstance(text, str) and _SCALABILITY_CLAIM_RE.search(text):
+            return True
+    return False
+
+
+def _int_max_from_value(value: Any) -> int | None:
+    if _is_int_pin(value):
+        return value
+    if isinstance(value, (list, tuple, set, frozenset)) and len(value) > 0:
+        items = list(value)
+        if all(_is_int_pin(item) for item in items):
+            return max(items)
+    return None
+
+
+def _extract_tested_dimension(claim: Mapping) -> int | None:
+    """Extract the maximum tested spatial/state dimension d, or None if missing/invalid."""
+    for key in _EXPLICIT_TESTED_DIM_KEYS:
+        if key in claim:
+            return _int_max_from_value(claim[key])
+    if "tested_dimensions" in claim:
+        tested = claim["tested_dimensions"]
+        if isinstance(tested, Mapping):
+            for key in _DIM_MAPPING_PRIORITY_KEYS:
+                if key in tested:
+                    return _int_max_from_value(tested[key])
+            return None
+        return _int_max_from_value(tested)
+    dims = claim.get("dimensions")
+    if isinstance(dims, Mapping):
+        for key in _DIM_MAPPING_PRIORITY_KEYS:
+            if key in dims:
+                return _int_max_from_value(dims[key])
+    if "d" in claim:
+        return _int_max_from_value(claim["d"])
+    return None
+
+
 def _evaluate_positive(claim: Mapping) -> AntiToyVerdict:
     reasons: list[str] = []
 
@@ -118,6 +196,11 @@ def _evaluate_positive(claim: Mapping) -> AntiToyVerdict:
         )
         if not ok:
             reasons.append("missing_two_sided_bounds")
+
+    if _is_scalability_claim(claim):
+        tested_d = _extract_tested_dimension(claim)
+        if tested_d is None or tested_d < MIN_SCALABILITY_DIMENSION:
+            reasons.append("toy_dimension_scaling_claim")
 
     return AntiToyVerdict(
         passed=not reasons,

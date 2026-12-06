@@ -1,8 +1,12 @@
-"""Stage 5 adversarial referee panel.
+"""Stage 5 adversarial referee panel (D-76 zero-mock 3-family gate).
 
-Offline deterministic checks always run first and consume zero tokens. Live
-cross-family Gemini review and VLM audits are strictly opt-in, fail closed when
-credentials/SDK/rubrics are absent, and are bounded by a EUR 3/day ledger.
+Offline deterministic checks always run first and consume zero tokens, emitting
+``REJECT`` on blocking violations or ``NEEDS_LIVE_REFEREE`` otherwise (never
+``ACCEPT``). Live ``live_3family`` review executes Google ``gemini-4-neon``
+(with ``grounded_search=True``), OpenAI ``gpt-6.2-astra``, and Anthropic
+``claude-opus-5.5`` (reserved strictly as the 3rd independent referee family),
+plus Gemini VLM PDF audit, bounded by a EUR 3/day aggregate ledger.
+Deprecated ``gemini-4-carbon`` is rejected fail-closed.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ import argparse
 import base64
 import dataclasses
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -22,18 +27,37 @@ from typing import Any, Iterable, Mapping
 
 from engine.anti_toy_gate import evaluate_anti_toy
 from engine.certificates import make_certificate, verify_certificate
-from engine.dossier_builder import _load_lean_declarations, anchor_lint
+from engine.dossier_builder import (
+    _load_lean_declarations,
+    anchor_lint,
+    manuscript_hygiene_lint,
+)
 
 try:
     from pypdf import PdfReader
 except ImportError:  # pragma: no cover - repository dependency is expected.
     PdfReader = None  # type: ignore[assignment]
 
-DEFAULT_FORMALIST_MODEL = "gemini-4-carbon"
-DEFAULT_EDITOR_MODEL = "gemini-4-carbon"
+DEFAULT_FORMALIST_MODEL = "gemini-4-neon"
+DEFAULT_EDITOR_MODEL = "gemini-4-neon"
 DEFAULT_VLM_MODEL = "gemini-4-neon"
+DEFAULT_GOOGLE_REFEREE_MODEL = "gemini-4-neon"
+DEFAULT_OPENAI_REFEREE_MODEL = "gpt-6.2-astra"
+DEFAULT_ANTHROPIC_REFEREE_MODEL = "claude-opus-5.5"
 DEFAULT_REVIEW_TIMEOUT_SEC = 120.0
 HARD_DAILY_BUDGET_EUR = 3.0
+MIN_LIVE_CRITIQUE_CHARS = 200
+MIN_VENUE_SCORE = 8.0
+MAX_VENUE_SCORE = 10.0
+
+MODE_OFFLINE = "offline_deterministic"
+MODE_LIVE_3FAMILY = "live_3family"
+VALID_DECISIONS = frozenset({"ACCEPT", "REJECT", "NEEDS_LIVE_REFEREE"})
+REQUIRED_3FAMILY_MODELS: dict[str, str] = {
+    "google": DEFAULT_GOOGLE_REFEREE_MODEL,
+    "openai": DEFAULT_OPENAI_REFEREE_MODEL,
+    "anthropic": DEFAULT_ANTHROPIC_REFEREE_MODEL,
+}
 
 CANONICAL_TAXONOMY_TERMS = (
     "exact_reformulation",
@@ -48,17 +72,32 @@ LATEX_HYGIENE_RE = re.compile(
 )
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|FIXME|placeholder|replace this example|replace with measured evidence)\b", re.IGNORECASE)
 LEAN_EVIDENCE_RE = re.compile(r"lean:([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)+)")
+_BANNED_CARBON_RE = re.compile(r"gemini-4-carbon", re.IGNORECASE)
+_VENUE_SCORE_RE = re.compile(
+    r"^\s*VENUE_SCORE\s*:\s*([0-9]+(?:\.[0-9]+)?)(?:\s*/\s*10(?:\.0+)?)?\s*$",
+    re.IGNORECASE,
+)
+_STRICT_FINDING_RE = re.compile(r"^(P0|P1|P2)\s+([A-Za-z0-9_.-]+)\s*:\s*(.+)$")
+_BOILERPLATE_LINES = frozenset({"accept", "no findings", "no blocking findings", "none"})
+
+_ALLOWED_GOOGLE_MODELS = frozenset({DEFAULT_GOOGLE_REFEREE_MODEL})
+_ALLOWED_OPENAI_MODELS = frozenset({DEFAULT_OPENAI_REFEREE_MODEL})
+_ALLOWED_ANTHROPIC_MODELS = frozenset({DEFAULT_ANTHROPIC_REFEREE_MODEL})
+_ANTHROPIC_ALLOWED_ROLES = frozenset({"referee_panel", "arbiter", "anthropic", "live_anthropic"})
 
 REVIEW_EUR_PER_CALL = {
-    DEFAULT_FORMALIST_MODEL: 0.08,
-    DEFAULT_EDITOR_MODEL: 0.08,
-    DEFAULT_VLM_MODEL: 0.04,
+    DEFAULT_GOOGLE_REFEREE_MODEL: 0.08,
+    DEFAULT_OPENAI_REFEREE_MODEL: 0.08,
+    DEFAULT_ANTHROPIC_REFEREE_MODEL: 0.12,
 }
 REVIEW_EUR_PER_1K_CHARS = {
-    DEFAULT_FORMALIST_MODEL: 0.002,
-    DEFAULT_EDITOR_MODEL: 0.002,
-    DEFAULT_VLM_MODEL: 0.001,
+    DEFAULT_GOOGLE_REFEREE_MODEL: 0.002,
+    DEFAULT_OPENAI_REFEREE_MODEL: 0.002,
+    DEFAULT_ANTHROPIC_REFEREE_MODEL: 0.003,
 }
+
+# Process-local HMAC key for unforgeable live transport execution receipts.
+_TRANSPORT_RECEIPT_KEY = os.urandom(32)
 
 
 class RefereeError(RuntimeError):
@@ -67,6 +106,82 @@ class RefereeError(RuntimeError):
 
 class RefereeBudgetError(RefereeError):
     """Raised when the review budget cap is invalid or exceeded."""
+
+
+class RefereeProviderUnavailableError(RefereeError):
+    """Raised when live provider credentials, SDK, or transport are unavailable."""
+
+
+def validate_referee_model(
+    model: str,
+    *,
+    family: str | None = None,
+    role: str | None = None,
+) -> str:
+    """Enforce D-76 model allowlist and fail-closed ban on deprecated gemini-4-carbon."""
+    if not isinstance(model, str) or not model.strip():
+        raise RefereeError("referee model must be a non-empty string")
+    raw = model.strip()
+    lower = raw.lower()
+    if _BANNED_CARBON_RE.search(lower):
+        raise RefereeError(
+            f"Policy violation (D-76): deprecated/banned model 'gemini-4-carbon' is rejected fail-closed ({raw!r})"
+        )
+    prefix: str | None = None
+    if "/" in lower:
+        prefix, bare = lower.split("/", 1)
+    else:
+        bare = lower
+    if family is not None:
+        fam = family.strip().lower()
+        if prefix is not None and prefix != fam:
+            raise RefereeError(
+                f"Provider prefix {prefix!r} does not match expected family {fam!r} in {raw!r}"
+            )
+        if fam == "google":
+            if bare not in _ALLOWED_GOOGLE_MODELS:
+                raise RefereeError(
+                    f"Google referee model must be {DEFAULT_GOOGLE_REFEREE_MODEL!r}, got {raw!r}"
+                )
+        elif fam == "openai":
+            if bare not in _ALLOWED_OPENAI_MODELS:
+                raise RefereeError(
+                    f"OpenAI referee model must be {DEFAULT_OPENAI_REFEREE_MODEL!r}, got {raw!r}"
+                )
+        elif fam == "anthropic":
+            if bare not in _ALLOWED_ANTHROPIC_MODELS:
+                raise RefereeError(
+                    f"Anthropic referee model must be {DEFAULT_ANTHROPIC_REFEREE_MODEL!r}, got {raw!r}"
+                )
+            if role is not None and role.strip().lower() not in _ANTHROPIC_ALLOWED_ROLES:
+                raise RefereeError(
+                    f"Anthropic {DEFAULT_ANTHROPIC_REFEREE_MODEL!r} is reserved strictly as the 3rd "
+                    f"independent referee family, not role {role!r}"
+                )
+        else:
+            raise RefereeError(f"Unknown referee model family {family!r}")
+    else:
+        expected_prefix_by_model = {
+            DEFAULT_GOOGLE_REFEREE_MODEL: "google",
+            DEFAULT_OPENAI_REFEREE_MODEL: "openai",
+            DEFAULT_ANTHROPIC_REFEREE_MODEL: "anthropic",
+        }
+        if bare not in expected_prefix_by_model:
+            raise RefereeError(f"Unsupported referee model {raw!r} under D-76")
+        if prefix is not None and prefix != expected_prefix_by_model[bare]:
+            raise RefereeError(
+                f"Provider prefix {prefix!r} does not match model {bare!r} in {raw!r}"
+            )
+        if (
+            bare in _ALLOWED_ANTHROPIC_MODELS
+            and role is not None
+            and role.strip().lower() not in _ANTHROPIC_ALLOWED_ROLES
+        ):
+            raise RefereeError(
+                f"Anthropic {DEFAULT_ANTHROPIC_REFEREE_MODEL!r} is reserved strictly as the 3rd "
+                f"independent referee family, not role {role!r}"
+            )
+    return bare
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,6 +201,123 @@ class RefereeFinding:
         return f"{self.role}:{self.severity}:{self.code}:{self.message}{suffix}"
 
 
+def _mint_transport_receipt(
+    family: str,
+    model: str,
+    grounded_search: bool,
+    critique_text: str,
+    venue_score: float | None,
+) -> str:
+    payload = json.dumps(
+        {
+            "family": family,
+            "model": model,
+            "grounded_search": bool(grounded_search),
+            "critique_sha256": hashlib.sha256(critique_text.encode("utf-8")).hexdigest(),
+            "venue_score": venue_score,
+        },
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hmac.new(_TRANSPORT_RECEIPT_KEY, payload, hashlib.sha256).hexdigest()
+
+
+@dataclasses.dataclass(frozen=True)
+class FamilyReview:
+    family: str
+    model: str
+    grounded_search: bool
+    venue_score: float | None
+    critique_text: str
+    findings: tuple[RefereeFinding, ...] = ()
+    _transport_receipt: str | None = dataclasses.field(default=None, repr=False, compare=False)
+
+    @property
+    def critique_chars(self) -> int:
+        return len(self.critique_text.strip())
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "family": self.family,
+            "model": self.model,
+            "grounded_search": bool(self.grounded_search),
+            "venue_score": self.venue_score,
+            "critique_chars": self.critique_chars,
+            "critique_sha256": hashlib.sha256(self.critique_text.encode("utf-8")).hexdigest(),
+            "findings": [dataclasses.asdict(x) for x in self.findings],
+        }
+
+
+def _verify_transport_receipt(review: FamilyReview) -> bool:
+    if not isinstance(review, FamilyReview):
+        return False
+    receipt = review._transport_receipt
+    if not isinstance(receipt, str) or not receipt:
+        return False
+    expected = _mint_transport_receipt(
+        review.family,
+        review.model,
+        review.grounded_search,
+        review.critique_text,
+        review.venue_score,
+    )
+    return hmac.compare_digest(receipt, expected)
+
+
+def _can_accept_live_3family(
+    mode: str,
+    family_reviews: tuple[FamilyReview, ...],
+    blocking_issues: tuple[str, ...],
+) -> tuple[bool, str]:
+    if mode != MODE_LIVE_3FAMILY:
+        return False, f"mode must be {MODE_LIVE_3FAMILY!r}, got {mode!r}"
+    if blocking_issues:
+        return False, "blocking issues remain"
+    if len(family_reviews) < len(REQUIRED_3FAMILY_MODELS):
+        return False, f"fewer than {len(REQUIRED_3FAMILY_MODELS)} family reviews participated"
+    by_family: dict[str, FamilyReview] = {}
+    for review in family_reviews:
+        if not isinstance(review, FamilyReview):
+            return False, "malformed family_review entry"
+        if not _verify_transport_receipt(review):
+            return False, f"unverified/pre-baked family review rejected for {review.family!r}"
+        fam = review.family.strip().lower()
+        if fam in by_family:
+            return False, f"duplicate family review for {fam!r}"
+        by_family[fam] = review
+    for fam, expected_model in REQUIRED_3FAMILY_MODELS.items():
+        review = by_family.get(fam)
+        if review is None:
+            return False, f"missing required model family {fam!r}"
+        try:
+            bare = validate_referee_model(review.model, family=fam, role="referee_panel")
+        except RefereeError as exc:
+            return False, str(exc)
+        if bare != expected_model:
+            return False, f"family {fam!r} must use {expected_model!r}, got {review.model!r}"
+        if fam == "google" and review.grounded_search is not True:
+            return False, "google referee review must execute with grounded_search=True"
+        if review.critique_chars < MIN_LIVE_CRITIQUE_CHARS:
+            return (
+                False,
+                f"family {fam!r} critique too short ({review.critique_chars} < {MIN_LIVE_CRITIQUE_CHARS} chars)",
+            )
+        score = review.venue_score
+        if (
+            score is None
+            or isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or not math.isfinite(float(score))
+            or float(score) < MIN_VENUE_SCORE
+            or float(score) > MAX_VENUE_SCORE
+        ):
+            return False, f"family {fam!r} venue score {score!r} did not meet >= {MIN_VENUE_SCORE}"
+        if any(f.blocking for f in review.findings):
+            return False, f"family {fam!r} emitted blocking findings"
+    return True, "ok"
+
+
 @dataclasses.dataclass(frozen=True)
 class RefereeVerdict:
     decision: str
@@ -93,15 +325,41 @@ class RefereeVerdict:
     editor_findings: tuple[RefereeFinding, ...]
     vlm_findings: tuple[RefereeFinding, ...]
     blocking_issues: tuple[str, ...]
+    mode: str = MODE_OFFLINE
+    family_reviews: tuple[FamilyReview, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.decision not in VALID_DECISIONS:
+            raise RefereeError(f"invalid referee decision {self.decision!r}")
+        all_findings = (
+            *self.formalist_findings,
+            *self.editor_findings,
+            *self.vlm_findings,
+            *(f for r in self.family_reviews for f in r.findings),
+        )
+        has_blocking = bool(self.blocking_issues) or any(f.blocking for f in all_findings)
+        if self.decision == "ACCEPT":
+            if has_blocking:
+                raise RefereeError("RefereeReport cannot emit ACCEPT while blocking findings remain")
+            ok, reason = _can_accept_live_3family(self.mode, self.family_reviews, self.blocking_issues)
+            if not ok:
+                raise RefereeError(
+                    f"RefereeReport cannot emit ACCEPT outside verified live_3family execution: {reason}"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "decision": self.decision,
+            "mode": self.mode,
             "formalist_findings": [dataclasses.asdict(x) for x in self.formalist_findings],
             "editor_findings": [dataclasses.asdict(x) for x in self.editor_findings],
             "vlm_findings": [dataclasses.asdict(x) for x in self.vlm_findings],
+            "family_reviews": [x.to_dict() for x in self.family_reviews],
             "blocking_issues": list(self.blocking_issues),
         }
+
+
+RefereeReport = RefereeVerdict
 
 
 @dataclasses.dataclass(frozen=True)
@@ -131,16 +389,17 @@ class ReviewBudgetLedger:
         return round(sum(entry.estimated_eur for entry in self.entries), 8)
 
     def charge(self, operation: str, model: str, prompt_chars: int, output_chars: int = 2048) -> "ReviewBudgetLedger":
-        if model not in REVIEW_EUR_PER_CALL:
+        bare = validate_referee_model(model)
+        if bare not in REVIEW_EUR_PER_CALL:
             raise RefereeBudgetError(f"no review budget rate for model {model!r}")
-        estimated = REVIEW_EUR_PER_CALL[model] + ((prompt_chars + output_chars) / 1000.0) * REVIEW_EUR_PER_1K_CHARS[model]
+        estimated = REVIEW_EUR_PER_CALL[bare] + ((prompt_chars + output_chars) / 1000.0) * REVIEW_EUR_PER_1K_CHARS[bare]
         if self.spent_eur + estimated > float(self.cap_eur) + 1e-12:
             raise RefereeBudgetError(
                 f"budget_exceeded: {operation} would exceed EUR {float(self.cap_eur):.6f}"
             )
         return ReviewBudgetLedger(
             cap_eur=self.cap_eur,
-            entries=(*self.entries, ReviewBudgetEntry(operation, model, round(estimated, 8))),
+            entries=(*self.entries, ReviewBudgetEntry(operation, bare, round(estimated, 8))),
         )
 
 
@@ -199,8 +458,55 @@ def load_rubrics(repo_root: str | Path) -> dict[str, str]:
     return rubrics
 
 
+def _extract_response_text(response: Any, label: str) -> str:
+    if isinstance(response, str) and response.strip():
+        return response
+    for attr in ("output_text", "text"):
+        text = getattr(response, attr, None)
+        if isinstance(text, str) and text.strip():
+            return text
+    content = getattr(response, "content", None)
+    if isinstance(content, (list, tuple)):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str) and item.strip():
+                parts.append(item)
+            elif isinstance(item, Mapping) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+            else:
+                part_text = getattr(item, "text", None)
+                if isinstance(part_text, str) and part_text.strip():
+                    parts.append(part_text)
+        joined = "\n".join(parts).strip()
+        if joined:
+            return joined
+    choices = getattr(response, "choices", None)
+    if isinstance(choices, (list, tuple)) and choices:
+        msg = getattr(choices[0], "message", None)
+        msg_content = getattr(msg, "content", None)
+        if isinstance(msg_content, str) and msg_content.strip():
+            return msg_content
+    if isinstance(response, Mapping):
+        for key in ("output_text", "text", "answer", "content"):
+            val = response.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+    raise RefereeError(f"{label} response had no text output")
+
+
+def _validate_timeout_sec(timeout_sec: float) -> float:
+    if (
+        isinstance(timeout_sec, bool)
+        or not isinstance(timeout_sec, (int, float))
+        or not math.isfinite(float(timeout_sec))
+        or float(timeout_sec) < 120.0
+    ):
+        raise RefereeError("live referee timeout must be finite and at least 120 seconds")
+    return float(timeout_sec)
+
+
 class GeminiReviewClient:
-    """Minimal lazy google-genai wrapper for live referee calls."""
+    """Minimal lazy google-genai wrapper for live Google gemini-4-neon referee calls."""
 
     def __init__(
         self,
@@ -209,54 +515,54 @@ class GeminiReviewClient:
         client: Any = None,
         timeout_sec: float = DEFAULT_REVIEW_TIMEOUT_SEC,
     ) -> None:
-        if not math.isfinite(float(timeout_sec)) or float(timeout_sec) < 120.0:
-            raise RefereeError("live referee timeout must be finite and at least 120 seconds")
-        self.timeout_sec = float(timeout_sec)
+        self.timeout_sec = _validate_timeout_sec(timeout_sec)
         if client is not None:
             self.client = client
             return
         key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY", "")).strip()
         if not key:
-            raise RefereeError("GEMINI_API_KEY missing; live referee review is fail-closed")
+            raise RefereeProviderUnavailableError("GEMINI_API_KEY missing; live Google referee review is fail-closed")
         try:
             from google import genai  # type: ignore[import-not-found]
         except ImportError as exc:
-            raise RefereeError("google-genai SDK is required for live referee review") from exc
+            raise RefereeProviderUnavailableError("google-genai SDK is required for live Google referee review") from exc
         self.client = genai.Client(api_key=key)
 
-    def review_text(self, prompt: str, *, model: str, thinking_level: str = "high") -> str:
+    def review_text(
+        self,
+        prompt: str,
+        *,
+        model: str = DEFAULT_GOOGLE_REFEREE_MODEL,
+        thinking_level: str = "high",
+        grounded_search: bool = False,
+    ) -> str:
+        bare_model = validate_referee_model(model, family="google")
         models = getattr(self.client, "models", None)
         if models is None or not hasattr(models, "generate_content"):
             raise RefereeError("google-genai client lacks models.generate_content")
+        config: dict[str, Any] = {
+            "timeout": self.timeout_sec,
+            "thinking_config": {"thinking_level": thinking_level},
+        }
+        if grounded_search:
+            config["tools"] = [{"google_search": {}}]
         response = models.generate_content(
-            model=model,
+            model=bare_model,
             contents=prompt,
-            config={
-                "timeout": self.timeout_sec,
-                "thinking_config": {"thinking_level": thinking_level},
-            },
+            config=config,
         )
-        if isinstance(response, str):
-            return response
-        text = getattr(response, "text", None)
-        if isinstance(text, str) and text.strip():
-            return text
-        if isinstance(response, Mapping):
-            for key in ("output_text", "text", "answer"):
-                if isinstance(response.get(key), str) and response[key].strip():
-                    return response[key]
-        raise RefereeError("live referee response had no text output")
-
+        return _extract_response_text(response, "live Google referee")
 
     def review_pdf(
         self,
         prompt: str,
         pdf_bytes: bytes,
         *,
-        model: str,
+        model: str = DEFAULT_VLM_MODEL,
         thinking_level: str = "high",
     ) -> str:
         """Send an actual PDF payload to Gemini for visual/page audit."""
+        bare_model = validate_referee_model(model, family="google")
         if not pdf_bytes.startswith(b"%PDF"):
             raise RefereeError("VLM audit input is not a PDF payload")
         models = getattr(self.client, "models", None)
@@ -275,23 +581,114 @@ class GeminiReviewClient:
                 }
             }
         response = models.generate_content(
-            model=model,
+            model=bare_model,
             contents=[prompt, pdf_part],
             config={
                 "timeout": self.timeout_sec,
                 "thinking_config": {"thinking_level": thinking_level},
             },
         )
-        if isinstance(response, str):
-            return response
-        text = getattr(response, "text", None)
-        if isinstance(text, str) and text.strip():
-            return text
-        if isinstance(response, Mapping):
-            for key in ("output_text", "text", "answer"):
-                if isinstance(response.get(key), str) and response[key].strip():
-                    return response[key]
-        raise RefereeError("live VLM response had no text output")
+        return _extract_response_text(response, "live VLM")
+
+
+class OpenAIReviewClient:
+    """Minimal lazy openai wrapper for live OpenAI gpt-6.2-astra referee calls."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        client: Any = None,
+        timeout_sec: float = DEFAULT_REVIEW_TIMEOUT_SEC,
+    ) -> None:
+        self.timeout_sec = _validate_timeout_sec(timeout_sec)
+        if client is not None:
+            self.client = client
+            return
+        key = (api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")).strip()
+        if not key:
+            raise RefereeProviderUnavailableError("OPENAI_API_KEY missing; live OpenAI referee review is fail-closed")
+        try:
+            import openai  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RefereeProviderUnavailableError("openai SDK is required for live OpenAI referee review") from exc
+        self.client = openai.OpenAI(api_key=key)
+
+    def review_text(
+        self,
+        prompt: str,
+        *,
+        model: str = DEFAULT_OPENAI_REFEREE_MODEL,
+        reasoning_effort: str = "high",
+    ) -> str:
+        bare_model = validate_referee_model(model, family="openai")
+        responses = getattr(self.client, "responses", None)
+        if responses is not None and hasattr(responses, "create"):
+            response = responses.create(
+                model=bare_model,
+                input=prompt,
+                reasoning={"effort": reasoning_effort},
+                timeout=self.timeout_sec,
+            )
+            return _extract_response_text(response, "live OpenAI referee")
+        chat = getattr(self.client, "chat", None)
+        completions = getattr(chat, "completions", None) if chat is not None else None
+        if completions is not None and hasattr(completions, "create"):
+            response = completions.create(
+                model=bare_model,
+                messages=[{"role": "user", "content": prompt}],
+                reasoning_effort=reasoning_effort,
+                timeout=self.timeout_sec,
+            )
+            return _extract_response_text(response, "live OpenAI referee")
+        raise RefereeError("openai client lacks responses.create and chat.completions.create")
+
+
+class AnthropicReviewClient:
+    """Minimal lazy anthropic wrapper for live 3rd-family claude-opus-5.5 referee calls."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None = None,
+        client: Any = None,
+        timeout_sec: float = DEFAULT_REVIEW_TIMEOUT_SEC,
+    ) -> None:
+        self.timeout_sec = _validate_timeout_sec(timeout_sec)
+        if client is not None:
+            self.client = client
+            return
+        key = (api_key if api_key is not None else os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+        if not key:
+            raise RefereeProviderUnavailableError(
+                "ANTHROPIC_API_KEY missing; live Anthropic referee review is fail-closed"
+            )
+        try:
+            import anthropic  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RefereeProviderUnavailableError(
+                "anthropic SDK is required for live Anthropic referee review"
+            ) from exc
+        self.client = anthropic.Anthropic(api_key=key)
+
+    def review_text(
+        self,
+        prompt: str,
+        *,
+        model: str = DEFAULT_ANTHROPIC_REFEREE_MODEL,
+        max_tokens: int = 4096,
+    ) -> str:
+        bare_model = validate_referee_model(model, family="anthropic", role="referee_panel")
+        messages = getattr(self.client, "messages", None)
+        if messages is None or not hasattr(messages, "create"):
+            raise RefereeError("anthropic client lacks messages.create")
+        response = messages.create(
+            model=bare_model,
+            max_tokens=max_tokens,
+            messages=[{"role": "user", "content": prompt}],
+            timeout=self.timeout_sec,
+        )
+        return _extract_response_text(response, "live Anthropic referee")
 
 
 def _live_findings_from_text(role: str, text: str) -> tuple[RefereeFinding, ...]:
@@ -301,17 +698,103 @@ def _live_findings_from_text(role: str, text: str) -> tuple[RefereeFinding, ...]
         line = raw.strip()
         if not line:
             continue
-        match = re.match(r"^(P0|P1|P2)\s+([A-Za-z0-9_.-]+)\s*:\s*(.+)$", line)
+        match = _STRICT_FINDING_RE.match(line)
         if match:
             severity, code, message = match.groups()
             findings.append(_finding(role, severity, code, message.strip(), f"live_line:{line_number}"))
-        elif line.lower() in {"accept", "no findings", "no blocking findings"}:
+        elif line.lower() in _BOILERPLATE_LINES:
             continue
         else:
             findings.append(
                 _finding(role, "P1", "malformed_live_review_line", "Live referee output was not in the strict rubric format", f"live_line:{line_number}")
             )
     return tuple(findings)
+
+
+def _parse_family_critique(
+    family: str,
+    raw_text: str,
+) -> tuple[float | None, str, tuple[RefereeFinding, ...]]:
+    """Parse substantive live family critique, explicit numeric VENUE_SCORE, and P0/P1/P2 findings."""
+    scores: list[float] = []
+    findings: list[RefereeFinding] = []
+    critique_lines: list[str] = []
+    role = f"live_{family}"
+    for line_number, raw in enumerate(raw_text.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        score_match = _VENUE_SCORE_RE.match(line)
+        if score_match:
+            val = float(score_match.group(1))
+            if math.isfinite(val) and 0.0 <= val <= MAX_VENUE_SCORE:
+                scores.append(val)
+            else:
+                scores.append(float("nan"))
+            continue
+        finding_match = _STRICT_FINDING_RE.match(line)
+        if finding_match:
+            severity, code, message = finding_match.groups()
+            findings.append(_finding(role, severity, code, message.strip(), f"{role}:line_{line_number}"))
+            critique_lines.append(message.strip())
+            continue
+        if line.lower() in _BOILERPLATE_LINES:
+            continue
+        critique_lines.append(line)
+
+    venue_score: float | None = None
+    if len(scores) == 1 and math.isfinite(scores[0]):
+        venue_score = scores[0]
+        if venue_score < MIN_VENUE_SCORE:
+            findings.append(
+                _finding(
+                    role,
+                    "P1",
+                    "venue_score_below_threshold",
+                    f"{family} venue score {venue_score:.2f} is below required {MIN_VENUE_SCORE:.1f}",
+                    role,
+                )
+            )
+    critique_text = "\n".join(critique_lines).strip()
+    return venue_score, critique_text, tuple(findings)
+
+
+def _build_dossier_review_prompt(
+    *,
+    role: str,
+    rubric_names: Iterable[str],
+    dossier: Path,
+    repo_root: Path,
+    strict_lines_only: bool = False,
+) -> str:
+    rubrics = load_rubrics(repo_root)
+    digest_lines = []
+    for path in sorted(dossier.rglob("*"), key=lambda p: p.relative_to(dossier).as_posix()):
+        if path.is_file():
+            digest_lines.append(
+                f"{path.relative_to(dossier).as_posix()} sha256={hashlib.sha256(path.read_bytes()).hexdigest()}"
+            )
+    rubric_block = "\n\n".join(
+        f"RUBRIC {name}:\n{rubrics[name]}" for name in rubric_names
+    )
+    if strict_lines_only:
+        instructions = (
+            f"You are the {role}. Apply this rubric verbatim and output only lines of the form "
+            "'P0 code: message', 'P1 code: message', 'P2 code: message', or 'NO FINDINGS'."
+        )
+    else:
+        instructions = (
+            f"You are an independent {role} referee on a 3-family adversarial panel. "
+            "Apply the rubrics verbatim. Output an explicit 'VENUE_SCORE: <score>/10' line, "
+            "at least 200 characters of substantive technical critique grounded in the dossier, "
+            "and any blocking/non-blocking issues as 'P0 code: message', 'P1 code: message', or 'P2 code: message'."
+        )
+    return (
+        f"{instructions}\n\n"
+        f"{rubric_block}\n\n"
+        "DOSSIER FILE DIGESTS:\n" + "\n".join(digest_lines) + "\n\n"
+        "DOSSIER MARKDOWN:\n" + _markdown_text(dossier)
+    )
 
 
 def _run_live_text_review(
@@ -323,25 +806,77 @@ def _run_live_text_review(
     repo_root: Path,
     client: Any,
     ledger: ReviewBudgetLedger,
+    grounded_search: bool = True,
 ) -> tuple[tuple[RefereeFinding, ...], ReviewBudgetLedger]:
-    rubrics = load_rubrics(repo_root)
-    digest_lines = []
-    for path in sorted(dossier.rglob("*"), key=lambda p: p.relative_to(dossier).as_posix()):
-        if path.is_file():
-            digest_lines.append(
-                f"{path.relative_to(dossier).as_posix()} sha256={hashlib.sha256(path.read_bytes()).hexdigest()}"
-            )
-    prompt = (
-        f"You are the {role}. Apply this rubric verbatim and output only lines of the form "
-        "'P0 code: message', 'P1 code: message', 'P2 code: message', or 'NO FINDINGS'.\n\n"
-        f"RUBRIC {rubric_name}:\n{rubrics[rubric_name]}\n\n"
-        "DOSSIER FILE DIGESTS:\n" + "\n".join(digest_lines) + "\n\n"
-        "DOSSIER MARKDOWN:\n" + _markdown_text(dossier)
+    bare_model = validate_referee_model(model, family="google", role=role)
+    prompt = _build_dossier_review_prompt(
+        role=role,
+        rubric_names=(rubric_name,),
+        dossier=dossier,
+        repo_root=repo_root,
+        strict_lines_only=True,
     )
-    ledger = ledger.charge(f"{role}_live_review", model, len(prompt))
+    ledger = ledger.charge(f"{role}_live_review", bare_model, len(prompt))
     reviewer = client if isinstance(client, GeminiReviewClient) else GeminiReviewClient(client=client)
-    text = reviewer.review_text(prompt, model=model, thinking_level="high")
+    text = reviewer.review_text(
+        prompt,
+        model=bare_model,
+        thinking_level="high",
+        grounded_search=grounded_search,
+    )
     return _live_findings_from_text(role, text), ledger
+
+
+def _execute_family_panel_review(
+    *,
+    family: str,
+    model: str,
+    dossier: Path,
+    repo_root: Path,
+    client: Any,
+    ledger: ReviewBudgetLedger,
+    grounded_search: bool,
+) -> tuple[FamilyReview, ReviewBudgetLedger]:
+    bare_model = validate_referee_model(model, family=family, role="referee_panel")
+    prompt = _build_dossier_review_prompt(
+        role=f"{family}_3family_referee",
+        rubric_names=("formalist", "siam-editor"),
+        dossier=dossier,
+        repo_root=repo_root,
+        strict_lines_only=False,
+    )
+    ledger = ledger.charge(f"live_3family_{family}", bare_model, len(prompt))
+    if family == "google":
+        reviewer = client if isinstance(client, GeminiReviewClient) else GeminiReviewClient(client=client)
+        raw_text = reviewer.review_text(
+            prompt,
+            model=bare_model,
+            thinking_level="high",
+            grounded_search=grounded_search,
+        )
+    elif family == "openai":
+        reviewer = client if isinstance(client, OpenAIReviewClient) else OpenAIReviewClient(client=client)
+        raw_text = reviewer.review_text(prompt, model=bare_model, reasoning_effort="high")
+    elif family == "anthropic":
+        reviewer = client if isinstance(client, AnthropicReviewClient) else AnthropicReviewClient(client=client)
+        raw_text = reviewer.review_text(prompt, model=bare_model)
+    else:
+        raise RefereeError(f"Unsupported 3-family referee provider {family!r}")
+
+    venue_score, critique_text, findings = _parse_family_critique(family, raw_text)
+    receipt = _mint_transport_receipt(family, bare_model, grounded_search, critique_text, venue_score)
+    return (
+        FamilyReview(
+            family=family,
+            model=bare_model,
+            grounded_search=grounded_search,
+            venue_score=venue_score,
+            critique_text=critique_text,
+            findings=findings,
+            _transport_receipt=receipt,
+        ),
+        ledger,
+    )
 
 
 class FormalistReferee:
@@ -510,13 +1045,19 @@ class SiamEditorReferee:
         live: bool = False,
         client: Any = None,
         budget_eur: float = HARD_DAILY_BUDGET_EUR,
+        strict_linked_manuscript: bool = False,
     ) -> tuple[tuple[RefereeFinding, ...], ReviewBudgetLedger]:
         dossier = _require_dossier(dossier_dir)
         ledger = ReviewBudgetLedger(cap_eur=budget_eur)
         findings: list[RefereeFinding] = []
         findings.extend(self._check_taxonomy_distinction(dossier))
         findings.extend(self._check_assumption_necessity(dossier))
-        findings.extend(self._check_latex_hygiene(dossier))
+        findings.extend(
+            self._check_latex_hygiene(
+                dossier,
+                strict_linked_manuscript=strict_linked_manuscript or live,
+            )
+        )
         findings.extend(self._check_placeholders(dossier))
         if live:
             live_findings, ledger = _run_live_text_review(
@@ -596,7 +1137,12 @@ class SiamEditorReferee:
                     )
         return findings
 
-    def _check_latex_hygiene(self, dossier: Path) -> list[RefereeFinding]:
+    def _check_latex_hygiene(
+        self,
+        dossier: Path,
+        *,
+        strict_linked_manuscript: bool = False,
+    ) -> list[RefereeFinding]:
         findings: list[RefereeFinding] = []
         for path in sorted(dossier.rglob("*.log"), key=lambda p: p.relative_to(dossier).as_posix()):
             try:
@@ -608,6 +1154,26 @@ class SiamEditorReferee:
                 findings.append(
                     _finding(self.role, "P1", "latex_undefined_reference_or_citation", match.group(0), path.name)
                 )
+        local_hygiene = manuscript_hygiene_lint(dossier, self.repo_root, include_linked=False)
+        local_set = set(local_hygiene.violations)
+        for violation in local_hygiene.violations:
+            findings.append(
+                _finding(self.role, "P1", "manuscript_pipeline_leak", violation, "dossier_tex")
+            )
+        linked_hygiene = manuscript_hygiene_lint(dossier, self.repo_root, include_linked=True)
+        linked_severity = "P1" if strict_linked_manuscript else "P2"
+        for violation in linked_hygiene.violations:
+            if violation in local_set:
+                continue
+            findings.append(
+                _finding(
+                    self.role,
+                    linked_severity,
+                    "manuscript_pipeline_leak",
+                    violation,
+                    "linked_manuscript_tex",
+                )
+            )
         return findings
 
     def _check_placeholders(self, dossier: Path) -> list[RefereeFinding]:
@@ -741,22 +1307,42 @@ def build_verdict(
     formalist_findings: Iterable[RefereeFinding],
     editor_findings: Iterable[RefereeFinding],
     vlm_findings: Iterable[RefereeFinding],
+    *,
+    mode: str = MODE_OFFLINE,
+    family_reviews: Iterable[FamilyReview] = (),
 ) -> RefereeVerdict:
     formalist = tuple(formalist_findings)
     editor = tuple(editor_findings)
     vlm = tuple(vlm_findings)
-    blocking = tuple(sorted({item.compact() for item in (*formalist, *editor, *vlm) if item.blocking}))
+    reviews = tuple(family_reviews)
+    review_findings = tuple(f for r in reviews for f in r.findings)
+    blocking = tuple(
+        sorted(
+            {
+                item.compact()
+                for item in (*formalist, *editor, *vlm, *review_findings)
+                if item.blocking
+            }
+        )
+    )
+    if blocking:
+        decision = "REJECT"
+    else:
+        ok, _reason = _can_accept_live_3family(mode, reviews, blocking)
+        decision = "ACCEPT" if ok else "NEEDS_LIVE_REFEREE"
     return RefereeVerdict(
-        decision="REJECT" if blocking else "ACCEPT",
+        decision=decision,
+        mode=mode,
         formalist_findings=formalist,
         editor_findings=editor,
         vlm_findings=vlm,
+        family_reviews=reviews,
         blocking_issues=blocking,
     )
 
 
 class RefereePanel:
-    """Two-role adversarial panel plus deterministic/VLM figure audit."""
+    """Two-role deterministic panel plus fail-closed live 3-family referee gate."""
 
     def __init__(self, repo_root: str | Path | None = None) -> None:
         self.repo_root = Path(repo_root).resolve() if repo_root is not None else Path(__file__).resolve().parents[1]
@@ -769,73 +1355,115 @@ class RefereePanel:
         dossier_dir: str | Path,
         *,
         live: bool = False,
+        mode: str | None = None,
         budget_eur: float = HARD_DAILY_BUDGET_EUR,
         client: Any = None,
+        google_client: Any = None,
+        openai_client: Any = None,
+        anthropic_client: Any = None,
+        family_reviews: Any = None,
+        google_grounded_search: bool = True,
     ) -> RefereeVerdict:
-        if live:
-            # One aggregate ledger across all cloud calls prevents independent
-            # sub-reviewers from multiplying the daily cap.
-            shared_ledger = ReviewBudgetLedger(cap_eur=budget_eur)
-            formalist, _offline_formalist_ledger = self.formalist.review(
-                dossier_dir, live=False, budget_eur=budget_eur, client=client
+        if family_reviews is not None:
+            raise RefereeError(
+                "Pre-baked family_reviews injection is forbidden; live_3family requires genuine provider/transport execution"
             )
-            live_formalist, shared_ledger = _run_live_text_review(
-                role="formalist",
-                model=DEFAULT_FORMALIST_MODEL,
-                rubric_name="formalist",
-                dossier=_require_dossier(dossier_dir),
-                repo_root=self.repo_root,
-                client=client,
-                ledger=shared_ledger,
-            )
-            editor_offline, _ = self.editor.review(dossier_dir, live=False, budget_eur=budget_eur)
-            live_editor, shared_ledger = _run_live_text_review(
-                role="siam_editor",
-                model=DEFAULT_EDITOR_MODEL,
-                rubric_name="siam-editor",
-                dossier=_require_dossier(dossier_dir),
-                repo_root=self.repo_root,
-                client=client,
-                ledger=shared_ledger,
-            )
-            vlm_offline, _ = self.vlm.review(dossier_dir, live=False, budget_eur=budget_eur)
-            # Keep VLM live audit separate but still charge through the shared ledger.
-            auditor = self.vlm
-            dossier = _require_dossier(dossier_dir)
-            reviewer = client if isinstance(client, GeminiReviewClient) else GeminiReviewClient(client=client)
-            vlm_live_list: list[RefereeFinding] = []
-            for pdf in sorted(dossier.rglob("*.pdf"), key=lambda p: p.relative_to(dossier).as_posix()):
-                rel = pdf.relative_to(dossier).as_posix()
-                prompt = (
-                    "Audit this PDF page-by-page and figure-by-figure for clipping, minus signs, "
-                    "axis units, residual scale, legends, and correspondence with CSV rows. "
-                    "Output strict P0/P1/P2 lines or NO FINDINGS.\n"
-                    f"Artifact: {rel}\n" + auditor._pdf_inventory_text(dossier)
+        if mode is not None:
+            if mode not in {MODE_OFFLINE, MODE_LIVE_3FAMILY}:
+                raise RefereeError(f"Unsupported referee mode {mode!r}")
+            if live and mode == MODE_OFFLINE:
+                raise RefereeError(
+                    "Conflicting arguments: live=True cannot be combined with mode='offline_deterministic'"
                 )
-                payload = pdf.read_bytes()
-                shared_ledger = shared_ledger.charge(
-                    f"vlm_pdf_figure_audit:{rel}",
-                    DEFAULT_VLM_MODEL,
-                    len(prompt) + len(payload) // 4,
-                    output_chars=4096,
-                )
-                text = reviewer.review_pdf(
-                    prompt,
-                    payload,
-                    model=DEFAULT_VLM_MODEL,
-                    thinking_level="high",
-                )
-                vlm_live_list.extend(_live_findings_from_text("vlm_figure_auditor", text))
-            vlm_live = tuple(vlm_live_list)
+            run_live = mode == MODE_LIVE_3FAMILY
+            effective_mode = mode
+        else:
+            run_live = bool(live)
+            effective_mode = MODE_LIVE_3FAMILY if run_live else MODE_OFFLINE
+
+        dossier = _require_dossier(dossier_dir)
+        formalist, _ = self.formalist.review(dossier, live=False, budget_eur=budget_eur)
+        editor, _ = self.editor.review(
+            dossier,
+            live=False,
+            budget_eur=budget_eur,
+            strict_linked_manuscript=run_live,
+        )
+        vlm_offline, _ = self.vlm.review(dossier, live=False, budget_eur=budget_eur)
+
+        if not run_live:
             return build_verdict(
-                (*formalist, *live_formalist),
-                (*editor_offline, *live_editor),
-                (*vlm_offline, *vlm_live),
+                formalist,
+                editor,
+                vlm_offline,
+                mode=MODE_OFFLINE,
+                family_reviews=(),
             )
-        formalist, _ = self.formalist.review(dossier_dir, live=False, budget_eur=budget_eur)
-        editor, _ = self.editor.review(dossier_dir, live=False, budget_eur=budget_eur)
-        vlm, _ = self.vlm.review(dossier_dir, live=False, budget_eur=budget_eur)
-        return build_verdict(formalist, editor, vlm)
+
+        # Live 3-family execution: one aggregate EUR ledger across all cloud calls.
+        shared_ledger = ReviewBudgetLedger(cap_eur=budget_eur)
+        completed_reviews: list[FamilyReview] = []
+        vlm_live_list: list[RefereeFinding] = []
+        g_client = google_client if google_client is not None else client
+
+        panel_specs = (
+            ("google", DEFAULT_GOOGLE_REFEREE_MODEL, g_client, bool(google_grounded_search)),
+            ("openai", DEFAULT_OPENAI_REFEREE_MODEL, openai_client, False),
+            ("anthropic", DEFAULT_ANTHROPIC_REFEREE_MODEL, anthropic_client, False),
+        )
+        for family, model, prov_client, grounded in panel_specs:
+            try:
+                review, shared_ledger = _execute_family_panel_review(
+                    family=family,
+                    model=model,
+                    dossier=dossier,
+                    repo_root=self.repo_root,
+                    client=prov_client,
+                    ledger=shared_ledger,
+                    grounded_search=grounded,
+                )
+                completed_reviews.append(review)
+            except RefereeProviderUnavailableError:
+                # Fail closed: partial/missing live providers never yield ACCEPT.
+                continue
+
+        # Run live Gemini VLM PDF audit when Google provider is available and 3 families completed.
+        if len(completed_reviews) == len(REQUIRED_3FAMILY_MODELS):
+            try:
+                auditor = self.vlm
+                reviewer = g_client if isinstance(g_client, GeminiReviewClient) else GeminiReviewClient(client=g_client)
+                for pdf in sorted(dossier.rglob("*.pdf"), key=lambda p: p.relative_to(dossier).as_posix()):
+                    rel = pdf.relative_to(dossier).as_posix()
+                    prompt = (
+                        "Audit this PDF page-by-page and figure-by-figure for clipping, minus signs, "
+                        "axis units, residual scale, legends, and correspondence with CSV rows. "
+                        "Output strict P0/P1/P2 lines or NO FINDINGS.\n"
+                        f"Artifact: {rel}\n" + auditor._pdf_inventory_text(dossier)
+                    )
+                    payload = pdf.read_bytes()
+                    shared_ledger = shared_ledger.charge(
+                        f"vlm_pdf_figure_audit:{rel}",
+                        DEFAULT_VLM_MODEL,
+                        len(prompt) + len(payload) // 4,
+                        output_chars=4096,
+                    )
+                    text = reviewer.review_pdf(
+                        prompt,
+                        payload,
+                        model=DEFAULT_VLM_MODEL,
+                        thinking_level="high",
+                    )
+                    vlm_live_list.extend(_live_findings_from_text("vlm_figure_auditor", text))
+            except RefereeProviderUnavailableError:
+                completed_reviews = []
+
+        return build_verdict(
+            formalist,
+            editor,
+            (*vlm_offline, *vlm_live_list),
+            mode=effective_mode,
+            family_reviews=tuple(completed_reviews),
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:

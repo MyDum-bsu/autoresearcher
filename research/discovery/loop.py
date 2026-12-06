@@ -963,7 +963,7 @@ class DiscoveryLoop:
                 surgical_trigger=state.surgical_opus_authorized,
                 opus_quota_remaining=state.opus_quota_remaining,
             )
-            if reviewer_spec.canonical_id == "anthropic/opus-5.5":
+            if reviewer_spec.canonical_id == "anthropic/claude-opus-5.5":
                 state.opus_quota_remaining -= 1
                 state.opus_quota_used += 1
 
@@ -1009,7 +1009,7 @@ class DiscoveryLoop:
                 )
             effective_opus_quota = (
                 state.opus_quota_used
-                if ret_reviewer.canonical_id == "anthropic/opus-5.5"
+                if ret_reviewer.canonical_id == "anthropic/claude-opus-5.5"
                 else state.opus_quota_remaining
             )
             validate_review_separation(
@@ -1068,8 +1068,8 @@ def main(argv: list[str] | None = None) -> int:
         default="prove",
         help="Offline deterministic scenario (default: prove)",
     )
-    parser.add_argument("--surgical-opus", action="store_true", help="Authorize surgical opus-5.5")
-    parser.add_argument("--opus-quota", type=int, default=0, help="Surgical opus-5.5 call quota")
+    parser.add_argument("--surgical-opus", action="store_true", help="Authorize surgical claude-opus-5.5")
+    parser.add_argument("--opus-quota", type=int, default=0, help="Surgical claude-opus-5.5 call quota")
     parser.add_argument("--max-steps", type=int, default=None, help="Max stages for `run`")
     parser.add_argument("--reason", default="operator_pause", help="Reason for `pause`")
     parser.add_argument("--hard-stop", action="store_true", help="Write STOP instead of PAUSE")

@@ -77,6 +77,17 @@ class TestOperatingContract:
             policy["attestation"] == "human_only"
             and policy["on_missing_budget_or_evidence"] == "hold"
         )
+        assert policy["heavy_math_models"] == [
+            "google/gemini-4-neon",
+            "openai/gpt-6.2-astra",
+        ]
+        assert policy["referee_panel_families"] == {
+            "google": "gemini-4-neon",
+            "openai": "gpt-6.2-astra",
+            "anthropic": "claude-opus-5.5",
+        }
+        assert policy["offline_referee_accept_allowed"] is False
+        assert "gemini-4-carbon" not in (ROOT / "pipeline/profiles.json").read_text()
         targets = set(re.findall(r"^(verify[-\w]*):", (ROOT / "Makefile").read_text(), re.M))
         skills, rubrics = set(), set()
         for name, profile in pack["profiles"].items():

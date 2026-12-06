@@ -15,11 +15,13 @@ PIPELINE_STAGES: tuple[str, ...] = (
 
 TERMINAL_STATUSES: frozenset[str] = frozenset({"FALSIFIED", "PROVED", "FAILED"})
 ALLOWED_STATUSES: frozenset[str] = frozenset({"IDLE", "RUNNING", "PAUSED"}) | TERMINAL_STATUSES
-ALLOWED_REASONING_LEVELS: frozenset[str] = frozenset({"low", "medium", "high"})
+ALLOWED_REASONING_LEVELS: frozenset[str] = frozenset({"low", "medium", "high", "xhigh"})
 ALLOWED_ROLES: frozenset[str] = frozenset(
     {
         "engineering",
         "creative_math",
+        "formalist_review",
+        "literature_grounding",
         "hard_math_review",
         "semantic_alignment_audit",
         "siam_referee",

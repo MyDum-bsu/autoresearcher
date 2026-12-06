@@ -9,11 +9,14 @@
     "schema_version": {"const": 3},
     "policy": {
       "type": "object", "additionalProperties": false,
-      "required": ["fail_closed", "network", "read_only_candidate", "cloud_default", "max_cloud_eur_per_day", "budget_scope", "on_missing_budget_or_evidence", "attestation"],
+      "required": ["fail_closed", "network", "read_only_candidate", "cloud_default", "max_cloud_eur_per_day", "budget_scope", "on_missing_budget_or_evidence", "attestation", "heavy_math_models", "referee_panel_families", "offline_referee_accept_allowed"],
       "properties": {
         "fail_closed": {"const": true}, "network": {"const": "none"}, "read_only_candidate": {"const": true},
         "cloud_default": {"const": "disabled"}, "max_cloud_eur_per_day": {"type": "number", "minimum": 0, "maximum": 3},
-        "budget_scope": {"const": "aggregate_all_jobs"}, "on_missing_budget_or_evidence": {"const": "hold"}, "attestation": {"const": "human_only"}
+        "budget_scope": {"const": "aggregate_all_jobs"}, "on_missing_budget_or_evidence": {"const": "hold"}, "attestation": {"const": "human_only"},
+        "heavy_math_models": {"const": ["google/gemini-4-neon", "openai/gpt-6.2-astra"]},
+        "referee_panel_families": {"const": {"google": "gemini-4-neon", "openai": "gpt-6.2-astra", "anthropic": "claude-opus-5.5"}},
+        "offline_referee_accept_allowed": {"const": false}
       }
     },
     "profiles": {

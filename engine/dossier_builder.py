@@ -108,6 +108,37 @@ _LEAN_DECL_RE = re.compile(
 _MANUSCRIPT_RE = re.compile(r"papers/([^/]+)/main\.(tex|pdf)\Z")
 _EXTERNAL_LINK_PREFIXES = ("http://", "https://", "mailto:", "#")
 
+_MANUSCRIPT_LEAK_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "unattested_draft",
+        re.compile(r"\bunattested(?:\\_|_)draft\b", re.IGNORECASE),
+    ),
+    (
+        "sha256_hash",
+        re.compile(
+            r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{32}(?:\\,|\s+)[0-9A-Fa-f]{32})(?![0-9A-Fa-f])"
+        ),
+    ),
+    (
+        "repo_internal_path",
+        re.compile(
+            r"\b(?:domains|engine|research|verification|pipeline|learn)\.[A-Za-z_](?:[A-Za-z0-9]|\\?_)*(?:\.[A-Za-z_](?:[A-Za-z0-9]|\\?_)*)*\b"
+        ),
+    ),
+    (
+        "graveyard_id",
+        re.compile(r"\bGraveyard(?:\s+(?:IDs?|witness(?:es)?|bank|memory))?\b", re.IGNORECASE),
+    ),
+    (
+        "run_id",
+        re.compile(r"\bRun[-_ ]?02\b", re.IGNORECASE),
+    ),
+    (
+        "physical_pages",
+        re.compile(r"\bphysical\s+pp?\.", re.IGNORECASE),
+    ),
+)
+
 
 @dataclasses.dataclass(frozen=True)
 class DossierVerdict:
@@ -117,6 +148,13 @@ class DossierVerdict:
 
 @dataclasses.dataclass(frozen=True)
 class AnchorLintVerdict:
+    valid: bool
+    violations: tuple[str, ...]
+    checked: int
+
+
+@dataclasses.dataclass(frozen=True)
+class ManuscriptHygieneVerdict:
     valid: bool
     violations: tuple[str, ...]
     checked: int
@@ -319,11 +357,125 @@ def _check_spawns(spawn_dir: Path) -> list[str]:
     return violations
 
 
-def validate_dossier(dossier_dir, repo_root=None) -> DossierVerdict:
+def _strip_latex_comments(text: str) -> str:
+    """Strip unescaped LaTeX `%` comments line-by-line while preserving `\\%`."""
+    cleaned_lines: list[str] = []
+    for line in text.splitlines():
+        cut = len(line)
+        backslashes = 0
+        for index, ch in enumerate(line):
+            if ch == "\\":
+                backslashes += 1
+                continue
+            if ch == "%" and backslashes % 2 == 0:
+                cut = index
+                break
+            backslashes = 0
+        cleaned_lines.append(line[:cut])
+    return "\n".join(cleaned_lines)
+
+
+def check_latex_manuscript_text(text: str, *, location: str = "manuscript.tex") -> tuple[str, ...]:
+    """Scan rendered LaTeX text (outside `%` comments) for pipeline artifact leaks."""
+    stripped = _strip_latex_comments(text)
+    violations: list[str] = []
+    for code, pattern in _MANUSCRIPT_LEAK_RULES:
+        if pattern.search(stripped) is not None:
+            violations.append(f"manuscript_leak:{code}:{location}")
+    return tuple(sorted(set(violations)))
+
+
+def _linked_manuscript_tex_paths(dossier: Path, repo_root: Path) -> list[tuple[Path, str]]:
+    link_path = dossier / F05
+    if not link_path.is_file():
+        return []
+    try:
+        text = link_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return []
+    paper_ids: set[str] = set()
+    for match in _MD_LINK_RE.finditer(text):
+        target = match.group(1).split("#", 1)[0].strip("<>")
+        rel = _MANUSCRIPT_RE.match(target)
+        if rel is not None and rel.group(2) == "tex":
+            paper_ids.add(rel.group(1))
+    out: list[tuple[Path, str]] = []
+    for paper_id in sorted(paper_ids):
+        rel_str = f"papers/{paper_id}/main.tex"
+        tex_path = repo_root / rel_str
+        if tex_path.is_file():
+            out.append((tex_path, rel_str))
+    return out
+
+
+def manuscript_hygiene_lint(
+    target,
+    repo_root=None,
+    *,
+    include_linked: bool = True,
+) -> ManuscriptHygieneVerdict:
+    """Reject pipeline artifact leaks inside LaTeX `.tex` manuscripts.
+
+    Accepts either a single `.tex` file path or a dossier directory. For a
+    dossier directory, scans every local `.tex` file and (when
+    ``include_linked=True``) every `papers/<id>/main.tex` linked from
+    ``05_manuscript_link.md``.
+    """
+    path = Path(target)
+    root = _resolve_root(repo_root)
+    files: list[tuple[Path, str]] = []
+    if path.is_file():
+        try:
+            label = path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            label = path.name
+        files.append((path, label))
+    elif path.is_dir():
+        seen: set[Path] = set()
+        for tex in sorted(
+            (p for p in path.rglob("*.tex") if p.is_file()),
+            key=lambda p: p.relative_to(path).as_posix(),
+        ):
+            resolved = tex.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                files.append((tex, tex.relative_to(path).as_posix()))
+        if include_linked:
+            for tex, rel_str in _linked_manuscript_tex_paths(path, root):
+                resolved = tex.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    files.append((tex, rel_str))
+    else:
+        raise ValueError(f"manuscript_target_missing: {path}")
+
+    violations: set[str] = set()
+    checked = 0
+    for tex_path, label in files:
+        checked += 1
+        try:
+            text = tex_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            violations.add(f"unreadable_manuscript_tex:{label}")
+            continue
+        violations.update(check_latex_manuscript_text(text, location=label))
+    ordered = sorted(violations)
+    return ManuscriptHygieneVerdict(valid=not ordered, violations=tuple(ordered), checked=checked)
+
+
+def validate_dossier(
+    dossier_dir,
+    repo_root=None,
+    *,
+    check_manuscript_hygiene: bool = False,
+) -> DossierVerdict:
     """Validate all six artifact groups of a Territory Dossier.
 
     Collects every violation; never raises for content problems. Raises
     ValueError only when ``dossier_dir`` itself is missing or not a directory.
+    Local ``*.tex`` files inside the dossier are always checked for pipeline
+    artifact leaks; pass ``check_manuscript_hygiene=True`` to also require
+    linked ``papers/<id>/main.tex`` manuscripts to pass leak hygiene.
     """
     path = _require_dir(dossier_dir)
     root = _resolve_root(repo_root)
@@ -347,6 +499,9 @@ def validate_dossier(dossier_dir, repo_root=None) -> DossierVerdict:
     )
     violations += _check_manuscript_link(path / F05, root)
     violations += _check_spawns(path / D06)
+    violations += list(
+        manuscript_hygiene_lint(path, root, include_linked=check_manuscript_hygiene).violations
+    )
     unique = sorted(set(violations))
     return DossierVerdict(valid=not unique, violations=tuple(unique))
 

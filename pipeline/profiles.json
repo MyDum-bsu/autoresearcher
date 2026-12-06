@@ -9,7 +9,14 @@
     "max_cloud_eur_per_day": 3,
     "budget_scope": "aggregate_all_jobs",
     "on_missing_budget_or_evidence": "hold",
-    "attestation": "human_only"
+    "attestation": "human_only",
+    "heavy_math_models": ["google/gemini-4-neon", "openai/gpt-6.2-astra"],
+    "referee_panel_families": {
+      "google": "gemini-4-neon",
+      "openai": "gpt-6.2-astra",
+      "anthropic": "claude-opus-5.5"
+    },
+    "offline_referee_accept_allowed": false
   },
   "profiles": {
     "lit-cartography": {

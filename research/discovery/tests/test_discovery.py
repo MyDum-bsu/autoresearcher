@@ -18,7 +18,10 @@ from research.discovery.loop import (
     OfflineMockExecutor,
 )
 from research.discovery.routing import (
+    MODEL_CLAUDE_OPUS_5_5,
     MODEL_GEMINI_4_NEON,
+    MODEL_GEMINI_4_NEON_XHIGH,
+    MODEL_GPT_6_2_ASTRA,
     MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH,
     MODEL_OPUS_5_5_SURGICAL,
     MODEL_PI_SOL,
@@ -27,6 +30,7 @@ from research.discovery.routing import (
     FormalGateViolationError,
     ModelSpec,
     RoutingPolicyError,
+    infer_model_family,
     select_reviewer_route,
     validate_formal_kernel_verdict,
     validate_model_spec,
@@ -48,7 +52,7 @@ class TestRoutingPolicy(unittest.TestCase):
         self.assertEqual(summary["stages"], len(PIPELINE_STAGES))
         self.assertEqual(summary["creative_math_primary"], "google/gemini-4-neon")
         self.assertEqual(summary["engineering_primary"], "pi/sol")
-        self.assertEqual(summary["alignment_primary"], "pi/sol")
+        self.assertEqual(summary["alignment_primary"], "openai/gpt-6.2-astra")
 
     def test_engineering_allowed_models_and_bans(self) -> None:
         for spec in (MODEL_PI_SOL, MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH):
@@ -83,20 +87,24 @@ class TestRoutingPolicy(unittest.TestCase):
             )
 
     def test_cross_family_review_and_surgical_opus_guard(self) -> None:
-        # Neon author -> pi/sol reviewer by default
+        # Neon author -> Astra (high) cross-family reviewer by default (D-76)
         rev_default = select_reviewer_route(MODEL_GEMINI_4_NEON)
-        self.assertEqual(rev_default.canonical_id, "pi/sol")
+        self.assertEqual(rev_default.canonical_id, "openai/gpt-6.2-astra")
         self.assertNotEqual(rev_default.family, MODEL_GEMINI_4_NEON.family)
+
+        # Astra author -> Neon (high) cross-family reviewer by default (D-76)
+        rev_for_astra = select_reviewer_route(MODEL_GPT_6_2_ASTRA)
+        self.assertEqual(rev_for_astra.canonical_id, "google/gemini-4-neon")
 
         # Non-Neon author -> Neon (high) reviewer
         rev_for_pi = select_reviewer_route(MODEL_PI_SOL)
         self.assertEqual(rev_for_pi.canonical_id, "google/gemini-4-neon")
 
-        # Surgical opus-5.5 permitted ONLY when explicitly triggered AND quota > 0
+        # Surgical claude-opus-5.5 permitted ONLY when explicitly triggered AND quota > 0
         rev_opus = select_reviewer_route(
             MODEL_GEMINI_4_NEON, surgical_trigger=True, opus_quota_remaining=2
         )
-        self.assertEqual(rev_opus.canonical_id, "anthropic/opus-5.5")
+        self.assertEqual(rev_opus.canonical_id, "anthropic/claude-opus-5.5")
 
         with self.assertRaises(RoutingPolicyError):
             select_reviewer_route(
@@ -267,7 +275,7 @@ class TestDiscoveryLoopWorkflows(unittest.TestCase):
             )
             self.assertEqual(
                 st.alignment_verdict["reviewer_route"]["model"],
-                "opus-5.5",
+                "claude-opus-5.5",
             )
 
     def test_state_store_rejects_tampered_and_stale_files(self) -> None:
@@ -411,12 +419,105 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_gemini4_generation_roles_accept_carbon_neon_and_hydrogen():
-    from research.discovery.routing import MODEL_GEMINI_4_CARBON, MODEL_GEMINI_4_HYDROGEN
+def test_d76_heavy_math_routing_bans_carbon_and_enforces_neon_astra_opus_roles():
+    import research.discovery.routing as routing_mod
+    from research.discovery.routing import MODEL_GEMINI_4_HYDROGEN
 
-    validate_model_spec(MODEL_GEMINI_4_CARBON, role="creative_math")
-    validate_model_spec(MODEL_GEMINI_4_CARBON, role="siam_referee")
-    validate_model_spec(MODEL_GEMINI_4_NEON, role="siam_referee")
+    # gemini-4-carbon MUST NOT be exported as an active default constant
+    assert not hasattr(routing_mod, "MODEL_GEMINI_4_CARBON")
+
+    # gemini-4-carbon MUST be rejected fail-closed across all roles and canonical family inference
+    carbon_spec = ModelSpec(
+        provider="google",
+        model="gemini-4-carbon",
+        reasoning_level="high",
+        family="gemini",
+    )
+    with pytest.raises(RoutingPolicyError, match="gemini-4-carbon"):
+        infer_model_family("google", "gemini-4-carbon")
+    with pytest.raises(RoutingPolicyError, match="gemini-4-carbon"):
+        infer_model_family("google", "GEMINI-4-CARBON")
+    with pytest.raises(RoutingPolicyError, match="gemini-4-carbon"):
+        validate_model_spec(carbon_spec)
+    for role in (
+        "creative_math",
+        "formalist_review",
+        "literature_grounding",
+        "siam_referee",
+        "hard_math_review",
+        "semantic_alignment_audit",
+        "engineering",
+        "fast_extraction",
+        "screening",
+    ):
+        with pytest.raises(RoutingPolicyError, match="gemini-4-carbon"):
+            validate_model_spec(carbon_spec, role=role)
+    with pytest.raises(RoutingPolicyError, match="gemini-4-carbon"):
+        ModelSpec.from_dict(
+            {
+                "provider": "google",
+                "model": "gemini-4-carbon",
+                "reasoning_level": "high",
+                "family": "gemini",
+            }
+        )
+
+    # Heavy math, formalist review, literature grounding, and referee routes accept Neon (high/xhigh) & Astra (high)
+    for role in (
+        "creative_math",
+        "formalist_review",
+        "literature_grounding",
+        "hard_math_review",
+        "semantic_alignment_audit",
+        "siam_referee",
+    ):
+        validate_model_spec(MODEL_GEMINI_4_NEON, role=role)
+        validate_model_spec(MODEL_GEMINI_4_NEON_XHIGH, role=role)
+        validate_model_spec(MODEL_GPT_6_2_ASTRA, role=role)
+
+    # Neon with medium reasoning or Astra with medium/xhigh reasoning rejected for heavy math
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(
+            ModelSpec("google", "gemini-4-neon", "medium", "gemini"),
+            role="creative_math",
+        )
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(
+            ModelSpec("openai", "gpt-6.2-astra", "medium", "openai"),
+            role="creative_math",
+        )
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(
+            ModelSpec("openai", "gpt-6.2-astra", "xhigh", "openai"),
+            role="formalist_review",
+        )
+
+    # Anthropic claude-opus-5.5 forbidden for creative math, formalist, literature even with trigger+quota
+    for forbidden_role in ("creative_math", "formalist_review", "literature_grounding", "engineering"):
+        with pytest.raises(RoutingPolicyError):
+            validate_model_spec(
+                MODEL_CLAUDE_OPUS_5_5,
+                role=forbidden_role,
+                surgical_trigger=True,
+                opus_quota_remaining=5,
+            )
+
+    # Anthropic claude-opus-5.5 forbidden as siam_referee without explicit 3rd-family / surgical trigger
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(MODEL_CLAUDE_OPUS_5_5, role="siam_referee")
+    validate_model_spec(
+        MODEL_CLAUDE_OPUS_5_5,
+        role="siam_referee",
+        third_family_referee=True,
+    )
+    validate_model_spec(
+        MODEL_CLAUDE_OPUS_5_5,
+        role="siam_referee",
+        surgical_trigger=True,
+        opus_quota_remaining=1,
+    )
+
+    # Fast extraction and screening still route strictly to gemini-4-hydrogen
     validate_model_spec(MODEL_GEMINI_4_HYDROGEN, role="fast_extraction")
     validate_model_spec(MODEL_GEMINI_4_HYDROGEN, role="screening")
     with pytest.raises(RoutingPolicyError):

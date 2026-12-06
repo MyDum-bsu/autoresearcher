@@ -19,7 +19,9 @@ def test_paper2_dossier(tmp_path):
     lint = anchor_lint(DOSSIER, ROOT)
     assert lint.checked > 0 and lint.valid and not lint.violations
     actual = RefereePanel(ROOT).review(DOSSIER, live=False).to_dict()
-    assert actual['decision'] == 'ACCEPT', actual['blocking_issues']
+    assert actual['mode'] == 'offline_deterministic'
+    assert actual['decision'] == 'NEEDS_LIVE_REFEREE', actual['blocking_issues']
+    assert actual['blocking_issues'] == []
     stored = json.loads((DOSSIER / 'referee_report.json').read_text())
     assert stored == {**actual, 'anchor_lint': '100%', 'anchors_checked': lint.checked}
     exported = export_notebooklm_bundle(DOSSIER, tmp_path / 'bundle', repo_root=ROOT)

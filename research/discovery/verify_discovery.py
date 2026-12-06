@@ -378,11 +378,25 @@ def run_self_test() -> int:
             lambda: StateStore(sdir).load(),
         )
 
+    # 11. Deprecated/banned `gemini-4-carbon` MUST fail closed under D-76
+    carbon_spec = ModelSpec(
+        provider="google",
+        model="gemini-4-carbon",
+        reasoning_level="high",
+        family="gemini",
+    )
+    _expect_raises(
+        RoutingPolicyError,
+        "gemini-4-carbon",
+        "banned-gemini-4-carbon",
+        lambda: validate_model_spec(carbon_spec, role="creative_math"),
+    )
+
     print(
-        "DISCOVERY VERIFIER SELF-TEST OK: 10/10 negative controls rejected "
+        "DISCOVERY VERIFIER SELF-TEST OK: 11/11 negative controls rejected "
         "(self-acceptance / family-spoofing / banned zcode / non-DeepSeek opencode-go / "
-        "unauthorized opus-5.5 / Lean sorry / custom Lean axiom / failed semantic alignment / "
-        "corrupted+tampered state / stale schema+Atlas)"
+        "unauthorized claude-opus-5.5 / Lean sorry / custom Lean axiom / failed semantic alignment / "
+        "corrupted+tampered state / stale schema+Atlas / banned gemini-4-carbon)"
     )
     return 0
 
