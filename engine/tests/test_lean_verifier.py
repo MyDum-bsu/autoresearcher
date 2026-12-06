@@ -1,15 +1,18 @@
-"""Unit, offline-shim, and real-kernel integration tests for engine.lean_verifier (AR4-02)."""
+"""Unit, offline-simulator, and real-kernel integration tests for engine.lean_verifier (AR4-02)."""
 
 from __future__ import annotations
 
+import json
 import os
-import stat
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
+import engine.lean_verifier as lv
 from engine.lean_verifier import (
     SYNTHESIZED_AUDIT_END,
     SYNTHESIZED_AUDIT_START,
@@ -26,113 +29,131 @@ from engine.workflow_graph import REPO, STATE
 LEAN_DIR = REPO / "verification" / "lean"
 
 
-def install_offline_lean_shim(bin_dir: Path) -> Path:
-    """Install deterministic executable ``lake`` and ``lean`` shims in ``bin_dir`` for offline tests."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    lean_shim = bin_dir / "lean"
-    lake_shim = bin_dir / "lake"
+def install_inprocess_lean_simulator(monkeypatch) -> list[list[str]]:
+    """Patch ``engine.lean_verifier`` subprocess calls with a deterministic in-process Lean simulator.
 
-    lean_code = f"""#!{sys.executable}
-import os, pathlib, re, sys
+    Avoids executing scripts from ``/tmp`` so tests run cleanly even when ``/tmp`` is mounted
+    ``noexec`` and when Lean/Lake is not installed in the sandbox image.
+    """
+    recorded_cmds: list[list[str]] = []
+    real_which = lv.shutil.which
 
-args = sys.argv[1:]
-if "--stdin" in args:
-    script = sys.stdin.read()
-    if "55/55 named theorems" in script:
-        print("55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.")
-        raise SystemExit(0)
-    mod_m = re.search(r"(?m)^import\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*$", script)
-    if not mod_m:
-        print("error: missing module import in audit script")
-        raise SystemExit(1)
-    mod_name = mod_m.group(1)
-    lean_path = os.environ.get("LEAN_PATH", "").split(os.pathsep)
-    olean = None
-    for entry in lean_path:
-        cand = pathlib.Path(entry) / f"{{mod_name}}.olean"
-        if cand.is_file():
-            olean = cand
-            break
-    if olean is None:
-        print(f"error: unknown module {{mod_name}}")
-        raise SystemExit(1)
-    src = olean.read_text(encoding="utf-8")
-    ns_stack = []
-    thms = []
-    all_decls = []
-    for line in src.splitlines():
-        stripped = line.strip()
-        m_ns = re.match(r"^namespace\\s+([A-Za-z_][A-Za-z0-9_.]*)", stripped)
-        if m_ns:
-            ns_stack.append(m_ns.group(1))
-            continue
-        if stripped.startswith("end ") and ns_stack:
-            ns_stack.pop()
-            continue
-        m_thm = re.match(r"^(private\\s+)?(?:theorem|lemma)\\s+([A-Za-z_][A-Za-z0-9_.']*)", stripped)
-        if m_thm:
-            is_priv = bool(m_thm.group(1))
-            raw_name = m_thm.group(2)
-            full = ".".join([*ns_stack, raw_name]) if ns_stack and "." not in raw_name else raw_name
-            all_decls.append((full, is_priv, stripped))
-            if not is_priv:
-                thms.append(full)
-    if not thms:
-        print("error: missing theorem: no public theorem declared in synthesized module")
-        raise SystemExit(1)
-    t_m = re.search(r'let target : Name := "([^"]+)"\\.toName', script)
-    if t_m and t_m.group(1) not in thms:
-        print(f"error: missing theorem: {{t_m.group(1)}}")
-        raise SystemExit(1)
-    for full, _priv, line_txt in all_decls:
-        if "native_decide" in line_txt:
-            print(f"'{{full}}' depends on axioms: [Lean.ofReduceBool, Lean.trustCompiler]")
-            print(f"error: nonstandard axiom dependency: {{full}}: [Lean.ofReduceBool, Lean.trustCompiler]")
-            raise SystemExit(1)
-        if re.search(r"\\bsorry\\b", line_txt):
-            print(f"'{{full}}' depends on axioms: [sorryAx]")
-            print(f"error: nonstandard axiom dependency: {{full}}: [sorryAx]")
-            raise SystemExit(1)
-        print(f"'{{full}}' depends on axioms: []")
-    print(f"SYNTHESIZED_THEOREMS_OK: {{len(thms)}}")
-    raise SystemExit(0)
+    def fake_which(cmd: str, mode: int = os.F_OK | os.X_OK, path: str | None = None) -> str | None:
+        if cmd in ("lake", "lean"):
+            return sys.executable
+        return real_which(cmd, mode=mode, path=path)
 
-# Compile mode: lean --root=<dir> -o <olean> <src>
-if "-o" in args:
-    o_idx = args.index("-o")
-    olean_path = pathlib.Path(args[o_idx + 1])
-    src_path = pathlib.Path(args[o_idx + 2])
-    src = src_path.read_text(encoding="utf-8")
-    if "(1:Nat) = 2" in src or "BROKEN_PROOF" in src:
-        print(f"{{src_path}}:1:42: error: unsolved goals\\n⊢ False")
-        raise SystemExit(1)
-    olean_path.parent.mkdir(parents=True, exist_ok=True)
-    olean_path.write_text(src, encoding="utf-8")
-    raise SystemExit(0)
+    def fake_run(argv, *, cwd=None, env=None, input=None, capture_output=True, text=True, check=False):
+        cmd = [str(a) for a in argv]
+        recorded_cmds.append(cmd)
 
-raise SystemExit(0)
-"""
+        # 1. lake build <targets...>
+        if len(cmd) >= 2 and cmd[1] == "build":
+            return subprocess.CompletedProcess(cmd, 0, "Build completed successfully.\n", "")
 
-    lake_code = f"""#!{sys.executable}
-import os, subprocess, sys
+        # 2. lake env python3 -B -c ... (toolchain discovery)
+        if len(cmd) >= 2 and cmd[1] == "env":
+            payload = json.dumps({"lean": sys.executable, "lean_path": ""}) + "\n"
+            return subprocess.CompletedProcess(cmd, 0, payload, "")
 
-args = sys.argv[1:]
-if args and args[0] == "build":
-    print("Build completed successfully.")
-    raise SystemExit(0)
-if args and args[0] == "env":
-    env = dict(os.environ)
-    env["PATH"] = {str(bin_dir)!r} + os.pathsep + env.get("PATH", "")
-    env.setdefault("LEAN_PATH", "")
-    proc = subprocess.run(args[1:], env=env)
-    raise SystemExit(proc.returncode)
-raise SystemExit(0)
-"""
-    lean_shim.write_text(lean_code, encoding="utf-8")
-    lake_shim.write_text(lake_code, encoding="utf-8")
-    for p in (lean_shim, lake_shim):
-        p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return bin_dir
+        # 3. bash -c 'source "$1" && verify_lean_axioms' _ <script>
+        if cmd and cmd[0] == "bash" and any("verify_lean_axioms" in a for a in cmd):
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.\n",
+                "",
+            )
+
+        # 4. lean --root=<stage_dir> -o <olean> <src>
+        if "-o" in cmd:
+            o_idx = cmd.index("-o")
+            olean_path = Path(cmd[o_idx + 1])
+            src_path = Path(cmd[o_idx + 2])
+            src = src_path.read_text(encoding="utf-8")
+            if "(1:Nat) = 2" in src or "BROKEN_PROOF" in src:
+                return subprocess.CompletedProcess(
+                    cmd, 1, f"{src_path}:1:42: error: unsolved goals\n⊢ False\n", ""
+                )
+            olean_path.parent.mkdir(parents=True, exist_ok=True)
+            olean_path.write_text(src, encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        # 5. lean --stdin (module-local collectAxioms audit script)
+        if "--stdin" in cmd:
+            script = str(input or "")
+            mod_m = re.search(r"(?m)^import\s+([A-Za-z_][A-Za-z0-9_]*)\s*$", script)
+            if not mod_m:
+                return subprocess.CompletedProcess(cmd, 1, "error: missing module import\n", "")
+            mod_name = mod_m.group(1)
+            lean_path = str((env or {}).get("LEAN_PATH", "")).split(os.pathsep)
+            olean: Path | None = None
+            for entry in lean_path:
+                if not entry:
+                    continue
+                cand = Path(entry) / f"{mod_name}.olean"
+                if cand.is_file():
+                    olean = cand
+                    break
+            if olean is None:
+                return subprocess.CompletedProcess(cmd, 1, f"error: unknown module {mod_name}\n", "")
+            src = olean.read_text(encoding="utf-8")
+            ns_stack: list[str] = []
+            thms: list[str] = []
+            all_decls: list[tuple[str, bool, str]] = []
+            for line in src.splitlines():
+                stripped = line.strip()
+                m_ns = re.match(r"^namespace\s+([A-Za-z_][A-Za-z0-9_.]*)", stripped)
+                if m_ns:
+                    ns_stack.append(m_ns.group(1))
+                    continue
+                if stripped.startswith("end ") and ns_stack:
+                    ns_stack.pop()
+                    continue
+                m_thm = re.match(
+                    r"^(private\s+)?(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)", stripped
+                )
+                if m_thm:
+                    is_priv = bool(m_thm.group(1))
+                    raw_name = m_thm.group(2)
+                    full = (
+                        ".".join([*ns_stack, raw_name])
+                        if ns_stack and "." not in raw_name
+                        else raw_name
+                    )
+                    all_decls.append((full, is_priv, stripped))
+                    if not is_priv:
+                        thms.append(full)
+            if not thms:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "error: missing theorem: no public theorem declared in synthesized module\n", ""
+                )
+            t_m = re.search(r'let target : Name := "([^"]+)"\.toName', script)
+            if t_m and t_m.group(1) not in thms:
+                return subprocess.CompletedProcess(
+                    cmd, 1, f"error: missing theorem: {t_m.group(1)}\n", ""
+                )
+            lines: list[str] = []
+            for full, _priv, line_txt in all_decls:
+                if "native_decide" in line_txt:
+                    lines.append(f"'{full}' depends on axioms: [Lean.ofReduceBool, Lean.trustCompiler]")
+                    lines.append(
+                        f"error: nonstandard axiom dependency: {full}: [Lean.ofReduceBool, Lean.trustCompiler]"
+                    )
+                    return subprocess.CompletedProcess(cmd, 1, "\n".join(lines) + "\n", "")
+                if re.search(r"\bsorry\b", line_txt):
+                    lines.append(f"'{full}' depends on axioms: [sorryAx]")
+                    lines.append(f"error: nonstandard axiom dependency: {full}: [sorryAx]")
+                    return subprocess.CompletedProcess(cmd, 1, "\n".join(lines) + "\n", "")
+                lines.append(f"'{full}' depends on axioms: []")
+            lines.append(f"{SYNTHESIZED_THEOREMS_MARKER} {len(thms)}")
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(lines) + "\n", "")
+
+        raise AssertionError(f"unexpected subprocess invocation in Lean simulator: {cmd!r}")
+
+    monkeypatch.setattr(lv.shutil, "which", fake_which)
+    monkeypatch.setattr(lv.subprocess, "run", fake_run)
+    return recorded_cmds
 
 
 @pytest.fixture
@@ -189,8 +210,6 @@ def test_audit_synthesized_axioms_fails_closed_when_olean_missing(stage_dir):
 
 
 def test_missing_lake_fails_closed(monkeypatch, stage_dir):
-    import engine.lean_verifier as lv
-
     src = stage_dir / "SynthesizedNoLake.lean"
     src.write_text("theorem d40_exact : True := trivial\n", encoding="utf-8")
     monkeypatch.setenv("PATH", "")
@@ -207,14 +226,9 @@ def test_missing_lake_fails_closed(monkeypatch, stage_dir):
         )
 
 
-def test_compile_and_audit_end_to_end_via_offline_toolchain_shim(monkeypatch, stage_dir, tmp_path):
-    """Deterministic offline test of compile + module-local axiom audit (runs even without Lean installed)."""
-    shim_bin = install_offline_lean_shim(tmp_path / "lean-shim-bin")
-    shim_home = tmp_path / "shim-home"
-    shim_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(shim_home))
-    monkeypatch.delenv("ELAN_HOME", raising=False)
-    monkeypatch.setenv("PATH", str(shim_bin) + os.pathsep + os.environ.get("PATH", ""))
+def test_compile_and_audit_end_to_end_via_offline_toolchain_shim(monkeypatch, stage_dir):
+    """Deterministic noexec-safe offline test of compile + module-local axiom audit."""
+    recorded = install_inprocess_lean_simulator(monkeypatch)
 
     # 1. Broken theorem fails compile with exit 1
     src_bad = stage_dir / "SynthesizedShimBad.lean"
@@ -295,6 +309,9 @@ def test_compile_and_audit_end_to_end_via_offline_toolchain_shim(monkeypatch, st
     assert SYNTHESIZED_AUDIT_END in aout_ok
     assert SYNTHESIZED_THEOREMS_MARKER in aout_ok
     assert "'AroProofs.Discovery.d40_exact' depends on axioms: []" in aout_ok
+    assert any(len(c) >= 2 and c[1] == "build" for c in recorded)
+    assert any("-o" in c for c in recorded)
+    assert any("--stdin" in c for c in recorded)
 
 
 @pytest.mark.skipif(not has_lean_toolchain(), reason="Lean 4 lake toolchain unavailable in this sandbox")

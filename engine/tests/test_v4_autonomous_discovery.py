@@ -13,7 +13,9 @@ Tests cover:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sys
@@ -25,10 +27,12 @@ from xml.etree import ElementTree
 
 import pytest
 
+import engine.lean_verifier as lean_verifier_mod
+import engine.workflow_graph as workflow_graph_mod
 from engine.dossier_builder import _minimal_pdf_bytes
 from engine.graveyard_memory import GraveyardMemory
 from engine.lean_verifier import has_lean_toolchain
-from engine.tests.test_lean_verifier import install_offline_lean_shim
+from engine.tests.test_lean_verifier import install_inprocess_lean_simulator
 from engine.live_adapters import (
     DEFAULT_MAX_OUTPUT_BYTES,
     MODEL_ANTHROPIC_OPUS,
@@ -1655,7 +1659,12 @@ def test_audit_lean_proof_artifacts_requires_target_decl_and_kernel_receipt():
     assert dotted_audit.violations == ()
 
 
-def _run_default_lean_verifier_progressive_flow(run_store):
+def _run_default_lean_verifier_progressive_flow(
+    run_store,
+    *,
+    budget: BudgetSpec | None = None,
+    stage_overrides: dict[Stage, StageSpec] | None = None,
+):
     """Shared driver exercising lean_prover_loop with lean_verifier=None across 3 rounds."""
     dossier = _write_valid_dossier(run_store.directory / "dossier")
     conjecture_json = json.dumps(
@@ -1726,12 +1735,13 @@ def _run_default_lean_verifier_progressive_flow(run_store):
 
     # Notice: lean_verifier is NOT injected (None -> exercises real engine.lean_verifier CLI path!)
     graph = build_autonomous_discovery(
-        BudgetSpec(),
+        budget or BudgetSpec(),
         claim_key="conj-real-lean-kernel",
         mode="live",
         adapters=bundle,
         dossier_dir=dossier,
         check_git_clean=False,
+        stage_overrides=stage_overrides,
         adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
         l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
     )
@@ -1756,16 +1766,32 @@ def _run_default_lean_verifier_progressive_flow(run_store):
 
 
 def test_default_lean_verifier_offline_shim_exercises_production_cli_path(
-    monkeypatch, run_store, tmp_path
+    monkeypatch, run_store
 ):
-    """Exercise production lean_prover_loop (lean_verifier=None) via offline lake/lean shim in all sandboxes."""
-    shim_bin = install_offline_lean_shim(tmp_path / "lean-shim-bin")
-    shim_home = tmp_path / "shim-home"
-    shim_home.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(shim_home))
-    monkeypatch.delenv("ELAN_HOME", raising=False)
-    monkeypatch.setenv("PATH", str(shim_bin) + os.pathsep + os.environ.get("PATH", ""))
+    """Exercise production lean_prover_loop (lean_verifier=None) via noexec-safe in-process engine.lean_verifier."""
+    install_inprocess_lean_simulator(monkeypatch)
+    real_run_bounded = workflow_graph_mod.run_bounded_command
+    verifier_invocations: list[list[str]] = []
+
+    def dispatch_bounded(argv, *, cwd, timeout_sec, scratch=None, stdin=""):
+        cmd = [str(a) for a in argv]
+        if len(cmd) >= 5 and cmd[1:4] == ["-B", "-m", "engine.lean_verifier"]:
+            verifier_invocations.append(cmd)
+            out_buf, err_buf = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                rc = lean_verifier_mod.main(cmd[4:])
+            return workflow_graph_mod.CommandResult(
+                cmd, rc, out_buf.getvalue().encode("utf-8"), err_buf.getvalue().encode("utf-8")
+            )
+        return real_run_bounded(argv, cwd=cwd, timeout_sec=timeout_sec, scratch=scratch, stdin=stdin)
+
+    monkeypatch.setattr(workflow_graph_mod, "run_bounded_command", dispatch_bounded)
     _run_default_lean_verifier_progressive_flow(run_store)
+    assert any(len(c) > 4 and c[4] == "compile" for c in verifier_invocations)
+    assert any(
+        len(c) > 4 and c[4] == "audit-axioms" and "AroProofs.Discovery.d40_prefix_exact" in c
+        for c in verifier_invocations
+    )
 
 
 @pytest.mark.skipif(
@@ -1773,7 +1799,16 @@ def test_default_lean_verifier_offline_shim_exercises_production_cli_path(
 )
 def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_real_kernel(run_store):
     """Exercise the REAL production lean_prover_loop path (lean_verifier=None) against Lean 4."""
-    _run_default_lean_verifier_progressive_flow(run_store)
+    # Allow generous per-round wall headroom for cold Mathlib .olean loads under shared-VM I/O.
+    _run_default_lean_verifier_progressive_flow(
+        run_store,
+        budget=BudgetSpec(max_step_timeout_sec=300, max_total_wall_sec=1200),
+        stage_overrides={
+            Stage.PROOF: StageSpec(
+                Stage.PROOF, timeout_sec=300, calls=4, tokens=3000, compactions=1, replay_safe=True
+            )
+        },
+    )
 
 
 def test_default_lean_verifier_never_advances_broken_proof_over_all_4_rounds(run_store):
