@@ -27,9 +27,11 @@ import selectors
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,12 @@ from typing import Any
 from engine.anti_toy_gate import CANONICAL_TAXONOMY, evaluate_anti_toy
 from engine.domain_spec import get_plugin
 from engine.graveyard_memory import GraveyardMemory
+from engine.lean_verifier import (
+    SYNTHESIZED_AUDIT_END,
+    SYNTHESIZED_AUDIT_START,
+    SYNTHESIZED_COMPILE_MARKER,
+    SYNTHESIZED_THEOREMS_MARKER,
+)
 from engine.live_adapters import (
     AdapterOutputLimitError,
     AdapterPolicyError,
@@ -56,6 +64,7 @@ from engine.live_adapters import (
 )
 from engine.memory.graveyard import GraveyardBank
 from engine.referee_panel import MODE_LIVE_3FAMILY, RefereeError, RefereePanel
+from verification.oracles.exact_lp import ExactLPError, solve_exact_lp
 
 REPO = Path(__file__).resolve().parents[1]
 STATE = Path.home() / '.local/state/autoresearcher'
@@ -875,27 +884,304 @@ def check_literature_novelty(
     }
 
 
+def _parse_exact_fraction(value: Any, *, field: str) -> Fraction:
+    """Parse an exact finite rational value, rejecting bool/None/NaN/Inf."""
+    if value is None or isinstance(value, bool):
+        raise ValueError(f'{field} contains invalid non-rational value {value!r}')
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, int):
+        return Fraction(value)
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f'{field} contains non-finite Decimal {value!r}')
+        return Fraction(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f'{field} contains non-finite float {value!r}')
+        return Fraction(str(value))
+    if isinstance(value, str):
+        s = value.strip()
+        if not s or s.lower() in {
+            'nan', '+nan', '-nan', 'inf', '+inf', '-inf',
+            'infinity', '+infinity', '-infinity', 'null', 'none', 'true', 'false',
+        }:
+            raise ValueError(f'{field} contains invalid rational token {value!r}')
+        try:
+            return Fraction(s)
+        except (ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f'{field} contains invalid rational {value!r}: {exc}') from exc
+    raise ValueError(f'{field} contains unsupported type {type(value).__name__}: {value!r}')
+
+
+def _is_lp_falsification_spec(spec: Any) -> bool:
+    """Return True iff spec contains an explicit ARO/ADR LP formulation to solve via exact simplex."""
+    return (
+        isinstance(spec, Mapping)
+        and 'vertices' in spec
+        and 'c_y' in spec
+        and ('A_y' in spec or 'constraints_per_vertex' in spec)
+    )
+
+
+def _solve_exact_lp_falsification_spec(spec: Mapping[str, Any]) -> FalsificationOutcome:
+    """Recompute exact V_ARO and V_ADR from explicit LP matrices using Two-Phase Bland Simplex."""
+    raw_vertices = spec.get('vertices')
+    raw_cy = spec.get('c_y')
+    if (
+        not isinstance(raw_vertices, Sequence)
+        or isinstance(raw_vertices, (str, bytes))
+        or len(raw_vertices) == 0
+        or not isinstance(raw_cy, Sequence)
+        or isinstance(raw_cy, (str, bytes))
+        or len(raw_cy) == 0
+    ):
+        raise ValueError('LP falsification spec requires non-empty vertices and c_y')
+
+    vertices: list[tuple[Fraction, ...]] = []
+    dim: int | None = None
+    for idx, v in enumerate(raw_vertices):
+        if not isinstance(v, Sequence) or isinstance(v, (str, bytes)) or len(v) == 0:
+            raise ValueError(f'vertex #{idx} must be a non-empty coordinate sequence')
+        vec = tuple(_parse_exact_fraction(coord, field=f'vertices[{idx}]') for coord in v)
+        if dim is None:
+            dim = len(vec)
+        elif len(vec) != dim:
+            raise ValueError(f'vertex #{idx} dimension {len(vec)} != {dim}')
+        vertices.append(vec)
+    if dim is None:
+        raise ValueError('LP falsification spec requires at least one vertex')
+
+    c_y = [_parse_exact_fraction(val, field='c_y') for val in raw_cy]
+    n_y = len(c_y)
+    nonnegative_y = bool(spec.get('nonnegative_y', False))
+    instance_id = str(spec.get('instance_id') or 'exact-rational-lp-instance').strip()
+
+    constraints_by_v: list[list[tuple[list[Fraction], Fraction]]] = []
+    if 'constraints_per_vertex' in spec:
+        raw_cpv = spec['constraints_per_vertex']
+        if (
+            not isinstance(raw_cpv, Sequence)
+            or isinstance(raw_cpv, (str, bytes))
+            or len(raw_cpv) != len(vertices)
+        ):
+            raise ValueError('constraints_per_vertex must match len(vertices)')
+        for v_idx, v_rows in enumerate(raw_cpv):
+            if not isinstance(v_rows, Sequence) or isinstance(v_rows, (str, bytes)):
+                raise ValueError(f'constraints_per_vertex[{v_idx}] must be a sequence')
+            parsed_rows: list[tuple[list[Fraction], Fraction]] = []
+            for r_idx, pair in enumerate(v_rows):
+                if not isinstance(pair, Sequence) or isinstance(pair, (str, bytes)) or len(pair) != 2:
+                    raise ValueError(f'constraints_per_vertex[{v_idx}][{r_idx}] must be [a_y, rhs]')
+                a_raw, rhs_raw = pair
+                if not isinstance(a_raw, Sequence) or isinstance(a_raw, (str, bytes)) or len(a_raw) != n_y:
+                    raise ValueError(f'constraints_per_vertex[{v_idx}][{r_idx}] a_y length != {n_y}')
+                a_row = [_parse_exact_fraction(x, field=f'a_y[{v_idx}][{r_idx}]') for x in a_raw]
+                rhs = _parse_exact_fraction(rhs_raw, field=f'rhs[{v_idx}][{r_idx}]')
+                parsed_rows.append((a_row, rhs))
+            constraints_by_v.append(parsed_rows)
+    else:
+        raw_ay = spec.get('A_y')
+        raw_b = spec.get('b')
+        raw_bv = spec.get('B_v')
+        if (
+            not isinstance(raw_ay, Sequence)
+            or isinstance(raw_ay, (str, bytes))
+            or not isinstance(raw_b, Sequence)
+            or isinstance(raw_b, (str, bytes))
+            or len(raw_ay) != len(raw_b)
+        ):
+            raise ValueError('LP falsification spec requires matching A_y and b')
+        m_rows = len(raw_ay)
+        A_y: list[list[Fraction]] = []
+        for i, row in enumerate(raw_ay):
+            if not isinstance(row, Sequence) or isinstance(row, (str, bytes)) or len(row) != n_y:
+                raise ValueError(f'A_y[{i}] length must equal len(c_y)={n_y}')
+            A_y.append([_parse_exact_fraction(x, field=f'A_y[{i}]') for x in row])
+        b_vec = [_parse_exact_fraction(x, field=f'b[{i}]') for i, x in enumerate(raw_b)]
+        if raw_bv is None:
+            B_v = [[Fraction(0)] * dim for _ in range(m_rows)]
+        else:
+            if not isinstance(raw_bv, Sequence) or isinstance(raw_bv, (str, bytes)) or len(raw_bv) != m_rows:
+                raise ValueError('B_v row count must match A_y')
+            B_v = []
+            for i, row in enumerate(raw_bv):
+                if not isinstance(row, Sequence) or isinstance(row, (str, bytes)) or len(row) != dim:
+                    raise ValueError(f'B_v[{i}] length must equal vertex dimension {dim}')
+                B_v.append([_parse_exact_fraction(x, field=f'B_v[{i}]') for x in row])
+        for v in vertices:
+            v_rows_parsed: list[tuple[list[Fraction], Fraction]] = []
+            for i in range(m_rows):
+                rhs = b_vec[i] + sum((B_v[i][j] * v[j] for j in range(dim)), Fraction(0))
+                v_rows_parsed.append((list(A_y[i]), rhs))
+            constraints_by_v.append(v_rows_parsed)
+
+    if nonnegative_y:
+        for v_rows_parsed in constraints_by_v:
+            for k in range(n_y):
+                neg_unit = [Fraction(0)] * n_y
+                neg_unit[k] = Fraction(-1)
+                v_rows_parsed.append((neg_unit, Fraction(0)))
+
+    # 1. Exact adaptive ARO value at every vertex
+    adaptive: list[Fraction] = []
+    for v_idx, (v, rows) in enumerate(zip(vertices, constraints_by_v, strict=True)):
+        try:
+            res = solve_exact_lp(
+                c_y,
+                A_ub=[a for a, _ in rows],
+                b_ub=[rhs for _, rhs in rows],
+                free_vars=list(range(n_y)),
+            )
+        except ExactLPError as exc:
+            raise ValueError(f'ARO vertex LP error at vertex #{v_idx}: {exc}') from exc
+        if res.status != 'optimal' or res.objective is None:
+            raise ValueError(f'ARO vertex LP did not solve to optimality at vertex #{v_idx} ({v}): {res.status}')
+        adaptive.append(res.objective)
+    v_aro = max(adaptive)
+
+    # 2. Exact full-matrix ADR LP across all vertices: y_k(v) = y0_k + sum_j Y_{k,j} * v_j
+    stride = 1 + dim
+    n_vars = 1 + n_y * stride  # index 0 is worst-case epigraph t
+    c_adr = [Fraction(0)] * n_vars
+    c_adr[0] = Fraction(1)
+    A_ub_adr: list[list[Fraction]] = []
+    b_ub_adr: list[Fraction] = []
+
+    def _y_coeffs(v: tuple[Fraction, ...], weights: Sequence[Fraction]) -> list[Fraction]:
+        row = [Fraction(0)] * n_vars
+        for k, wk in enumerate(weights):
+            if wk == 0:
+                continue
+            base = 1 + k * stride
+            row[base] = wk
+            for j in range(dim):
+                row[base + 1 + j] = wk * v[j]
+        return row
+
+    for v, rows in zip(vertices, constraints_by_v, strict=True):
+        ep_row = _y_coeffs(v, c_y)
+        ep_row[0] = Fraction(-1)
+        A_ub_adr.append(ep_row)
+        b_ub_adr.append(Fraction(0))
+        for a_y, rhs in rows:
+            A_ub_adr.append(_y_coeffs(v, a_y))
+            b_ub_adr.append(rhs)
+
+    try:
+        adr_res = solve_exact_lp(c_adr, A_ub=A_ub_adr, b_ub=b_ub_adr, free_vars=list(range(n_vars)))
+    except ExactLPError as exc:
+        raise ValueError(f'ADR LP error for {instance_id}: {exc}') from exc
+
+    if adr_res.status == 'infeasible':
+        witness_id = f'CE-{re.sub(r"[^A-Za-z0-9_.-]+", "-", instance_id)}'
+        return FalsificationOutcome(
+            survived=False,
+            witness_id=witness_id,
+            witness_summary=(
+                f'Exact rational LP falsifier refuted {instance_id}: '
+                f'ADR LP is infeasible while adaptive ARO is finite (V_ARO={v_aro}).'
+            ),
+            exact_rationals={
+                'v_aro': str(v_aro),
+                'v_adr': 'infeasible',
+                'gap': 'inf',
+                'lp_recomputed': 'true',
+            },
+            minimal_dimensions={'d': max(1, dim), 'vertices': len(vertices)},
+            oracle_name='exact_rational_lp',
+        )
+
+    if adr_res.status != 'optimal' or adr_res.objective is None or adr_res.x is None:
+        raise ValueError(f'ADR LP did not solve to optimality for {instance_id}: {adr_res.status}')
+
+    v_adr = adr_res.objective
+    sol = adr_res.x
+    affine: list[Fraction] = []
+    for v in vertices:
+        cost_v = Fraction(0)
+        for k, ck in enumerate(c_y):
+            base = 1 + k * stride
+            yk_v = sol[base] + sum((sol[base + 1 + j] * v[j] for j in range(dim)), Fraction(0))
+            cost_v += ck * yk_v
+        affine.append(cost_v)
+
+    gap = v_adr - v_aro
+    max_vertex_gap = max(a - b for a, b in zip(affine, adaptive, strict=True))
+    if gap < 0:
+        raise ValueError(
+            f'inconsistent LP falsification data for {instance_id}: '
+            f'V_ADR={v_adr} < V_ARO={v_aro} (gap={gap})'
+        )
+    if gap > 0:
+        witness_id = f'CE-{re.sub(r"[^A-Za-z0-9_.-]+", "-", instance_id)}'
+        return FalsificationOutcome(
+            survived=False,
+            witness_id=witness_id,
+            witness_summary=(
+                f'Exact rational LP falsifier refuted {instance_id}: '
+                f'V_ADR={v_adr} > V_ARO={v_aro} (gap={gap}, max_vertex_gap={max_vertex_gap}).'
+            ),
+            exact_rationals={
+                'v_aro': str(v_aro),
+                'v_adr': str(v_adr),
+                'gap': str(gap),
+                'max_vertex_gap': str(max_vertex_gap),
+                'lp_recomputed': 'true',
+            },
+            minimal_dimensions={'d': max(1, dim), 'vertices': len(vertices)},
+            oracle_name='exact_rational_lp',
+        )
+    return FalsificationOutcome(
+        survived=True,
+        exact_rationals={
+            'v_aro': str(v_aro),
+            'v_adr': str(v_adr),
+            'gap': str(gap),
+            'max_vertex_gap': str(max_vertex_gap),
+            'lp_recomputed': 'true',
+        },
+        minimal_dimensions={'d': max(1, dim), 'vertices': len(vertices)},
+        oracle_name='exact_rational_lp',
+    )
+
+
 def run_exact_rational_falsifier(spec: Mapping[str, Any]) -> FalsificationOutcome:
-    """Pure-Python exact Fraction falsifier over vertex-wise adaptive vs affine costs.
+    """Pure-Python exact Fraction falsifier for worst-case ARO vs ADR exactness.
+
+    Supports both:
+      1. Explicit LP formulations (``vertices``, ``c_y``, and ``A_y``/``b``/``B_v`` or
+         ``constraints_per_vertex``), recomputing ``V_ARO`` and ``V_ADR`` independently
+         via exact rational Two-Phase Bland Simplex (``verification.oracles.exact_lp``).
+      2. Pre-evaluated vertex-wise cost vectors (``vertices``, ``adaptive_optima``,
+         ``affine_costs``), evaluating worst-case equality ``V_ADR == V_ARO``.
 
     Zero floating-point tolerance drift: every bound is evaluated using ``fractions.Fraction``.
+    Fails closed (raises ``ValueError``) if ``V_ADR < V_ARO`` (mathematically inconsistent).
+    A positive per-vertex gap at a non-binding vertex does NOT refute worst-case equality.
     """
     if not isinstance(spec, Mapping):
         raise ValueError('falsification spec must be a mapping')
+    if _is_lp_falsification_spec(spec):
+        return _solve_exact_lp_falsification_spec(spec)
+
     vertices = spec.get('vertices')
     adaptive_raw = spec.get('adaptive_optima')
     affine_raw = spec.get('affine_costs')
     if (
         not isinstance(vertices, Sequence)
+        or isinstance(vertices, (str, bytes))
         or not isinstance(adaptive_raw, Sequence)
+        or isinstance(adaptive_raw, (str, bytes))
         or not isinstance(affine_raw, Sequence)
+        or isinstance(affine_raw, (str, bytes))
         or len(vertices) == 0
         or not (len(vertices) == len(adaptive_raw) == len(affine_raw))
     ):
         raise ValueError('exact rational falsifier requires non-empty equal-length vertices, adaptive_optima, affine_costs')
 
-    adaptive = [Fraction(str(x)) for x in adaptive_raw]
-    affine = [Fraction(str(x)) for x in affine_raw]
+    adaptive = [_parse_exact_fraction(x, field='adaptive_optima') for x in adaptive_raw]
+    affine = [_parse_exact_fraction(x, field='affine_costs') for x in affine_raw]
     v_aro = max(adaptive)
     v_adr = max(affine)
     gap = v_adr - v_aro
@@ -903,7 +1189,13 @@ def run_exact_rational_falsifier(spec: Mapping[str, Any]) -> FalsificationOutcom
     instance_id = str(spec.get('instance_id') or 'exact-rational-instance').strip()
     dim = len(vertices[0]) if isinstance(vertices[0], Sequence) and not isinstance(vertices[0], (str, bytes)) else 1
 
-    if gap > 0 or max_vertex_gap > 0:
+    if gap < 0:
+        raise ValueError(
+            f'inconsistent falsification data for {instance_id}: '
+            f'V_ADR={v_adr} < V_ARO={v_aro} (gap={gap})'
+        )
+
+    if gap > 0:
         witness_id = f'CE-{re.sub(r"[^A-Za-z0-9_.-]+", "-", instance_id)}'
         return FalsificationOutcome(
             survived=False,
@@ -926,7 +1218,7 @@ def run_exact_rational_falsifier(spec: Mapping[str, Any]) -> FalsificationOutcom
         exact_rationals={
             'v_aro': str(v_aro),
             'v_adr': str(v_adr),
-            'gap': '0',
+            'gap': str(gap),
             'max_vertex_gap': str(max_vertex_gap),
         },
         minimal_dimensions={'d': max(1, int(dim)), 'vertices': len(vertices)},
@@ -1041,6 +1333,15 @@ def _strip_lean_comments_and_strings(text: str) -> str:
     return ''.join(out)
 
 
+def _extract_lean_source(raw: str) -> str:
+    """Strip optional markdown code fences around synthesized Lean 4 source."""
+    text = raw or ''
+    fence = re.search(r'```(?:lean4?|)\s*\n([\s\S]*?)```', text, re.IGNORECASE)
+    if fence:
+        return fence.group(1)
+    return text
+
+
 def audit_lean_proof_artifacts(
     lean_source: str,
     *,
@@ -1051,6 +1352,8 @@ def audit_lean_proof_artifacts(
     axiom_stderr: str = '',
     axiom_exit_code: int = 0,
     require_measurable_policy: bool = True,
+    target_decl: str = '',
+    require_kernel_receipt: bool = False,
 ) -> LeanAuditResult:
     """Fail-closed Lean 4 source + kernel build + axiom auditor.
 
@@ -1058,12 +1361,14 @@ def audit_lean_proof_artifacts(
       - ``sorry``, ``admit``, ``sorryAx`` in stripped source or kernel diagnostics
       - custom ``axiom`` declarations or any axiom outside ``{propext, Classical.choice, Quot.sound}``
       - non-measurable ``Classical.choose`` / ``Classical.epsilon`` selector gap
-      - nonzero ``lake build`` or ``scripts/verify_lean_axioms.sh`` exit codes
+      - missing ``target_decl`` declaration in source or in synthesized kernel axiom audit
+      - nonzero ``lake build`` / kernel compile or ``scripts/verify_lean_axioms.sh`` exit codes
     """
     violations: list[str] = []
     axioms_observed: set[str] = set()
     clean = _strip_lean_comments_and_strings(lean_source or '')
     src_sha = _sha((lean_source or '').encode('utf-8'))
+    clean_target = target_decl.strip()
 
     if not clean.strip():
         violations.append('empty_lean_source')
@@ -1076,6 +1381,16 @@ def audit_lean_proof_artifacts(
     if require_measurable_policy and _CLASSICAL_CHOOSE_RE.search(clean):
         if not _MEASURABLE_PROOF_RE.search(clean):
             violations.append('non_measurable_classical_choose_gap')
+    if clean_target:
+        short_decl = clean_target.split('.')[-1]
+        if not re.search(
+            rf"\b(?:theorem|lemma)\s+(?:[A-Za-z_][A-Za-z0-9_.']*\.)?{re.escape(short_decl)}(?![A-Za-z0-9_.'])",
+            clean,
+        ):
+            violations.append(f'missing_target_declaration:{clean_target}')
+    elif require_kernel_receipt:
+        if not re.search(r'\b(?:theorem|lemma)\s+[A-Za-z_][A-Za-z0-9_.\']*', clean):
+            violations.append('missing_theorem_declaration')
 
     combined_diag = '\n'.join((build_stdout, build_stderr, axiom_stdout, axiom_stderr))
     if re.search(r"\bsorryAx\b|declaration uses 'sorry'|proof placeholder", combined_diag, re.IGNORECASE):
@@ -1102,6 +1417,26 @@ def audit_lean_proof_artifacts(
         violations.append(f'lake_build_failed:exit={build_exit_code}')
     if axiom_exit_code != 0:
         violations.append(f'verify_lean_axioms_failed:exit={axiom_exit_code}')
+
+    if require_kernel_receipt and build_exit_code == 0:
+        if SYNTHESIZED_COMPILE_MARKER not in build_stdout:
+            violations.append('missing_synthesized_compile_receipt')
+        if axiom_exit_code == 0:
+            synth_block = ''
+            start_idx = axiom_stdout.find(SYNTHESIZED_AUDIT_START)
+            end_idx = axiom_stdout.find(SYNTHESIZED_AUDIT_END)
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                synth_block = axiom_stdout[start_idx + len(SYNTHESIZED_AUDIT_START) : end_idx]
+            ok_match = re.search(rf'{re.escape(SYNTHESIZED_THEOREMS_MARKER)}\s*(\d+)', synth_block)
+            if not ok_match or int(ok_match.group(1)) < 1:
+                violations.append('missing_synthesized_axiom_receipt')
+            if clean_target:
+                target_receipt_re = re.compile(
+                    rf"'{re.escape(clean_target)}'\s+"
+                    r"(?:depends on axioms:\s*\[[^\]]*\]|does not depend on any axioms)"
+                )
+                if not target_receipt_re.search(synth_block):
+                    violations.append(f'missing_target_axiom_receipt:{clean_target}')
 
     ordered_violations = tuple(dict.fromkeys(violations))
     return LeanAuditResult(
@@ -1292,23 +1627,41 @@ def build_autonomous_discovery(
             f'v4 autonomous discovery intake ({norm_mode}); candidate {ctx.state["sha"]}; claim {claim_key}',
         )
 
-    def literature_pin(ctx: Attempt) -> Outcome:
-        if literature_checker is not None:
-            report = dict(_call_with_arity(literature_checker, ctx, claim_key))
+    def _screen_literature_novelty(
+        ctx: Attempt,
+        target_text: str,
+        *,
+        extra_context: str = '',
+        artifact_file: str,
+        artifact_key: str,
+        token_cap: int,
+        use_injected_checker: bool,
+    ) -> tuple[dict[str, Any], Outcome | None]:
+        if use_injected_checker and literature_checker is not None:
+            report = dict(_call_with_arity(literature_checker, ctx, target_text))
         else:
-            report = check_literature_novelty(claim_key, repo_root=repo_root)
-            if report['novel'] and norm_mode == 'live' and adapters is not None:
+            report = check_literature_novelty(target_text, repo_root=repo_root)
+            if report['novel'] and extra_context.strip():
+                combined_report = check_literature_novelty(
+                    f'{target_text} {extra_context}', repo_root=repo_root
+                )
+                if not combined_report['novel']:
+                    report = combined_report
+            if report['novel'] and norm_mode == 'live' and adapters is not None and literature_checker is None:
                 anchor_list = '\n'.join(
                     f"- {a['id']}: {a['citation']} — {a['title']}" for a in MANDATORY_LITERATURE_ANCHORS
                 )
+                assumptions_line = f'ASSUMPTIONS: {extra_context}\n' if extra_context.strip() else ''
                 prompt = (
                     'Perform a grounded literature novelty check for the following research target.\n'
-                    f'TARGET: {claim_key}\n\n'
+                    f'TARGET: {target_text}\n'
+                    f'{assumptions_line}\n'
                     'MANDATORY CLASSIC & MODERN ANCHORS:\n'
                     f'{anchor_list}\n\n'
                     'Output a line starting with `NOVELTY_VERDICT: NOVEL` or '
                     '`NOVELTY_VERDICT: ALREADY_KNOWN` (with `MATCHED_ANCHOR: <id>` if known).'
                 )
+                remaining_tokens = max(0, ctx.spec.tokens - ctx.used['tokens'])
                 resp = ctx.invoke_adapter(
                     adapters.neon,
                     ProviderRequest(
@@ -1319,11 +1672,17 @@ def build_autonomous_discovery(
                         timeout_sec=min(120.0, ctx.spec.timeout_sec),
                     ),
                     cwd=repo_root,
-                    tokens=min(ctx.spec.tokens, 3000),
+                    tokens=min(remaining_tokens, token_cap),
                 )
                 verdict_match = re.search(r'(?im)^\s*NOVELTY_VERDICT\s*:\s*(NOVEL|ALREADY_KNOWN)\s*$', resp.text)
                 if not verdict_match:
-                    return Outcome(Decision.HOLD, 'malformed_literature_novelty_verdict from gemini-4-neon')
+                    clean_partial = sanitize_checkpoint_data(report)
+                    ctx.store.write_file(artifact_file, _encode(clean_partial))
+                    _artifacts(ctx)[artifact_key] = clean_partial
+                    ctx.store.save(ctx.state)
+                    return clean_partial, Outcome(
+                        Decision.HOLD, 'malformed_literature_novelty_verdict from gemini-4-neon'
+                    )
                 verdict_val = verdict_match.group(1).upper()
                 anchor_match = re.search(r'(?im)^\s*MATCHED_ANCHOR\s*:\s*([A-Za-z0-9_.-]+)', resp.text)
                 report['live_verdict'] = verdict_val
@@ -1336,16 +1695,32 @@ def build_autonomous_discovery(
                     report['reason'] = redact_secrets(resp.text.strip()[:300])
 
         clean_report = sanitize_checkpoint_data(report)
-        ctx.store.write_file('literature-pin.json', _encode(clean_report))
-        _artifacts(ctx)['literature_pin'] = clean_report
+        ctx.store.write_file(artifact_file, _encode(clean_report))
+        _artifacts(ctx)[artifact_key] = clean_report
         ctx.store.save(ctx.state)
 
         if not report.get('novel', False):
-            matched = ', '.join(report.get('matched_anchor_ids', [])) or 'prior_literature'
-            return Outcome(
+            matched = (
+                ', '.join(report.get('matched_anchor_ids', []) or report.get('matched_atlas_ids', []))
+                or 'prior_literature'
+            )
+            return clean_report, Outcome(
                 Decision.DESCOPED,
                 f"already_known_literature ({matched}): {report.get('reason', 'known result')}",
             )
+        return clean_report, None
+
+    def literature_pin(ctx: Attempt) -> Outcome:
+        clean_report, blocked = _screen_literature_novelty(
+            ctx,
+            claim_key,
+            artifact_file='literature-pin.json',
+            artifact_key='literature_pin',
+            token_cap=2500,
+            use_injected_checker=True,
+        )
+        if blocked is not None:
+            return blocked
         return Outcome(
             Decision.ADVANCE,
             f"literature_pin novel against {len(MANDATORY_LITERATURE_ANCHORS)} mandatory anchors; "
@@ -1367,7 +1742,8 @@ def build_autonomous_discovery(
                 'Propose ONE non-trivial high-dimensional conjecture candidate (d >= 20, parametric) '
                 'as a strict JSON object with keys: conjecture_id, statement, taxonomy, assumptions, '
                 'dimension_regime, tested_dimension, is_parametric, parameter_quantification, '
-                'structure_class, claims_scalability, lean_target_decl, lean_module.\n\n'
+                'structure_class, claims_scalability, lean_target_decl, lean_module, '
+                'and optional exact LP falsification_spec ({instance_id, vertices, c_y, A_y, b, B_v}).\n\n'
                 f'TARGET: {claim_key}\n\n{priors_xml}\n'
             )
             resp = ctx.invoke_adapter(
@@ -1379,7 +1755,7 @@ def build_autonomous_discovery(
                     timeout_sec=min(120.0, ctx.spec.timeout_sec),
                 ),
                 cwd=repo_root,
-                tokens=min(ctx.spec.tokens, 4000),
+                tokens=min(ctx.spec.tokens, 2500),
                 compactions=min(ctx.spec.compactions, 1),
             )
             parsed = _extract_json_object(resp.text)
@@ -1399,10 +1775,23 @@ def build_autonomous_discovery(
                 claims_scalability=True,
             )
 
-        # 2. Pre-screen against GraveyardMemory, GraveyardBank, and Anti-Toy Gate
+        # 2. Pre-screen against GraveyardMemory, Literature Novelty (anchors + Atlas + Neon),
+        #    GraveyardBank, and Anti-Toy Gate BEFORE spending falsification or proof budget.
         existing_prior = memory.match_prior(candidate.conjecture_id) or memory.match_prior(candidate.statement)
         if existing_prior is not None and existing_prior.get('status') == 'refuted':
             return Outcome(Decision.REFUTED, f"{existing_prior['id']}: {existing_prior['witness']}")
+
+        _, lit_blocked = _screen_literature_novelty(
+            ctx,
+            candidate.statement,
+            extra_context=', '.join(candidate.assumptions),
+            artifact_file='candidate-literature-pin.json',
+            artifact_key='candidate_literature_pin',
+            token_cap=1500,
+            use_injected_checker=False,
+        )
+        if lit_blocked is not None:
+            return lit_blocked
 
         bank = GraveyardBank(repo_root)
         screen = bank.screen_conjecture(
@@ -1429,11 +1818,17 @@ def build_autonomous_discovery(
                 f"anti_toy_gate_rejected ({anti_toy.classification}): {','.join(anti_toy.reasons)}",
             )
 
-        # 3. Adversarial exact-rational / LP falsification BEFORE spending proof budget
+        # 3. Adversarial exact-rational / LP falsification BEFORE spending proof budget.
+        #    Only LP-formulated specs are evaluated directly (solving ARO & ADR via solve_exact_lp);
+        #    unverified LLM-claimed cost arrays without LP matrices are NEVER trusted.
         if adversarial_falsifier is not None:
             falsification = _call_with_arity(adversarial_falsifier, ctx, candidate)
-        elif candidate.falsification_spec and 'vertices' in candidate.falsification_spec:
+        elif _is_lp_falsification_spec(candidate.falsification_spec):
             falsification = run_exact_rational_falsifier(candidate.falsification_spec)
+            if falsification.survived:
+                controls = plugin.run_falsifiers(ctx.run)
+                if controls.get('status') != 'controls_reproduced':
+                    return Outcome(Decision.HOLD, 'ogu_aro_t1_t7_controls_not_reproduced')
         else:
             controls = plugin.run_falsifiers(ctx.run)
             falsification = FalsificationOutcome(
@@ -1493,7 +1888,7 @@ def build_autonomous_discovery(
                         timeout_sec=min(60.0, ctx.spec.timeout_sec),
                     ),
                     cwd=repo_root,
-                    tokens=min(ctx.spec.tokens, 3000),
+                    tokens=min(ctx.spec.tokens, 2500),
                     compactions=min(ctx.spec.compactions, 1),
                 )
                 if re.search(r'(?m)^\s*P[01]\s+[A-Za-z0-9_.-]+\s*:', resp.text):
@@ -1516,12 +1911,18 @@ def build_autonomous_discovery(
             synth = dict(_call_with_arity(lean_synthesizer, ctx, cand_dict, round_num, prior_errors))
             lean_source = str(synth.get('lean_source', ''))
             target = str(synth.get('target', cand_dict.get('lean_module', 'AroProofs.Inventory')))
+            target_decl = str(synth.get('lean_target_decl', cand_dict.get('lean_target_decl', ''))).strip()
         elif norm_mode == 'live' and adapters is not None:
             feedback = '\n'.join(f'- {e}' for e in prior_errors) if prior_errors else 'none (first round)'
+            target = str(cand_dict.get('lean_module', 'AroProofs.Inventory'))
+            target_decl = str(cand_dict.get('lean_target_decl', '')).strip()
+            target_line = f'TARGET DECLARATION: {target_decl}\n' if target_decl else ''
             prompt = (
                 f'Synthesize Lean 4 proof (round {round_num}/{budget.max_rounds_per_stage}). '
-                'Strict rules: ZERO sorry, ZERO admit, ZERO custom axioms, ZERO non-measurable Classical.choose.\n'
+                'Strict rules: ZERO sorry, ZERO admit, ZERO custom axioms, ZERO native_decide, '
+                'ZERO non-measurable Classical.choose.\n'
                 f"CONJECTURE: {cand_dict.get('statement', claim_key)}\n"
+                f'{target_line}'
                 f'PRIOR ROUND ERRORS (COMPACTED):\n{feedback}\n'
             )
             resp = ctx.invoke_adapter(
@@ -1536,16 +1937,19 @@ def build_autonomous_discovery(
                 tokens=min(ctx.spec.tokens, 2000),
                 compactions=min(ctx.spec.compactions, 1),
             )
-            lean_source = resp.text
-            target = str(cand_dict.get('lean_module', 'AroProofs.Inventory'))
+            lean_source = _extract_lean_source(resp.text)
         else:
             raise ValueError('lean_prover_loop requires a live Astra adapter or injected lean_synthesizer')
 
         ctx.store.write_file(f'lean-round-{round_num}.lean', lean_source.encode('utf-8'))
 
         # Static audit runs immediately (fail-closed before wasting kernel time if broken,
-        # while still honoring kernel verification when static checks pass).
-        static_audit = audit_lean_proof_artifacts(lean_source)
+        # while still requiring genuine kernel verification when static checks pass).
+        static_audit = audit_lean_proof_artifacts(
+            lean_source,
+            target_decl=target_decl,
+            require_kernel_receipt=False,
+        )
         if not static_audit.passed:
             rounds_log.append(
                 {
@@ -1553,6 +1957,8 @@ def build_autonomous_discovery(
                     'passed': False,
                     'violations': list(static_audit.violations),
                     'source_sha256': static_audit.source_sha256,
+                    'target': target,
+                    'target_decl': target_decl,
                 }
             )
             ctx.store.save(ctx.state)
@@ -1562,34 +1968,76 @@ def build_autonomous_discovery(
             )
 
         if lean_verifier is not None:
-            ver = dict(_call_with_arity(lean_verifier, ctx, lean_source, target))
+            ver = dict(_call_with_arity(lean_verifier, ctx, lean_source, target, target_decl))
             build_stdout = str(ver.get('build_stdout', ''))
             build_stderr = str(ver.get('build_stderr', ''))
             build_exit = int(ver.get('build_exit_code', 0))
             axiom_stdout = str(ver.get('axiom_stdout', ''))
             axiom_stderr = str(ver.get('axiom_stderr', ''))
             axiom_exit = int(ver.get('axiom_exit_code', 0))
+            require_kernel_receipt = False
         else:
             lean_dir = repo_root / 'verification' / 'lean'
-            elan_lake = Path.home() / '.elan' / 'bin' / 'lake'
-            lake_bin = shutil.which('lake') or (str(elan_lake) if elan_lake.is_file() else 'lake')
+            stage_dir = persistent_path(ctx.store.directory / 'scratch' / f'lean_round_{round_num}')
+            stage_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            mod_name = f'SynthesizedRound{round_num}'
+            staged_file = stage_dir / f'{mod_name}.lean'
+            staged_file.write_text(lean_source, encoding='utf-8')
+            compile_argv = [
+                sys.executable,
+                '-B',
+                '-m',
+                'engine.lean_verifier',
+                'compile',
+                '--lean-dir',
+                str(lean_dir),
+                '--stage-dir',
+                str(stage_dir),
+                '--module-name',
+                mod_name,
+                '--source-file',
+                str(staged_file),
+                '--build-target',
+                target,
+            ]
             try:
-                build_res = ctx.run([lake_bin, 'build', target], cwd=lean_dir)
+                build_res = ctx.run(compile_argv, cwd=repo_root)
                 build_stdout, build_stderr, build_exit = build_res.stdout, build_res.stderr, build_res.returncode
             except subprocess.CalledProcessError as exc:
                 build_stdout = exc.stdout or ''
                 build_stderr = exc.stderr or ''
                 build_exit = exc.returncode
-            try:
-                ax_res = ctx.run(
-                    ['bash', '-c', 'source scripts/verify_lean_axioms.sh && verify_lean_axioms'],
-                    cwd=repo_root,
-                )
-                axiom_stdout, axiom_stderr, axiom_exit = ax_res.stdout, ax_res.stderr, ax_res.returncode
-            except subprocess.CalledProcessError as exc:
-                axiom_stdout = exc.stdout or ''
-                axiom_stderr = exc.stderr or ''
-                axiom_exit = exc.returncode
+
+            if build_exit == 0:
+                audit_argv = [
+                    sys.executable,
+                    '-B',
+                    '-m',
+                    'engine.lean_verifier',
+                    'audit-axioms',
+                    '--lean-dir',
+                    str(lean_dir),
+                    '--stage-dir',
+                    str(stage_dir),
+                    '--module-name',
+                    mod_name,
+                    '--verify-baseline-script',
+                    str(repo_root / 'scripts' / 'verify_lean_axioms.sh'),
+                    '--repo-root',
+                    str(repo_root),
+                ]
+                if target_decl:
+                    audit_argv.extend(['--target-decl', target_decl])
+                try:
+                    ax_res = ctx.run(audit_argv, cwd=repo_root)
+                    axiom_stdout, axiom_stderr, axiom_exit = ax_res.stdout, ax_res.stderr, ax_res.returncode
+                except subprocess.CalledProcessError as exc:
+                    axiom_stdout = exc.stdout or ''
+                    axiom_stderr = exc.stderr or ''
+                    axiom_exit = exc.returncode
+            else:
+                axiom_stdout, axiom_stderr, axiom_exit = '', '', 0
+            require_kernel_receipt = True
 
         full_audit = audit_lean_proof_artifacts(
             lean_source,
@@ -1599,6 +2047,8 @@ def build_autonomous_discovery(
             axiom_stdout=axiom_stdout,
             axiom_stderr=axiom_stderr,
             axiom_exit_code=axiom_exit,
+            target_decl=target_decl,
+            require_kernel_receipt=require_kernel_receipt,
         )
         violations = list(full_audit.violations)
 
@@ -1631,6 +2081,7 @@ def build_autonomous_discovery(
             'axioms_observed': list(full_audit.axioms_observed),
             'source_sha256': full_audit.source_sha256,
             'target': target,
+            'target_decl': target_decl,
         }
         rounds_log.append(round_record)
         ctx.store.save(ctx.state)
@@ -1672,14 +2123,14 @@ def build_autonomous_discovery(
         return Outcome(Decision.ADVANCE, 'study.md sha256=' + _sha(text))
 
     # Resource envelope fitting inside default BudgetSpec() even under a 4-round lean_proof run:
-    #   calls: 1 + 2 + 5 + 2 + 4*4 + 4 + 1 = 31 <= 32
-    #   tokens: 0 + 3000 + 4000 + 3000 + 4*3000 + 6000 + 0 = 28000 <= 32000
+    #   calls: 1 + 2 + 6 + 1 + 4*4 + 4 + 1 = 31 <= 32
+    #   tokens: 0 + 2500 + 4000 + 2500 + 4*3000 + 6000 + 0 = 27000 <= 32000
     #   compactions: 0 + 0 + 1 + 1 + 4*1 + 0 + 0 = 6 <= 6
     default_specs = (
         StageSpec(Stage.INTAKE, timeout_sec=10, calls=1, tokens=0, compactions=0, replay_safe=True),
-        StageSpec(Stage.LITERATURE, timeout_sec=120, calls=2, tokens=3000, compactions=0, replay_safe=True),
-        StageSpec(Stage.FALSIFY, timeout_sec=120, calls=5, tokens=4000, compactions=1, replay_safe=True),
-        StageSpec(Stage.REFINE, timeout_sec=60, calls=2, tokens=3000, compactions=1, replay_safe=True),
+        StageSpec(Stage.LITERATURE, timeout_sec=120, calls=2, tokens=2500, compactions=0, replay_safe=True),
+        StageSpec(Stage.FALSIFY, timeout_sec=120, calls=6, tokens=4000, compactions=1, replay_safe=True),
+        StageSpec(Stage.REFINE, timeout_sec=60, calls=1, tokens=2500, compactions=1, replay_safe=True),
         StageSpec(Stage.PROOF, timeout_sec=120, calls=4, tokens=3000, compactions=1, replay_safe=True),
         StageSpec(Stage.AUDIT, timeout_sec=120, calls=4, tokens=6000, compactions=0, replay_safe=False),
         StageSpec(Stage.GUIDE, timeout_sec=30, calls=1, tokens=0, compactions=0, replay_safe=True),

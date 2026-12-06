@@ -954,7 +954,7 @@ def _make_live_3family_bundle(
             "parameter_quantification": "for all d >= 20, T >= 10",
             "structure_class": "block_zonotope_inventory",
             "claims_scalability": True,
-            "lean_target_decl": LEAN_DECL,
+            "lean_target_decl": "d40_prefix_exact",
             "lean_module": "AroProofs.Inventory",
         }
     )
@@ -1367,3 +1367,620 @@ def test_persistent_path_supports_sandboxed_home_under_tmp_while_rejecting_arbit
     escape_link.symlink_to("/tmp/forbidden")
     with pytest.raises(ValueError, match="never /tmp"):
         persistent_path(escape_link)
+
+
+# ---------------------------------------------------------------------------
+# 8. Rework Regression Suite: Default Lean Kernel Audit, Exact-LP Falsifier,
+#    and Post-Proposal Literature Novelty Screening
+# ---------------------------------------------------------------------------
+
+
+def test_exact_rational_falsifier_worst_case_exact_survives_despite_per_vertex_gap():
+    """Positive per-vertex slack at a non-binding vertex is NOT a worst-case refutation."""
+    res = run_exact_rational_falsifier(
+        {
+            "instance_id": "p",
+            "vertices": [[0], [1]],
+            "adaptive_optima": ["1", "2"],
+            "affine_costs": ["2", "2"],
+        }
+    )
+    assert res.survived is True
+    assert res.witness_id is None
+    assert Fraction(res.exact_rationals["v_aro"]) == Fraction(2)
+    assert Fraction(res.exact_rationals["v_adr"]) == Fraction(2)
+    assert Fraction(res.exact_rationals["gap"]) == Fraction(0)
+    assert Fraction(res.exact_rationals["max_vertex_gap"]) == Fraction(1)
+
+
+@pytest.mark.parametrize(
+    ("adaptive", "affine"),
+    [
+        (["3"], ["2"]),
+        (["1", "3"], ["2", "2"]),
+    ],
+)
+def test_exact_rational_falsifier_rejects_inconsistent_negative_gap_fail_closed(adaptive, affine):
+    """V_ADR < V_ARO is mathematically inconsistent and MUST raise ValueError, never report gap 0."""
+    with pytest.raises(ValueError, match="inconsistent"):
+        run_exact_rational_falsifier(
+            {
+                "instance_id": "bad-inconsistent",
+                "vertices": [[i] for i in range(len(adaptive))],
+                "adaptive_optima": adaptive,
+                "affine_costs": affine,
+            }
+        )
+
+
+def test_exact_rational_falsifier_recomputes_via_exact_lp_solver():
+    """Explicit LP instances MUST be solved by exact rational simplex (ignoring any claimed costs)."""
+    # 1. Exact 1D chord: min y s.t. y >= (1-z)*(-1) + 3*z, y >= 0 on z in {0, 1}.
+    #    V_ARO = max(0, 3) = 3, V_ADR = 3 (exact: y(z) = 3*z or static y = 3).
+    exact_lp = run_exact_rational_falsifier(
+        {
+            "instance_id": "lp-1d-chord",
+            "vertices": [[0], [1]],
+            "c_y": ["1"],
+            # A_y * y <= b + B_v * v:
+            #   -y <= 1 - 4*z  (i.e. y >= -1 + 4*z)
+            #   -y <= 0        (i.e. y >= 0)
+            "A_y": [["-1"], ["-1"]],
+            "b": ["1", "0"],
+            "B_v": [["-4"], ["0"]],
+            # Even if an untrusted LLM attached bogus claimed costs suggesting a refutation,
+            # the exact LP solver MUST recompute from matrices and find gap == 0.
+            "adaptive_optima": ["1", "1"],
+            "affine_costs": ["99", "99"],
+        }
+    )
+    assert exact_lp.survived is True
+    assert Fraction(exact_lp.exact_rationals["v_aro"]) == Fraction(3)
+    assert Fraction(exact_lp.exact_rationals["v_adr"]) == Fraction(3)
+    assert Fraction(exact_lp.exact_rationals["gap"]) == Fraction(0)
+    assert exact_lp.exact_rationals.get("lp_recomputed") == "true"
+
+    # 2. Strict-gap 2D cross-polytope (Chen-Zhang T3, N=2):
+    #    vertices = {(+/-1, 0), (0, +/-1)}, y = (y1, y2, t_obj), min t_obj
+    #    s.t. y1 >= v1, y1 >= -v1, y2 >= v2, y2 >= -v2, t_obj >= y1 + y2.
+    #    At each vertex: adaptive optimum is 1 (V_ARO = 1).
+    #    Any affine rule y1(v) = a1 + b1*v1 + c1*v2 must satisfy:
+    #      y1(1,0) >= 1 and y1(-1,0) >= 1 => a1 >= 1,
+    #      y2(0,1) >= 1 and y2(0,-1) >= 1 => a2 >= 1,
+    #    so avg cost over vertices is >= 2 => V_ADR = 2 > V_ARO = 1 (gap = 1)!
+    gap_lp = run_exact_rational_falsifier(
+        {
+            "instance_id": "lp-cross-polytope-gap",
+            "vertices": [[1, 0], [-1, 0], [0, 1], [0, -1]],
+            "c_y": ["0", "0", "1"],
+            "A_y": [
+                ["-1", "0", "0"],  # -y1 <= -v1
+                ["-1", "0", "0"],  # -y1 <=  v1
+                ["0", "-1", "0"],  # -y2 <= -v2
+                ["0", "-1", "0"],  # -y2 <=  v2
+                ["1", "1", "-1"],  # y1 + y2 - t <= 0
+            ],
+            "b": ["0", "0", "0", "0", "0"],
+            "B_v": [
+                ["-1", "0"],
+                ["1", "0"],
+                ["0", "-1"],
+                ["0", "1"],
+                ["0", "0"],
+            ],
+            # Bogus LLM-claimed costs saying gap=0 MUST be ignored by the LP solver!
+            "adaptive_optima": ["1", "1", "1", "1"],
+            "affine_costs": ["1", "1", "1", "1"],
+        }
+    )
+    assert gap_lp.survived is False
+    assert Fraction(gap_lp.exact_rationals["v_aro"]) == Fraction(1)
+    assert Fraction(gap_lp.exact_rationals["v_adr"]) == Fraction(2)
+    assert Fraction(gap_lp.exact_rationals["gap"]) == Fraction(1)
+    assert gap_lp.exact_rationals.get("lp_recomputed") == "true"
+
+
+def test_falsify_first_descopes_already_known_proposed_conjecture_before_falsification(run_store):
+    """Proposed conjecture statement matching a mandatory anchor MUST descope before falsification/proof."""
+    bg2012_json = json.dumps(
+        {
+            "conjecture_id": "conj-d40-prefix-exact",
+            "statement": (
+                "Affine decision rules are exact on simplex uncertainty sets "
+                "in two-stage adaptive robust linear optimization."
+            ),
+            "taxonomy": "policy_class_exactness",
+            "assumptions": ["simplex_uncertainty", "fixed_recourse"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "lean_target_decl": "d40_prefix_exact",
+            "lean_module": "AroProofs.Inventory",
+        }
+    )
+
+    def pi_propose_bg2012(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        return _fake_capture(bg2012_json, argv=argv)
+
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nOpaque key has no anchor overlap.",
+            "default": "NO FINDINGS",
+        }
+    )
+    bundle = LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=pi_propose_bg2012),
+        neon=NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=gemini_sdk),
+    )
+    falsifier_called = []
+    proof_called = []
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-d40-prefix-exact",
+        mode="live",
+        adapters=bundle,
+        check_git_clean=False,
+        adversarial_falsifier=lambda *a, **kw: falsifier_called.append(True),
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert "bg_2012" in state["history"][-1]["reason"]
+    assert not falsifier_called
+    assert not proof_called
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+    assert (run_store.directory / "candidate-literature-pin.json").is_file()
+
+
+def test_falsify_first_live_neon_descopes_known_proposed_conjecture_before_falsification(run_store):
+    """Even if regex anchors do not trigger, live Neon MUST novelty-screen candidate.statement."""
+    paraphrase_json = json.dumps(
+        {
+            "conjecture_id": "conj-d40-novel-key",
+            "statement": (
+                "Under monotone dominating recourse cones in high dimension d >= 20, "
+                "linear decision policies achieve exact minimax optimality."
+            ),
+            "taxonomy": "policy_class_exactness",
+            "assumptions": ["monotone_recourse", "compact_uncertainty"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "lean_target_decl": "d40_monotone_exact",
+            "lean_module": "AroProofs.Inventory",
+        }
+    )
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "monotone dominating recourse cones": (
+                "NOVELTY_VERDICT: ALREADY_KNOWN\n"
+                "MATCHED_ANCHOR: gtw_2020_2026\n"
+                "Equivalent to Georghiou-Tsoukalas-Wiesemann (2020/2026)."
+            ),
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nOpaque key only.",
+            "default": "NO FINDINGS",
+        }
+    )
+    bundle = LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=lambda *a, **kw: _fake_capture(paraphrase_json)),
+        neon=NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=gemini_sdk),
+    )
+    falsifier_called = []
+    proof_called = []
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-d40-novel-key",
+        mode="live",
+        adapters=bundle,
+        check_git_clean=False,
+        adversarial_falsifier=lambda *a, **kw: falsifier_called.append(True),
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert "gtw_2020_2026" in state["history"][-1]["reason"]
+    assert not falsifier_called
+    assert not proof_called
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+    assert len(gemini_sdk.calls) == 2  # once for claim_key, once for proposed statement
+
+
+def test_audit_lean_proof_artifacts_requires_target_decl_and_kernel_receipt():
+    """Static pass alone is NOT a kernel receipt; target_decl must appear in synthesized axiom stdout."""
+    src = "theorem d40_prefix_exact (n : Nat) : n + 0 = n := Nat.add_zero n\n"
+
+    # Missing target declaration in Lean source -> fails static check
+    wrong_decl = audit_lean_proof_artifacts(src, target_decl="other_theorem")
+    assert wrong_decl.passed is False
+    assert any("missing_target_declaration" in v for v in wrong_decl.violations)
+
+    # Spoof attempt: target_decl appears ONLY in build_stdout (from existing Inventory.lean),
+    # NOT in synthesized axiom_stdout -> MUST fail when require_kernel_receipt=True!
+    spoof = audit_lean_proof_artifacts(
+        src,
+        build_stdout="'d40_prefix_exact' depends on axioms: [propext]\n",
+        build_exit_code=0,
+        axiom_stdout="55/55 named theorems: standard axioms only.\n",
+        axiom_exit_code=0,
+        target_decl="d40_prefix_exact",
+        require_kernel_receipt=True,
+    )
+    assert spoof.passed is False
+    assert any("missing_synthesized_compile_receipt" in v for v in spoof.violations)
+    assert any("missing_target_axiom_receipt" in v for v in spoof.violations)
+
+    # Genuine kernel receipt with both SYNTHESIZED_COMPILE_OK and synthesized axiom line passes
+    genuine = audit_lean_proof_artifacts(
+        src,
+        build_stdout="SYNTHESIZED_COMPILE_OK: SynthesizedRound1\n",
+        build_exit_code=0,
+        axiom_stdout=(
+            "=== SYNTHESIZED_AXIOM_AUDIT_START ===\n"
+            "'d40_prefix_exact' depends on axioms: []\n"
+            "SYNTHESIZED_THEOREMS_OK: 1\n"
+            "=== SYNTHESIZED_AXIOM_AUDIT_END ===\n"
+            "55/55 named theorems: standard axioms only.\n"
+        ),
+        axiom_exit_code=0,
+        target_decl="d40_prefix_exact",
+        require_kernel_receipt=True,
+    )
+    assert genuine.passed is True
+    assert genuine.violations == ()
+
+    # Dotted and primed theorem names without explicit `namespace` also pass static + kernel checks
+    dotted_src = "theorem AroProofs.Discovery.d40_exact' (n : Nat) : n = n := rfl\n"
+    dotted_audit = audit_lean_proof_artifacts(
+        dotted_src,
+        build_stdout="SYNTHESIZED_COMPILE_OK: SynthesizedRound1\n",
+        build_exit_code=0,
+        axiom_stdout=(
+            "=== SYNTHESIZED_AXIOM_AUDIT_START ===\n"
+            "'AroProofs.Discovery.d40_exact'' depends on axioms: []\n"
+            "SYNTHESIZED_THEOREMS_OK: 1\n"
+            "=== SYNTHESIZED_AXIOM_AUDIT_END ===\n"
+        ),
+        axiom_exit_code=0,
+        target_decl="AroProofs.Discovery.d40_exact'",
+        require_kernel_receipt=True,
+    )
+    assert dotted_audit.passed is True
+    assert dotted_audit.violations == ()
+
+
+def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_real_kernel(run_store):
+    """Exercise the REAL production lean_prover_loop path (lean_verifier=None) against Lean 4."""
+    dossier = _write_valid_dossier(run_store.directory / "dossier")
+    conjecture_json = json.dumps(
+        {
+            "conjecture_id": "conj-real-lean-kernel",
+            "statement": "Parametric causal prefix identity holds across all d >= 20, T >= 10.",
+            "taxonomy": "exact_reformulation",
+            "assumptions": ["box_uncertainty", "fixed_recourse"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "lean_target_decl": "AroProofs.Discovery.d40_prefix_exact",
+            "lean_module": "AroProofs.Inventory",
+        }
+    )
+
+    # Round 1: broken theorem `(1:Nat) = 2 := by simp` (no sorry/admit/axiom, passes static scan!)
+    # Round 2: `native_decide` theorem (no sorry/admit/axiom, passes static scan & compile, fails kernel collectAxioms!)
+    # Round 3: genuinely valid Lean 4 proof of `AroProofs.Discovery.d40_prefix_exact`
+    synth_calls = []
+
+    def pi_progressive_proofs(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        joined = " ".join(argv) + " " + stdin
+        if "3-family adversarial panel" in joined or "VENUE_SCORE" in joined:
+            return _fake_capture(_substantive_referee_text("openai", "8.9"), argv=argv)
+        if "Synthesize Lean 4" in joined:
+            synth_calls.append(joined)
+            rnd = len(synth_calls)
+            if rnd == 1:
+                return _fake_capture(
+                    "namespace AroProofs.Discovery\n"
+                    "theorem d40_prefix_exact : (1:Nat) = 2 := by simp\n"
+                    "end AroProofs.Discovery\n",
+                    argv=argv,
+                )
+            if rnd == 2:
+                return _fake_capture(
+                    "namespace AroProofs.Discovery\n"
+                    "theorem d40_prefix_exact : (1:Nat) + 1 = 2 := by native_decide\n"
+                    "end AroProofs.Discovery\n",
+                    argv=argv,
+                )
+            return _fake_capture(
+                "namespace AroProofs.Discovery\n"
+                "theorem d40_prefix_exact (n : Nat) : n + 0 = n := Nat.add_zero n\n"
+                "end AroProofs.Discovery\n",
+                argv=argv,
+            )
+        return _fake_capture(conjecture_json, argv=argv)
+
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nChecked all 7 anchors.",
+            "PARITY_VERDICT": "PARITY_VERDICT: ALIGNED\nQuantifiers aligned.",
+            "VENUE_SCORE": _substantive_referee_text("google", "9.0"),
+            "default": "NO FINDINGS",
+        },
+        pdf_response="NO FINDINGS",
+    )
+    bundle = LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=pi_progressive_proofs),
+        neon=NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=gemini_sdk),
+        opus=OpusArbiterAdapter(api_client=_StubAnthropicSDK(_substantive_referee_text("anthropic", "8.8"))),
+    )
+    l1_digest = hashlib.sha256(f"l1-real-lean:{SHA}".encode()).hexdigest()
+
+    # Notice: lean_verifier is NOT injected (None -> exercises real Lean 4 kernel!)
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-real-lean-kernel",
+        mode="live",
+        adapters=bundle,
+        dossier_dir=dossier,
+        check_git_clean=False,
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
+        l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.READY
+    assert state["ledger"]["rounds"][Stage.PROOF] == 3
+    lean_rounds = state["artifacts"]["lean_rounds"]
+    assert len(lean_rounds) == 3
+    # Round 1 MUST fail with lake_build_failed (broken proof `(1:Nat) = 2 := by simp`)
+    assert lean_rounds[0]["passed"] is False
+    assert any("lake_build_failed" in v for v in lean_rounds[0]["violations"])
+    # Round 2 MUST fail with verify_lean_axioms_failed / disallowed_lean_axiom (`native_decide`)
+    assert lean_rounds[1]["passed"] is False
+    assert any(
+        "verify_lean_axioms_failed" in v or "disallowed_lean_axiom" in v
+        for v in lean_rounds[1]["violations"]
+    )
+    # Round 3 MUST pass genuine kernel compilation + target declaration axiom check
+    assert lean_rounds[2]["passed"] is True
+    assert lean_rounds[2]["target_decl"] == "AroProofs.Discovery.d40_prefix_exact"
+    assert (run_store.directory / "lean-proof-receipt.json").is_file()
+
+
+def test_default_lean_verifier_never_advances_broken_proof_over_all_4_rounds(run_store):
+    """Production live path with persistent broken Lean source MUST stop at Stage.STOP, never AUDIT."""
+    conjecture_json = json.dumps(
+        {
+            "conjecture_id": "conj-broken-1eq2",
+            "statement": "Parametric broken theorem test for all d >= 20, T >= 10.",
+            "taxonomy": "exact_reformulation",
+            "assumptions": ["box_uncertainty"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "lean_target_decl": "d40_prefix_exact",
+            "lean_module": "AroProofs.Inventory",
+        }
+    )
+
+    def pi_always_broken(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        joined = " ".join(argv) + " " + stdin
+        if "Synthesize Lean 4" in joined:
+            return _fake_capture("theorem d40_prefix_exact : (1:Nat) = 2 := by simp\n", argv=argv)
+        return _fake_capture(conjecture_json, argv=argv)
+
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nChecked.",
+            "PARITY_VERDICT": "PARITY_VERDICT: ALIGNED\nAligned.",
+            "default": "NO FINDINGS",
+        }
+    )
+    bundle = LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=pi_always_broken),
+        neon=NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=gemini_sdk),
+    )
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-broken-1eq2",
+        mode="live",
+        adapters=bundle,
+        check_git_clean=False,
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.STOP
+    assert state["ledger"]["rounds"][Stage.PROOF] == 4
+    assert Stage.AUDIT not in state["ledger"]["rounds"]
+    assert all(
+        any("lake_build_failed" in v for v in r["violations"])
+        for r in state["artifacts"]["lean_rounds"]
+    )
+
+
+def test_falsify_first_recomputes_lp_spec_and_never_poisons_graveyard_from_unverified_llm_costs(run_store):
+    """Live falsify_first must recompute LP specs via solve_exact_lp and ignore unverified LLM cost lists."""
+    runtime_graveyard = run_store.directory / "graveyard_runtime.json"
+
+    # Case 1: LLM attaches ONLY unverified cost vectors (with a fake refutation claiming V_ADR > V_ARO)
+    # and NO LP matrices. falsify_first must NOT poison GraveyardMemory from unverified LLM numbers.
+    unverified_spec_json = json.dumps(
+        {
+            "conjecture_id": "conj-unverified-llm-costs",
+            "statement": "Parametric causal recourse bound for all d >= 20, T >= 10.",
+            "taxonomy": "exact_reformulation",
+            "assumptions": ["box_uncertainty"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "falsification_spec": {
+                "instance_id": "unverified-llm-only",
+                "vertices": [[0], [1]],
+                "adaptive_optima": ["1", "2"],
+                "affine_costs": ["2", "2"],
+            },
+        }
+    )
+
+    # Case 2: LLM supplies a real LP-formulated cross-polytope instance (even with bogus optimistic costs).
+    # solve_exact_lp independently computes V_ARO=1 < V_ADR=2 (gap=1) -> genuine REFUTED stored in Graveyard!
+    lp_refuted_json = json.dumps(
+        {
+            "conjecture_id": "conj-lp-recomputed-gap",
+            "statement": "Parametric cross-polytope ADR claim for all d >= 20, T >= 10.",
+            "taxonomy": "policy_class_exactness",
+            "assumptions": ["cross_polytope_uncertainty", "fixed_recourse"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "claims_scalability": True,
+            "falsification_spec": {
+                "instance_id": "cross-polytope-n2",
+                "vertices": [[1, 0], [-1, 0], [0, 1], [0, -1]],
+                "c_y": ["0", "0", "1"],
+                "A_y": [
+                    ["-1", "0", "0"],
+                    ["-1", "0", "0"],
+                    ["0", "-1", "0"],
+                    ["0", "-1", "0"],
+                    ["1", "1", "-1"],
+                ],
+                "b": ["0", "0", "0", "0", "0"],
+                "B_v": [
+                    ["-1", "0"],
+                    ["1", "0"],
+                    ["0", "-1"],
+                    ["0", "1"],
+                    ["0", "0"],
+                ],
+                "adaptive_optima": ["1", "1", "1", "1"],
+                "affine_costs": ["1", "1", "1", "1"],
+            },
+        }
+    )
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nChecked.",
+            "default": "NO FINDINGS",
+        }
+    )
+
+    # Run Case 2 first (fast: refuted in-process by exact LP, zero T1-T7 or proof calls!)
+    s_lp = DurableRunStore("lp-recomputed-refute", run_store.directory.parent)
+    proof_called = []
+    g_lp = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-lp-recomputed-gap",
+        mode="live",
+        adapters=LiveAdapterBundle(
+            astra=PiAstraAdapter(command_runner=lambda *a, **kw: _fake_capture(lp_refuted_json)),
+            neon=NeonAdapter(backend="gemini_api", api_client=gemini_sdk),
+        ),
+        runtime_graveyard_path=runtime_graveyard,
+        check_git_clean=False,
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    st_lp = g_lp.execute(s_lp, SHA)
+    assert st_lp["stage"] == Stage.REFUTED
+    assert not proof_called
+    assert Stage.PROOF not in st_lp["ledger"]["rounds"]
+    ce = st_lp["artifacts"]["counterexample"]
+    assert ce["instance"]["lp_recomputed"] == "true"
+    assert Fraction(ce["instance"]["v_aro"]) == Fraction(1)
+    assert Fraction(ce["instance"]["v_adr"]) == Fraction(2)
+    assert Fraction(ce["instance"]["gap"]) == Fraction(1)
+
+    # Run Case 1: unverified LLM cost vectors (with vertices=[[0],[1]], adaptive=['1','2'], affine=['2','2'])
+    # must NOT refute or poison GraveyardMemory.
+    g_unv = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-unverified-llm-costs",
+        mode="live",
+        adapters=LiveAdapterBundle(
+            astra=PiAstraAdapter(command_runner=lambda *a, **kw: _fake_capture(unverified_spec_json)),
+            neon=NeonAdapter(backend="gemini_api", api_client=gemini_sdk),
+        ),
+        runtime_graveyard_path=run_store.directory / "graveyard_case1.json",
+        check_git_clean=False,
+        lean_synthesizer=lambda _c, _cand, _r, _e: {
+            "lean_source": "theorem bad : True := by sorry\n",
+            "target": "AroProofs.Inventory",
+        },
+    )
+    st_unv = g_unv.execute(run_store, SHA)
+    # Must survive falsify_first (via T1-T7 controls) and reach PROOF (not falsely REFUTED!)
+    assert st_unv["stage"] != Stage.REFUTED
+    assert Stage.PROOF in st_unv["ledger"]["rounds"]
+    assert not (run_store.directory / "graveyard_case1.json").exists()
+
+
+def test_exact_rational_falsifier_lp_infeasible_adr_with_feasible_aro_refutes():
+    """If adaptive LP is optimal at every vertex while full-matrix ADR LP is infeasible, V_ADR = +inf > V_ARO."""
+    # Vertices in 1D: {-1, 0, 1}. Require y = v^2 (exact equality via y <= v^2 and -y <= -v^2).
+    # Adaptive: feasible at every vertex (y=1 at +/-1, y=0 at 0), V_ARO = 1.
+    # Affine y(v) = a + b*v: a-b=1, a=0, a+b=1 -> impossible (infeasible ADR)!
+    res = run_exact_rational_falsifier(
+        {
+            "instance_id": "nonaffine-equality-infeasible-adr",
+            "vertices": [[-1], [0], [1]],
+            "c_y": ["1"],
+            "constraints_per_vertex": [
+                [[["1"], "1"], [["-1"], "-1"]],  # y == 1 at v = -1
+                [[["1"], "0"], [["-1"], "0"]],   # y == 0 at v =  0
+                [[["1"], "1"], [["-1"], "-1"]],  # y == 1 at v =  1
+            ],
+        }
+    )
+    assert res.survived is False
+    assert res.exact_rationals["v_aro"] == "1"
+    assert res.exact_rationals["v_adr"] == "infeasible"
+    assert res.exact_rationals["gap"] == "inf"
+    assert res.exact_rationals["lp_recomputed"] == "true"
+
+
+def test_falsify_first_descopes_already_lean_proved_atlas_statement(run_store):
+    """Proposed conjecture duplicating an Atlas lean_proved statement MUST descope before falsification."""
+    atlas_stmt = (
+        "Linear system x_{t+1} = A x_t + B u_t + E w_t on horizon T = r + q with box controls "
+        "u_t in [umin, umax] and box disturbances w_t in [-rho, rho]^p; single exact state "
+        "measurement at closure time r."
+    )
+    falsify_called = []
+    proof_called = []
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-atlas-duplicate-probe",
+        mode="offline",
+        check_git_clean=False,
+        conjecture_proposer=lambda _c, _p, _l: ConjectureCandidate(
+            conjecture_id="conj-atlas-duplicate-probe",
+            statement=atlas_stmt,
+            taxonomy="exact_reformulation",
+            assumptions=("box_uncertainty",),
+            tested_dimension=40,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20",
+            claims_scalability=True,
+        ),
+        adversarial_falsifier=lambda *a, **kw: falsify_called.append(True),
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert "def-ogu-system" in state["history"][-1]["reason"]
+    assert not falsify_called
+    assert not proof_called
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+
+
+
