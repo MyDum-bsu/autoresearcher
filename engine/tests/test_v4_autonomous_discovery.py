@@ -63,6 +63,7 @@ from engine.workflow_graph import (
     build_autonomous_discovery,
     check_literature_novelty,
     main as workflow_main,
+    persistent_path,
     run_exact_rational_falsifier,
 )
 
@@ -1337,3 +1338,32 @@ def test_global_compaction_cap_of_six_halts_lean_prover_loop_before_exceeding(ru
     assert state["history"][-1]["reason"] == "compactions"
     assert state["ledger"]["compactions"] == 6
     assert rounds_run == [1, 2]
+
+
+def test_persistent_path_supports_sandboxed_home_under_tmp_while_rejecting_arbitrary_tmp(
+    monkeypatch, tmp_path
+):
+    sandbox_home = tmp_path / "l1-sandbox-home"
+    sandbox_state = sandbox_home / ".local" / "state" / "autoresearcher"
+    sandbox_runs = sandbox_state / "runs"
+    sandbox_runs.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(sandbox_home))
+
+    # Sandboxed ~/.local/state/autoresearcher under tmp_path is accepted cleanly
+    store = DurableRunStore("sandbox-run", sandbox_runs)
+    assert store.directory == (sandbox_runs / "sandbox-run").resolve()
+    assert persistent_path(sandbox_state / "tmp") == (sandbox_state / "tmp").resolve()
+
+    # Arbitrary /tmp paths outside ~/.local/state/autoresearcher and REPO remain rejected fail-closed
+    with pytest.raises(ValueError, match="never /tmp"):
+        persistent_path(Path("/tmp/forbidden"))
+    with pytest.raises(ValueError, match="never /tmp"):
+        DurableRunStore("no-write", Path("/tmp/forbidden"))
+    with pytest.raises(ValueError, match="never /tmp"):
+        persistent_path(sandbox_home / "unrelated")
+
+    # Symlink inside sandboxed state escaping to /tmp/forbidden MUST still be rejected
+    escape_link = sandbox_state / "escape_link"
+    escape_link.symlink_to("/tmp/forbidden")
+    with pytest.raises(ValueError, match="never /tmp"):
+        persistent_path(escape_link)

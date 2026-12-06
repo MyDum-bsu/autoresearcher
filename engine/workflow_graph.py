@@ -237,10 +237,20 @@ class StageSpec:
 
 
 def persistent_path(path: Path) -> Path:
-    path = path.expanduser().resolve()
-    if path.is_relative_to('/tmp') or not any(path.is_relative_to(p.resolve()) for p in (STATE, REPO)):
+    resolved = path.expanduser().resolve()
+    tmp_root = Path('/tmp').resolve()
+    allowed_roots = tuple(
+        root
+        for root in {
+            STATE.resolve(),
+            (Path.home() / '.local/state/autoresearcher').resolve(),
+            REPO.resolve(),
+        }
+        if root != tmp_root
+    )
+    if not any(resolved.is_relative_to(root) for root in allowed_roots):
         raise ValueError('state must be under the repository or ~/.local/state/autoresearcher, never /tmp')
-    return path
+    return resolved
 
 
 def _sha(data: bytes) -> str:
