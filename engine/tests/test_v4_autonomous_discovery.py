@@ -1,0 +1,1339 @@
+"""Offline TDD unit & integration suite for AR4-02 live autonomous discovery engine.
+
+Tests cover:
+  - Modular live provider runners (Astra via pi, Neon via agy/Gemini API, Opus 3-family-only arbiter)
+  - Process-group isolation, wall-clock timeouts, output byte ceilings, zero secret leakage
+  - Explicit fail-closed ban on deprecated gemini-4-carbon and zcode
+  - literature_pin novelty screening against the 7 mandatory classic/modern anchors
+  - conjecture_propose + falsify_first exact-rational/LP falsification and GraveyardMemory persistence
+  - Bounded lean_prover_loop (<=4 rounds/stage, <=6 compactions/run) with fail-closed axiom/choose checks
+  - cross_family_audit bridge to engine/referee_panel.py live_3family + authenticated AuditReceipt
+  - Crash/resume durability, single-writer flock, prepaid budget ledger, and replay/live CLI modes
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import tempfile
+import time
+from fractions import Fraction
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+
+from engine.dossier_builder import _minimal_pdf_bytes
+from engine.graveyard_memory import GraveyardMemory
+from engine.live_adapters import (
+    DEFAULT_MAX_OUTPUT_BYTES,
+    MODEL_ANTHROPIC_OPUS,
+    MODEL_GOOGLE_NEON,
+    MODEL_OPENAI_ASTRA,
+    AdapterOutputLimitError,
+    AdapterPolicyError,
+    AdapterTimeoutError,
+    AdapterUnavailableError,
+    BannedModelError,
+    LiveAdapterBundle,
+    NeonAdapter,
+    OpusArbiterAdapter,
+    PiAstraAdapter,
+    ProviderRequest,
+    SubprocessCapture,
+    redact_secrets,
+    run_isolated_subprocess,
+    sanitize_argv_for_log,
+    sanitize_checkpoint_data,
+    validate_live_model_policy,
+)
+from engine.workflow_graph import (
+    MANDATORY_LITERATURE_ANCHORS,
+    REPO,
+    STATE,
+    AuditReceipt,
+    BudgetSpec,
+    ConjectureCandidate,
+    DurableRunStore,
+    FalsificationOutcome,
+    Stage,
+    StageSpec,
+    audit_lean_proof_artifacts,
+    build_autonomous_discovery,
+    check_literature_novelty,
+    main as workflow_main,
+    run_exact_rational_falsifier,
+)
+
+SHA = "cd" * 20
+LEAN_DECL = "AroProofs.Aroform.one_d_exactness"
+CORPUS_PDF = "corpus/02_BenTal_Goryashko_etal_2004.pdf"
+
+
+@pytest.fixture
+def run_store():
+    root = STATE / "tmp"
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ar402-test-", dir=root) as work:
+        yield DurableRunStore("ar402-discovery", Path(work))
+
+
+def _write_valid_dossier(dossier_dir: Path) -> Path:
+    dossier_dir.mkdir(parents=True, exist_ok=True)
+    taxonomy = [
+        "exact_reformulation",
+        "policy_class_exactness",
+        "ldr_sparsity",
+        "feasibility_and_stability",
+    ]
+    (dossier_dir / "taxonomy.json").write_text(json.dumps({"taxonomy": taxonomy}), encoding="utf-8")
+    (dossier_dir / "01_positive_theory.md").write_text(
+        f"# Theory\n\nGrounded evidence lean:{LEAN_DECL}; see \\cite{{bn99}} and {CORPUS_PDF}.\n",
+        encoding="utf-8",
+    )
+    claim = {
+        "kind": "positive_theorem",
+        "taxonomy": "exact_reformulation",
+        "is_parametric": True,
+        "parameter_quantification": "for all d >= 20, T >= 10",
+        "tested_dimension": 40,
+        "claims_scalability": True,
+        "approximate": True,
+        "certificate": {"lower_bound": 0, "upper_bound": 0, "tolerance": 0},
+    }
+    (dossier_dir / "anti_toy_claims.json").write_text(
+        json.dumps({"claims": [claim]}), encoding="utf-8"
+    )
+    cert = {
+        "lower_bound": "0",
+        "upper_bound": "0",
+        "policy_value": "0",
+        "tolerance": "0",
+        "taxonomy": "exact_reformulation",
+        "lower_method": "exact_lp",
+        "upper_method": "replay",
+    }
+    (dossier_dir / "certificates.json").write_text(
+        json.dumps({"certificates": [cert]}), encoding="utf-8"
+    )
+    inv = {
+        "hypotheses": [
+            {
+                "id": "H-DISC-1",
+                "assumptions": ["box_uncertainty"],
+                "status": "proved",
+                "evidence": f"lean:{LEAN_DECL}",
+            }
+        ]
+    }
+    (dossier_dir / "theorem_inventory.json").write_text(json.dumps(inv), encoding="utf-8")
+    rows = [
+        {
+            "hypothesis_id": "H-DISC-1",
+            "dropped_assumption": "box_uncertainty",
+            "outcome": "witness",
+            "witness_id": "D1",
+        }
+    ]
+    (dossier_dir / "02_assumption_necessity.json").write_text(json.dumps(rows), encoding="utf-8")
+    (dossier_dir / "fig_phase_map.pdf").write_bytes(_minimal_pdf_bytes())
+    return dossier_dir
+
+
+def _substantive_referee_text(family: str, score: str = "8.8", extra: str = "") -> str:
+    body = (
+        f"Independent {family} adversarial formalist and SIAM editorial assessment: "
+        "every theorem claim in the dossier is anchored to verified Lean 4 declarations with zero "
+        "custom axioms and zero sorry placeholders, the two-sided bounds match exact rational "
+        "certificates across d >= 20, and assumption-necessity ablations supply reproducible witnesses."
+    )
+    assert len(body) >= 200
+    parts = [f"VENUE_SCORE: {score}/10", body]
+    if extra:
+        parts.append(extra)
+    return "\n".join(parts)
+
+
+def _fake_capture(stdout: str, *, returncode: int = 0, stderr: str = "", argv=("stub",)) -> SubprocessCapture:
+    out_b = stdout.encode("utf-8")
+    err_b = stderr.encode("utf-8")
+    return SubprocessCapture(
+        argv=tuple(argv),
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+        stdout_sha256=hashlib.sha256(out_b).hexdigest(),
+        stderr_sha256=hashlib.sha256(err_b).hexdigest(),
+        elapsed_sec=0.01,
+        output_bytes=len(out_b) + len(err_b),
+    )
+
+
+class _StubGeminiSDK:
+    def __init__(self, responses: dict[str, str], pdf_response: str = "NO FINDINGS") -> None:
+        self.responses = responses
+        self.pdf_response = pdf_response
+        self.calls: list[dict] = []
+        self.models = self
+
+    def generate_content(self, *, model: str, contents, config: dict):
+        self.calls.append({"model": model, "contents": contents, "config": config})
+        if isinstance(contents, list):
+            return type("Resp", (), {"text": self.pdf_response})()
+        text_prompt = str(contents)
+        for marker, reply in self.responses.items():
+            if marker in text_prompt:
+                return type("Resp", (), {"text": reply})()
+        return type("Resp", (), {"text": self.responses.get("default", "NO FINDINGS")})()
+
+
+class _StubAnthropicSDK:
+    def __init__(self, text_response: str) -> None:
+        self.text_response = text_response
+        self.calls: list[dict] = []
+        self.messages = self
+
+    def create(self, *, model: str, max_tokens: int, messages: list, timeout: float | None = None):
+        self.calls.append(
+            {"model": model, "max_tokens": max_tokens, "messages": messages, "timeout": timeout}
+        )
+        block = type("Block", (), {"text": self.text_response})()
+        return type("Resp", (), {"content": [block]})()
+
+
+# ---------------------------------------------------------------------------
+# 1. Live Provider Adapter Policy, Isolation, Limits & Secret Hygiene Tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "banned_model",
+    ["gemini-4-carbon", "GEMINI-4-CARBON", "google/gemini-4-carbon", "zcode", "zcode/pro"],
+)
+def test_carbon_and_zcode_ban_enforced_fail_closed(banned_model):
+    with pytest.raises(BannedModelError):
+        validate_live_model_policy(
+            provider="google",
+            model=banned_model,
+            reasoning_level="high",
+            role="literature_novelty_check",
+        )
+    with pytest.raises(BannedModelError):
+        PiAstraAdapter(model=banned_model)
+    with pytest.raises(BannedModelError):
+        NeonAdapter(model=banned_model, backend="agy")
+    with pytest.raises(BannedModelError):
+        OpusArbiterAdapter(model=banned_model)
+
+
+def test_cross_provider_spoofing_and_invalid_reasoning_levels_rejected():
+    with pytest.raises(AdapterPolicyError):
+        validate_live_model_policy(
+            provider="openai",
+            model="google/gemini-4-neon",
+            reasoning_level="high",
+            role="conjecture_propose",
+        )
+    with pytest.raises(AdapterPolicyError):
+        PiAstraAdapter(reasoning_level="medium")
+    with pytest.raises(AdapterPolicyError):
+        NeonAdapter(reasoning_level="low", backend="agy")
+    with pytest.raises(AdapterPolicyError):
+        OpusArbiterAdapter(reasoning_level="xhigh")
+
+
+def test_opus_arbiter_strictly_restricted_to_live_3family_referee():
+    sdk = _StubAnthropicSDK(_substantive_referee_text("anthropic"))
+    opus = OpusArbiterAdapter(api_client=sdk)
+
+    # Disallowed roles MUST fail closed before any transport call
+    for bad_role in (
+        "conjecture_propose",
+        "lean_proof_synthesis",
+        "benchmark_synthesis",
+        "literature_novelty_check",
+        "formalist_audit",
+    ):
+        with pytest.raises(AdapterPolicyError):
+            opus.invoke(
+                ProviderRequest(role=bad_role, prompt="hello", third_family_referee=True)
+            )
+
+    # Even with referee_panel role, missing third_family_referee=True MUST fail closed
+    with pytest.raises(AdapterPolicyError):
+        opus.invoke(
+            ProviderRequest(
+                role="live_3family_referee", prompt="audit dossier", third_family_referee=False
+            )
+        )
+    assert sdk.calls == []
+
+    # Allowed strictly as 3rd-family referee/arbiter
+    resp = opus.invoke(
+        ProviderRequest(
+            role="live_3family_referee", prompt="audit dossier", third_family_referee=True
+        )
+    )
+    assert resp.family == "anthropic"
+    assert resp.model == MODEL_ANTHROPIC_OPUS
+    assert resp.reasoning_level == "high"
+    assert len(sdk.calls) == 1
+
+
+def test_pi_astra_adapter_invokes_pi_cli_with_expected_flags():
+    recorded: list[dict] = []
+
+    def runner(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        recorded.append(
+            {
+                "argv": list(argv),
+                "cwd": cwd,
+                "timeout_sec": timeout_sec,
+                "max_output_bytes": max_output_bytes,
+            }
+        )
+        return _fake_capture('{"conjecture_id": "conj-d40-sparse"}', argv=argv)
+
+    astra = PiAstraAdapter(command_runner=runner, pi_bin="pi")
+    resp = astra.propose_conjecture("Propose high-dim sparse ADR theorem for d >= 20.")
+    assert resp.provider == "openai"
+    assert resp.family == "openai"
+    assert resp.model == MODEL_OPENAI_ASTRA
+    assert resp.reasoning_level == "high"
+    assert resp.transport == "pi_cli"
+    assert len(recorded) == 1
+    argv = recorded[0]["argv"]
+    assert argv[0] == "pi"
+    assert "--print" in argv
+    assert "--no-session" in argv
+    assert "--no-tools" in argv
+    assert "--provider" in argv and "openai" in argv
+    assert "--model" in argv and MODEL_OPENAI_ASTRA in argv
+    assert "--thinking" in argv and "high" in argv
+    record = resp.to_checkpoint_record()
+    assert record["model"] == MODEL_OPENAI_ASTRA
+    assert record["family"] == "openai"
+    assert len(record["stdout_sha256"]) == 64
+
+    # Also verify synthesize_lean_proof & synthesize_benchmark roles work cleanly
+    resp_lean = astra.synthesize_lean_proof("Synthesize Lean 4 theorem")
+    resp_bench = astra.synthesize_benchmark("Synthesize d=40 benchmark")
+    assert resp_lean.role == "lean_proof_synthesis"
+    assert resp_bench.role == "benchmark_synthesis"
+
+
+def test_neon_adapter_agy_and_gemini_api_backends_and_grounded_search(monkeypatch):
+    agy_calls: list[list[str]] = []
+
+    def agy_runner(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        agy_calls.append(list(argv))
+        return _fake_capture("NOVELTY_VERDICT: NOVEL\nChecked all 7 anchors.", argv=argv)
+
+    neon_agy = NeonAdapter(backend="agy", reasoning_level="xhigh", command_runner=agy_runner)
+    r_agy = neon_agy.check_literature_novelty("Check novelty", grounded_search=True)
+    assert r_agy.family == "google"
+    assert r_agy.model == MODEL_GOOGLE_NEON
+    assert r_agy.reasoning_level == "xhigh"
+    assert r_agy.transport == "agy_cli"
+    assert agy_calls[0][0] == "agy"
+    assert "--model" in agy_calls[0] and MODEL_GOOGLE_NEON in agy_calls[0]
+    assert "--effort" in agy_calls[0] and "xhigh" in agy_calls[0]
+
+    sdk = _StubGeminiSDK(
+        {
+            "novelty": "NOVELTY_VERDICT: NOVEL\nGrounded search confirms no prior proof.",
+            "formalist": "NO FINDINGS",
+            "parity": "PARITY_VERDICT: ALIGNED\nLean and LaTeX quantifiers match.",
+        }
+    )
+    neon_api = NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=sdk)
+    r_lit = neon_api.check_literature_novelty("Check novelty against anchors", grounded_search=True)
+    assert r_lit.grounded_search is True
+    assert sdk.calls[0]["config"].get("tools") == [{"google_search": {}}]
+    assert sdk.calls[0]["config"]["thinking_config"] == {"thinking_level": "high"}
+
+    r_form = neon_api.run_formalist_audit("Hostile formalist review")
+    r_par = neon_api.verify_lean_latex_parity("Check Lean vs LaTeX parity")
+    assert r_form.role == "formalist_audit"
+    assert r_par.role == "lean_latex_parity"
+
+    # Fail-closed when GEMINI_API_KEY is missing and no injected client is supplied
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    neon_unconfigured = NeonAdapter(backend="gemini_api")
+    with pytest.raises(AdapterUnavailableError):
+        neon_unconfigured.check_literature_novelty("Should fail closed")
+
+
+def test_isolated_subprocess_process_group_timeout_and_output_ceiling(run_store):
+    scratch = run_store.directory / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    marker = run_store.directory / "escaped_child"
+    fork_code = (
+        "import os, sys, time; print('ready', flush=True); pid = os.fork(); "
+        "time.sleep(0.35 if not pid else 20); open(sys.argv[1], 'w').close()"
+    )
+    start = time.monotonic()
+    with pytest.raises(AdapterTimeoutError) as err:
+        run_isolated_subprocess(
+            [sys.executable, "-c", fork_code, str(marker)],
+            cwd=REPO,
+            timeout_sec=0.18,
+            max_output_bytes=65536,
+            scratch=scratch,
+        )
+    assert time.monotonic() - start < 1.5
+    assert err.value.stdout_sha256 == hashlib.sha256(b"ready\n").hexdigest()
+    time.sleep(0.35)
+    assert not marker.exists()
+
+    # Output byte ceiling kills noisy child immediately
+    noisy_code = "import sys; sys.stdout.write('A' * 65536); sys.stdout.flush()"
+    with pytest.raises(AdapterOutputLimitError):
+        run_isolated_subprocess(
+            [sys.executable, "-c", noisy_code],
+            cwd=REPO,
+            timeout_sec=5.0,
+            max_output_bytes=1024,
+            scratch=scratch,
+        )
+
+    # Edge-case validation on boundaries and booleans
+    with pytest.raises(ValueError):
+        run_isolated_subprocess([], cwd=REPO, timeout_sec=1.0)
+    with pytest.raises(ValueError):
+        run_isolated_subprocess(["true"], cwd=REPO, timeout_sec=0.0)
+    with pytest.raises(ValueError):
+        run_isolated_subprocess(["true"], cwd=REPO, timeout_sec=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        run_isolated_subprocess(
+            ["true"], cwd=REPO, timeout_sec=1.0, max_output_bytes=DEFAULT_MAX_OUTPUT_BYTES + 1
+        )
+    with pytest.raises(ValueError):
+        run_isolated_subprocess(["true"], cwd=REPO, timeout_sec=1.0, max_output_bytes=0)
+
+
+def test_zero_secret_leakage_in_logs_and_checkpoints(monkeypatch, run_store):
+    # Construct synthetic secret strings via concatenation so repo hygiene rules never flag them.
+    fake_openai = "s" + "k-proj-" + "TestSecretOpenAI1234567890"
+    fake_gemini = "AI" + "za" + "SyTestSecretGeminiKey012345678901234"
+    fake_bearer = "tok_" + "SuperSecretBearerValue987654321"
+    monkeypatch.setenv("OPENAI_API_KEY", fake_openai)
+    monkeypatch.setenv("GEMINI_API_KEY", fake_gemini)
+
+    scrubbed = redact_secrets(
+        f"Authorization: Bearer {fake_bearer} key={fake_openai} g={fake_gemini}"
+    )
+    assert fake_openai not in scrubbed
+    assert fake_gemini not in scrubbed
+    assert fake_bearer not in scrubbed
+
+    safe_argv = sanitize_argv_for_log(
+        ["pi", "--api-key", fake_openai, f"--token={fake_bearer}", "prompt"]
+    )
+    joined = " ".join(safe_argv)
+    assert fake_openai not in joined
+    assert fake_bearer not in joined
+
+    clean_obj = sanitize_checkpoint_data(
+        {
+            "api_key": fake_openai,
+            "nested": {"auth_token": fake_bearer, "msg": f"leaked {fake_gemini}"},
+            "tokens": 1200,
+            "stdout_sha256": "a" * 64,
+        }
+    )
+    dumped = json.dumps(clean_obj)
+    assert fake_openai not in dumped
+    assert fake_gemini not in dumped
+    assert fake_bearer not in dumped
+    assert clean_obj["tokens"] == 1200
+    assert clean_obj["stdout_sha256"] == "a" * 64
+
+    # Even if a failing stage raises an exception containing a secret, checkpoint.json must scrub it
+    def leaky_literature(_ctx):
+        raise RuntimeError(f"upstream error with {fake_openai} and {fake_gemini}")
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="secret-hygiene-probe",
+        mode="offline",
+        check_git_clean=False,
+        literature_checker=leaky_literature,
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.LITERATURE
+    raw_checkpoint = run_store.path.read_text(encoding="utf-8")
+    assert fake_openai not in raw_checkpoint
+    assert fake_gemini not in raw_checkpoint
+
+
+# ---------------------------------------------------------------------------
+# 2. Literature Pin Stage & Mandatory Classic/Modern Anchors
+# ---------------------------------------------------------------------------
+
+
+def test_mandatory_literature_anchors_cover_all_seven_required_references():
+    anchor_text = " ".join(
+        f"{a['citation']} {a['title']} {a['year']}" for a in MANDATORY_LITERATURE_ANCHORS
+    ).lower()
+    for required in (
+        "ben-tal",
+        "2006",
+        "goulart",
+        "kerrigan",
+        "maciejowski",
+        "bertsimas",
+        "goyal",
+        "2012",
+        "iancu",
+        "sharma",
+        "sviridenko",
+        "2013",
+        "georghiou",
+        "wiesemann",
+        "kuhn",
+        "2015",
+        "tsoukalas",
+        "2020",
+        "2026",
+        "thoma",
+        "walther",
+        "schiffer",
+        "2024",
+    ):
+        assert required in anchor_text, f"missing required anchor token {required!r}"
+    assert len(MANDATORY_LITERATURE_ANCHORS) >= 7
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "expected_anchor_id"),
+    [
+        (
+            "Affine disturbance feedback policies are equivalent to affine state feedback policies via Q-parameterization under convex constraints.",
+            "gkm_2006",
+        ),
+        (
+            "Affine decision rules are exact on simplex uncertainty sets in two-stage adaptive robust linear optimization.",
+            "bg_2012",
+        ),
+        (
+            "Supermodularity and lattice structure guarantee optimality of affine policies in dynamic robust optimization over box uncertainty.",
+            "iss_2013",
+        ),
+    ],
+)
+def test_literature_pin_rejects_already_known_results_early_as_descoped(
+    run_store, claim_text, expected_anchor_id
+):
+    report = check_literature_novelty(claim_text)
+    assert report["novel"] is False
+    assert expected_anchor_id in report["matched_anchor_ids"]
+
+    falsify_called = []
+    proof_called = []
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key=claim_text,
+        mode="offline",
+        check_git_clean=False,
+        conjecture_proposer=lambda *a, **kw: falsify_called.append(True),
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert expected_anchor_id in state["history"][-1]["reason"]
+    assert not falsify_called
+    assert not proof_called
+    assert Stage.FALSIFY not in state["ledger"]["rounds"]
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+
+
+def test_literature_pin_live_neon_already_known_descopes_early(run_store):
+    sdk = _StubGeminiSDK(
+        {
+            "novelty": (
+                "NOVELTY_VERDICT: ALREADY_KNOWN\n"
+                "MATCHED_ANCHOR: gtw_2020_2026\n"
+                "Already proved in Georghiou-Tsoukalas-Wiesemann (2020/2026) under conditions F,A,D,B."
+            )
+        }
+    )
+    bundle = LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=lambda *a, **kw: _fake_capture("{}")),
+        neon=NeonAdapter(backend="gemini_api", api_client=sdk),
+    )
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-receding-horizon-dro-conic-duality",
+        mode="live",
+        adapters=bundle,
+        check_git_clean=False,
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert "already_known" in state["history"][-1]["reason"].lower()
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+    assert sdk.calls[0]["config"].get("tools") == [{"google_search": {}}]
+
+
+# ---------------------------------------------------------------------------
+# 3. Conjecture Propose + Falsify-First + GraveyardMemory Persistence
+# ---------------------------------------------------------------------------
+
+
+def test_exact_rational_falsifier_distinguishes_refuted_and_exact_instances():
+    # Strict ADR > ARO gap instance (exact Fraction, zero float error)
+    refuted = run_exact_rational_falsifier(
+        {
+            "instance_id": "shear-gap-probe",
+            "vertices": [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+            "adaptive_optima": ["5", "5", "5", "5"],
+            "affine_costs": ["6", "6", "6", "6"],
+        }
+    )
+    assert refuted.survived is False
+    assert Fraction(refuted.exact_rationals["gap"]) == Fraction(1)
+
+    # Zero-gap exact instance
+    exact = run_exact_rational_falsifier(
+        {
+            "instance_id": "simplex-exact-probe",
+            "vertices": [[0, 0], [1, 0], [0, 1]],
+            "adaptive_optima": ["3", "4", "5"],
+            "affine_costs": ["3", "4", "5"],
+        }
+    )
+    assert exact.survived is True
+    assert Fraction(exact.exact_rationals["gap"]) == Fraction(0)
+
+
+def test_early_falsification_persists_into_graveyard_and_spends_zero_proof_budget(run_store):
+    runtime_graveyard = run_store.directory / "graveyard_runtime.json"
+    proof_invoked = []
+
+    def propose(_ctx, priors_xml, _lit):
+        assert "<refuted_priors>" in priors_xml
+        return ConjectureCandidate(
+            conjecture_id="conj-highdim-lag1-buffer",
+            statement=(
+                "One-lag sparse feedback policies attain the dense terminal-buffer cost "
+                "on coupled inventory polytopes for all d >= 20."
+            ),
+            taxonomy="ldr_sparsity",
+            assumptions=("coupled_budget_polytope", "nonnegative_holding"),
+            dimension_regime="d >= 20, T >= 10",
+            tested_dimension=40,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20 and T >= 10",
+            structure_class="coupled_budget_inventory",
+            claims_scalability=True,
+        )
+
+    def falsify(_ctx, candidate):
+        return FalsificationOutcome(
+            survived=False,
+            witness_id="CE-LAG1-D20",
+            witness_summary=(
+                "At d=20, T=10, G=3: exact rational LP gives V_lag1 = 4131/26 > V_dense = 156 "
+                "(strict gap 75/26)."
+            ),
+            exact_rationals={"v_lag1": "4131/26", "v_dense": "156", "gap": "75/26"},
+            minimal_dimensions={"d": 20, "T": 10},
+            oracle_name="exact_rational_lp",
+        )
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-highdim-lag1-buffer",
+        mode="offline",
+        runtime_graveyard_path=runtime_graveyard,
+        check_git_clean=False,
+        conjecture_proposer=propose,
+        adversarial_falsifier=falsify,
+        lean_synthesizer=lambda *a, **kw: proof_invoked.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.REFUTED
+    assert not proof_invoked
+    assert Stage.REFINE not in state["ledger"]["rounds"]
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+    assert runtime_graveyard.is_file()
+
+    # Reload fresh GraveyardMemory from persisted file and verify <refuted_priors> contains the witness
+    reloaded = GraveyardMemory(REPO, runtime_path=runtime_graveyard)
+    record = reloaded.lookup("CE-LAG1-D20")
+    assert record is not None
+    assert record["status"] == "refuted"
+    assert "4131/26" in record["witness"]
+    assert reloaded.match_prior(
+        "One-lag sparse feedback policies attain the dense terminal-buffer cost "
+        "on coupled inventory polytopes for all d >= 20."
+    ) is not None
+    root_xml = ElementTree.fromstring(reloaded.refuted_priors())
+    ids = [el.attrib["id"] for el in root_xml]
+    assert "CE-LAG1-D20" in ids
+
+    # Re-running with the same persisted runtime graveyard blocks the candidate before LP falsification
+    lp_called = []
+    store2 = DurableRunStore("second-run-blocked", run_store.directory.parent)
+    graph2 = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-highdim-lag1-buffer",
+        mode="offline",
+        runtime_graveyard_path=runtime_graveyard,
+        check_git_clean=False,
+        conjecture_proposer=propose,
+        adversarial_falsifier=lambda *a, **kw: lp_called.append(True),
+    )
+    state2 = graph2.execute(store2, SHA)
+    assert state2["stage"] == Stage.REFUTED
+    assert not lp_called
+
+
+def test_graveyard_bank_prescreen_blocks_known_obstruction_before_lp_and_proof(run_store):
+    runtime_graveyard = run_store.directory / "graveyard_runtime.json"
+    lp_called = []
+    proof_called = []
+
+    def propose_known_trap(_ctx, _priors_xml, _lit):
+        return ConjectureCandidate(
+            conjecture_id="conj-t5-reassertion",
+            statement="One-lag affine decision rules are universally exact for d >= 20 coupled budget polytopes.",
+            taxonomy="policy_class_exactness",
+            assumptions=("coupled_budget_polytope", "fixed_recourse"),
+            dimension_regime="d >= 20, T >= 10",
+            tested_dimension=40,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20 and T >= 10",
+            claims_scalability=True,
+        )
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-t5-reassertion",
+        mode="offline",
+        runtime_graveyard_path=runtime_graveyard,
+        check_git_clean=False,
+        conjecture_proposer=propose_known_trap,
+        adversarial_falsifier=lambda *a, **kw: lp_called.append(True),
+        lean_synthesizer=lambda *a, **kw: proof_called.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.REFUTED
+    assert "T5-beg18" in state["history"][-1]["reason"]
+    assert not lp_called
+    assert not proof_called
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+    reloaded = GraveyardMemory(REPO, runtime_path=runtime_graveyard)
+    assert reloaded.lookup("CE-conj-t5-reassertion") is not None
+
+
+def test_anti_toy_gate_blocks_low_dim_scalability_claim_before_proof(run_store):
+    proof_invoked = []
+
+    def propose_toy(_ctx, _priors_xml, _lit):
+        return ConjectureCandidate(
+            conjecture_id="conj-toy-d2",
+            statement="High-dimensional scalable ADR scheme verified on d=2.",
+            taxonomy="policy_class_exactness",
+            assumptions=("box_uncertainty",),
+            dimension_regime="d = 2",
+            tested_dimension=2,
+            is_parametric=True,
+            parameter_quantification="for all d",
+            claims_scalability=True,
+        )
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-toy-d2",
+        mode="offline",
+        check_git_clean=False,
+        conjecture_proposer=propose_toy,
+        lean_synthesizer=lambda *a, **kw: proof_invoked.append(True),
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.DESCOPED
+    assert "toy_dimension_scaling_claim" in state["history"][-1]["reason"]
+    assert not proof_invoked
+    assert Stage.PROOF not in state["ledger"]["rounds"]
+
+
+# ---------------------------------------------------------------------------
+# 4. Lean Prover Loop (Bounded Rounds/Compactions & Fail-Closed Axiom Audit)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("lean_source", "axiom_stdout", "expected_code"),
+    [
+        (
+            "theorem t : True := by\n  sorry\n",
+            "55/55 named theorems: standard axioms only.",
+            "sorry_detected",
+        ),
+        (
+            "theorem t : True := by\n  admit\n",
+            "55/55 named theorems: standard axioms only.",
+            "admit_detected",
+        ),
+        (
+            "axiom cheat_ax : False\ntheorem t : True := trivial\n",
+            "55/55 named theorems: standard axioms only.",
+            "custom_axiom_declaration",
+        ),
+        (
+            "theorem t : True := trivial\n",
+            "'t' depends on axioms: [propext, MyCustomAxiom]\n",
+            "disallowed_lean_axiom",
+        ),
+        (
+            "noncomputable def pi (x : Nat) : Nat := Classical.choose (exists_eq' (a := x))\n"
+            "theorem t : True := trivial\n",
+            "55/55 named theorems: standard axioms only.",
+            "non_measurable_classical_choose_gap",
+        ),
+    ],
+)
+def test_lean_audit_fails_closed_on_sorry_admit_custom_axiom_and_choose_gap(
+    lean_source, axiom_stdout, expected_code
+):
+    audit = audit_lean_proof_artifacts(
+        lean_source,
+        build_exit_code=0,
+        axiom_stdout=axiom_stdout,
+        axiom_exit_code=0,
+    )
+    assert audit.passed is False
+    assert any(expected_code in v for v in audit.violations), audit.violations
+
+
+def test_lean_audit_ignores_sorry_inside_comments_and_accepts_clean_proof():
+    clean_source = (
+        "-- comment mentioning sorry and admit and Classical.choose\n"
+        "/- nested /- sorry -/ block comment with axiom fake : False -/\n"
+        'def note : String := "sorry admit Classical.choose"\n'
+        "theorem clean_bound (n : Nat) : n + 0 = n := Nat.add_zero n\n"
+    )
+    audit = audit_lean_proof_artifacts(
+        clean_source,
+        build_stdout="Build completed successfully.",
+        build_exit_code=0,
+        axiom_stdout="55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.",
+        axiom_exit_code=0,
+    )
+    assert audit.passed is True
+    assert audit.violations == ()
+
+
+def test_lean_prover_loop_bounds_rounds_to_4_and_never_advances_with_sorry(run_store):
+    attempts = []
+
+    def always_sorry(_ctx, _candidate, round_num, prior_errors):
+        attempts.append((round_num, list(prior_errors)))
+        return {"lean_source": "theorem bad : True := by sorry\n", "target": "AroProofs.Inventory"}
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-persistent-sorry",
+        mode="offline",
+        check_git_clean=False,
+        conjecture_proposer=lambda _c, _p, _l: ConjectureCandidate(
+            conjecture_id="conj-persistent-sorry",
+            statement="Parametric prefix-support exactness across all d >= 20.",
+            taxonomy="exact_reformulation",
+            assumptions=("box_uncertainty",),
+            dimension_regime="d >= 20",
+            tested_dimension=40,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20",
+            claims_scalability=True,
+        ),
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(
+            survived=True, oracle_name="exact_rational_lp"
+        ),
+        lean_synthesizer=always_sorry,
+        lean_verifier=lambda _c, _src, _tgt: {
+            "build_exit_code": 0,
+            "build_stdout": "ok",
+            "axiom_exit_code": 0,
+            "axiom_stdout": "standard axioms only",
+        },
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.STOP
+    assert state["ledger"]["rounds"][Stage.PROOF] == 4
+    assert state["ledger"]["compactions"] <= 6
+    assert Stage.AUDIT not in state["ledger"]["rounds"]
+    assert len(attempts) == 4
+    # Rounds 2..4 must receive compacted feedback from previous sorry rejection
+    assert any("sorry_detected" in err for err in attempts[1][1])
+
+
+def test_lean_prover_loop_repairs_on_round_2_and_advances_to_audit(run_store):
+    dossier = _write_valid_dossier(run_store.directory / "dossier")
+    rounds_seen = []
+
+    def repair_on_round_2(_ctx, _candidate, round_num, prior_errors):
+        rounds_seen.append((round_num, list(prior_errors)))
+        if round_num == 1:
+            return {
+                "lean_source": "noncomputable def pi (x : Nat) := Classical.choose (exists_eq' (a := x))\n",
+                "target": "AroProofs.Inventory",
+            }
+        return {
+            "lean_source": "theorem constructive_policy (n : Nat) : n = n := rfl\n",
+            "target": "AroProofs.Inventory",
+        }
+
+    def verify_kernel(_ctx, lean_source, _target):
+        return {
+            "build_exit_code": 0,
+            "build_stdout": "Build completed successfully.",
+            "axiom_exit_code": 0,
+            "axiom_stdout": "55/55 named theorems: standard axioms only.",
+        }
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-constructive-repair",
+        mode="offline",
+        dossier_dir=dossier,
+        check_git_clean=False,
+        conjecture_proposer=lambda _c, _p, _l: ConjectureCandidate(
+            conjecture_id="conj-constructive-repair",
+            statement="Constructive causal policy achieves exact bound for all d >= 20.",
+            taxonomy="exact_reformulation",
+            assumptions=("box_uncertainty",),
+            dimension_regime="d >= 20",
+            tested_dimension=40,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20",
+            claims_scalability=True,
+        ),
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(
+            survived=True, oracle_name="exact_rational_lp"
+        ),
+        lean_synthesizer=repair_on_round_2,
+        lean_verifier=verify_kernel,
+    )
+    state = graph.execute(run_store, SHA)
+    # Offline mode without live_3family providers holds at cross_family_audit (fail-closed!)
+    assert state["stage"] == Stage.AUDIT
+    assert state["ledger"]["rounds"][Stage.PROOF] == 2
+    assert len(rounds_seen) == 2
+    assert any("non_measurable_classical_choose_gap" in e for e in rounds_seen[1][1])
+
+
+# ---------------------------------------------------------------------------
+# 5. Live 3-Family Cross-Family Audit Bridge & Authenticated AuditReceipt
+# ---------------------------------------------------------------------------
+
+
+def _make_live_3family_bundle(
+    *,
+    google_score: str = "9.0",
+    openai_score: str = "8.7",
+    anthropic_score: str = "8.9",
+    anthropic_extra: str = "",
+    include_opus: bool = True,
+) -> LiveAdapterBundle:
+    conjecture_json = json.dumps(
+        {
+            "conjecture_id": "conj-d40-prefix-exact",
+            "statement": "Parametric prefix-closure causal selector is exact for all d >= 20, T >= 10.",
+            "taxonomy": "exact_reformulation",
+            "assumptions": ["box_uncertainty", "fixed_recourse"],
+            "dimension_regime": "d >= 20, T >= 10",
+            "tested_dimension": 40,
+            "is_parametric": True,
+            "parameter_quantification": "for all d >= 20, T >= 10",
+            "structure_class": "block_zonotope_inventory",
+            "claims_scalability": True,
+            "lean_target_decl": LEAN_DECL,
+            "lean_module": "AroProofs.Inventory",
+        }
+    )
+
+    def pi_runner(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
+        joined = " ".join(argv) + " " + stdin
+        if "3-family adversarial panel" in joined or "VENUE_SCORE" in joined:
+            return _fake_capture(_substantive_referee_text("openai", openai_score), argv=argv)
+        if "Synthesize Lean 4" in joined or "lean_proof_synthesis" in joined:
+            return _fake_capture(
+                "theorem d40_prefix_exact (n : Nat) : n + 0 = n := Nat.add_zero n\n", argv=argv
+            )
+        return _fake_capture(conjecture_json, argv=argv)
+
+    gemini_sdk = _StubGeminiSDK(
+        {
+            "NOVELTY_VERDICT": "NOVELTY_VERDICT: NOVEL\nChecked all 7 mandatory anchors.",
+            "PARITY_VERDICT": "PARITY_VERDICT: ALIGNED\nLean and LaTeX statements match exactly.",
+            "VENUE_SCORE": _substantive_referee_text("google", google_score),
+            "default": "NO FINDINGS",
+        },
+        pdf_response="NO FINDINGS",
+    )
+    anthropic_sdk = _StubAnthropicSDK(
+        _substantive_referee_text("anthropic", anthropic_score, extra=anthropic_extra)
+    )
+    return LiveAdapterBundle(
+        astra=PiAstraAdapter(command_runner=pi_runner),
+        neon=NeonAdapter(backend="gemini_api", reasoning_level="high", api_client=gemini_sdk),
+        opus=OpusArbiterAdapter(api_client=anthropic_sdk) if include_opus else None,
+    )
+
+
+def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(run_store):
+    dossier = _write_valid_dossier(run_store.directory / "dossier")
+    bundle = _make_live_3family_bundle()
+    l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(),
+        claim_key="conj-d40-prefix-exact",
+        mode="live",
+        adapters=bundle,
+        dossier_dir=dossier,
+        runtime_graveyard_path=run_store.directory / "graveyard_runtime.json",
+        check_git_clean=False,
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(
+            survived=True,
+            exact_rationals={"gap": "0"},
+            oracle_name="exact_rational_lp",
+        ),
+        lean_verifier=lambda _c, _src, _tgt: {
+            "build_exit_code": 0,
+            "build_stdout": "Build completed successfully.",
+            "axiom_exit_code": 0,
+            "axiom_stdout": "55/55 named theorems: standard axioms only.",
+        },
+        l1_verifier=lambda _c, sha: {
+            "passed": True,
+            "candidate_sha": sha,
+            "receipt_sha256": l1_digest,
+        },
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.READY
+    assert "audit_receipt" in state
+    receipt = AuditReceipt(**state["audit_receipt"])
+    assert receipt.matches(SHA)
+    assert receipt.l1_candidate_sha == SHA
+    assert receipt.l2_candidate_sha == SHA
+    assert receipt.l1_receipt_sha256 == l1_digest
+    assert receipt.l1_receipt_sha256 != receipt.l2_receipt_sha256
+    assert receipt.author_family == "openai"
+    assert receipt.reviewer_family == "anthropic+google"
+    assert set(state["audit_panel"]["families"]) == {"anthropic", "google", "openai"}
+    assert state["audit_panel"]["mode"] == "live_3family"
+    assert state["audit_panel"]["decision"] == "ACCEPT"
+    assert (run_store.directory / "study.md").is_file()
+    assert state["ledger"]["compactions"] <= 6
+
+
+def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch(run_store):
+    dossier = _write_valid_dossier(run_store.directory / "dossier")
+    l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
+
+    common_kwargs = dict(
+        claim_key="conj-d40-prefix-exact",
+        mode="live",
+        dossier_dir=dossier,
+        check_git_clean=False,
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
+        lean_verifier=lambda _c, _src, _tgt: {
+            "build_exit_code": 0,
+            "build_stdout": "ok",
+            "axiom_exit_code": 0,
+            "axiom_stdout": "standard axioms only",
+        },
+    )
+
+    # Case 1: Missing 3rd family (Opus) -> holds at AUDIT
+    s1 = DurableRunStore("missing-opus", run_store.directory.parent)
+    g1 = build_autonomous_discovery(
+        BudgetSpec(),
+        adapters=_make_live_3family_bundle(include_opus=False),
+        l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
+        **common_kwargs,
+    )
+    st1 = g1.execute(s1, SHA)
+    assert st1["stage"] == Stage.AUDIT
+    assert Stage.GUIDE not in st1["ledger"]["rounds"]
+
+    # Case 2: Anthropic emits P1 blocking finding -> REJECT -> holds at AUDIT
+    s2 = DurableRunStore("opus-reject", run_store.directory.parent)
+    g2 = build_autonomous_discovery(
+        BudgetSpec(),
+        adapters=_make_live_3family_bundle(
+            anthropic_score="6.5", anthropic_extra="P1 theorem_gap: missing measurability hypothesis"
+        ),
+        l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
+        **common_kwargs,
+    )
+    st2 = g2.execute(s2, SHA)
+    assert st2["stage"] == Stage.AUDIT
+    assert "reject" in st2["history"][-1]["reason"].lower()
+    assert Stage.GUIDE not in st2["ledger"]["rounds"]
+
+    # Case 3: L1 receipt bound to wrong SHA -> holds at AUDIT
+    s3 = DurableRunStore("l1-sha-mismatch", run_store.directory.parent)
+    g3 = build_autonomous_discovery(
+        BudgetSpec(),
+        adapters=_make_live_3family_bundle(),
+        l1_verifier=lambda _c, _sha: {
+            "passed": True,
+            "candidate_sha": "ef" * 20,
+            "receipt_sha256": l1_digest,
+        },
+        **common_kwargs,
+    )
+    st3 = g3.execute(s3, SHA)
+    assert st3["stage"] == Stage.AUDIT
+    assert Stage.GUIDE not in st3["ledger"]["rounds"]
+
+    # Case 4: AuditReceipt rejects overlapping composite family (self-review prevention)
+    bad_overlap = AuditReceipt(SHA, SHA, "a" * 64, "b" * 64, "openai", "google+openai")
+    assert not bad_overlap.matches(SHA)
+
+
+# ---------------------------------------------------------------------------
+# 6. Crash/Resume Durability, Flock & CLI Modes (--mode replay | --mode live)
+# ---------------------------------------------------------------------------
+
+
+def test_crash_resume_autonomous_discovery_preserves_budget_and_completed_stages(run_store):
+    dossier = _write_valid_dossier(run_store.directory / "dossier")
+    l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
+    lit_calls = []
+
+    def count_lit(ctx, claim_key):
+        lit_calls.append(claim_key)
+        return check_literature_novelty(claim_key)
+
+    def crash_on_proof(_ctx, _cand, _rnd, _errs):
+        raise KeyboardInterrupt("simulated host crash mid-proof")
+
+    kwargs = dict(
+        claim_key="conj-d40-prefix-exact",
+        mode="live",
+        adapters=_make_live_3family_bundle(),
+        dossier_dir=dossier,
+        runtime_graveyard_path=run_store.directory / "graveyard_runtime.json",
+        check_git_clean=False,
+        literature_checker=count_lit,
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
+        lean_verifier=lambda _c, _src, _tgt: {
+            "build_exit_code": 0,
+            "build_stdout": "ok",
+            "axiom_exit_code": 0,
+            "axiom_stdout": "standard axioms only",
+        },
+        l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
+    )
+    g_crash = build_autonomous_discovery(BudgetSpec(), lean_synthesizer=crash_on_proof, **kwargs)
+    with pytest.raises(KeyboardInterrupt):
+        g_crash.execute(run_store, SHA)
+
+    mid = run_store.load()
+    assert mid["stage"] == Stage.PROOF
+    assert mid["inflight"] is True
+    tokens_before_resume = mid["ledger"]["tokens"]
+    assert tokens_before_resume > 0
+    assert len(lit_calls) == 1
+
+    # Resume with working Lean synthesizer: does NOT re-run literature_pin and does NOT refund tokens
+    g_resume = build_autonomous_discovery(BudgetSpec(), **kwargs)
+    final = g_resume.execute(run_store, SHA, resume=True)
+    assert final["stage"] == Stage.READY
+    assert len(lit_calls) == 1  # already-completed stage not re-executed
+    assert final["ledger"]["rounds"][Stage.PROOF] == 2  # crashed round 1 + resumed round 2
+    assert final["ledger"]["tokens"] > tokens_before_resume
+    assert final["ledger"]["compactions"] <= 6
+
+
+def test_cli_preflight_replay_and_live_modes(capsys):
+    rc_replay = workflow_main(
+        ["--mode", "replay", "--run-id", "cli-preflight-r", "--sha", SHA, "--preflight"]
+    )
+    assert rc_replay == 0
+    est_replay = json.loads(capsys.readouterr().out)
+    assert est_replay["compactions"] == 0
+    assert est_replay["tokens"] == 0
+
+    rc_live = workflow_main(
+        [
+            "--mode",
+            "live",
+            "--run-id",
+            "cli-preflight-l",
+            "--sha",
+            SHA,
+            "--claim-key",
+            "conj-d40-prefix-exact",
+            "--preflight",
+        ]
+    )
+    assert rc_live == 0
+    est_live = json.loads(capsys.readouterr().out)
+    assert 0 < est_live["compactions"] <= 6
+    assert est_live["tokens"] > 0
+    assert est_live["calls"] <= BudgetSpec().max_calls
+    assert not (STATE / "runs" / "cli-preflight-l").exists()
+
+
+# ---------------------------------------------------------------------------
+# 7. Boundary, Null/Empty, Compaction Cap & Adapter Edge Cases
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("claim_text", "expected_anchor"),
+    [
+        ("Comprehensive robust counterpart yields tractable conic reformulation (Ben-Tal 2006).", "bental_2006"),
+        ("Generalized decision rule approximations via lifting in stochastic programming (Georghiou-Wiesemann-Kuhn 2015).", "gwk_2015"),
+        ("Primal-dual lifting scheme for two-stage robust optimization (Georghiou-Tsoukalas-Wiesemann 2020).", "gtw_2020_2026"),
+        ("Multistage robust decision rule approximations from Thoma-Walther-Schiffer 2024.", "tws_2024"),
+    ],
+)
+def test_remaining_mandatory_anchors_trigger_already_known(claim_text, expected_anchor):
+    rep = check_literature_novelty(claim_text)
+    assert rep["novel"] is False
+    assert expected_anchor in rep["matched_anchor_ids"]
+
+
+def test_edge_cases_empty_null_and_boundaries(monkeypatch):
+    for bad_claim in ("", "   ", None):
+        with pytest.raises(ValueError):
+            check_literature_novelty(bad_claim)  # type: ignore[arg-type]
+
+    for bad_spec in (
+        {},
+        {"vertices": [], "adaptive_optima": [], "affine_costs": []},
+        {"vertices": [[0]], "adaptive_optima": ["1", "2"], "affine_costs": ["1"]},
+        "not-a-mapping",
+    ):
+        with pytest.raises(ValueError):
+            run_exact_rational_falsifier(bad_spec)  # type: ignore[arg-type]
+
+    frac_gap = run_exact_rational_falsifier(
+        {
+            "instance_id": "p6-fraction-check",
+            "vertices": [[1], [-1]],
+            "adaptive_optima": ["156", "156"],
+            "affine_costs": ["4131/26", "156"],
+        }
+    )
+    assert frac_gap.survived is False
+    assert Fraction(frac_gap.exact_rationals["gap"]) == Fraction(75, 26)
+
+    # Empty Lean source and comment-spoofed Measurable with Classical.choose MUST fail closed
+    assert not audit_lean_proof_artifacts("").passed
+    comment_spoof = (
+        "-- theorem pi_meas : Measurable pi := by trivial\n"
+        "noncomputable def pi (x : Nat) := Classical.choose (exists_eq' (a := x))\n"
+    )
+    spoof_res = audit_lean_proof_artifacts(comment_spoof)
+    assert not spoof_res.passed
+    assert "non_measurable_classical_choose_gap" in spoof_res.violations
+
+    # Genuine proved Measurable discharge with Classical.choose is permitted
+    proved_meas = (
+        "noncomputable def pi (x : Nat) := Classical.choose (exists_eq' (a := x))\n"
+        "theorem pi_measurable : Measurable pi := measurable_id\n"
+    )
+    assert audit_lean_proof_artifacts(proved_meas).passed is True
+
+    # Nonzero lake build / verify_lean_axioms exits and Lean warning "declaration uses 'sorry'" MUST fail closed
+    assert not audit_lean_proof_artifacts("theorem t : True := trivial\n", build_exit_code=1).passed
+    assert not audit_lean_proof_artifacts("theorem t : True := trivial\n", axiom_exit_code=1).passed
+    diag_sorry = audit_lean_proof_artifacts(
+        "theorem t : True := trivial\n",
+        build_stdout="warning: declaration uses 'sorry'\n",
+        build_exit_code=0,
+    )
+    assert not diag_sorry.passed
+    assert "sorry_in_kernel_output" in diag_sorry.violations
+
+    # Missing executable raises AdapterUnavailableError deterministically even with GNU timeout installed
+    with pytest.raises(AdapterUnavailableError):
+        run_isolated_subprocess(["definitely-missing-binary-ar402"], cwd=REPO, timeout_sec=1.0)
+
+    # ProviderRequest / NeonAdapter / OpusArbiterAdapter boundary checks
+    with pytest.raises(ValueError):
+        ProviderRequest(role="", prompt="hi")
+    with pytest.raises(ValueError):
+        ProviderRequest(role="conjecture_propose", prompt="   ")
+    with pytest.raises(ValueError):
+        ProviderRequest(role="conjecture_propose", prompt="hi", max_tokens=0)
+    with pytest.raises(ValueError):
+        ProviderRequest(role="conjecture_propose", prompt="hi", max_tokens=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        NeonAdapter(backend="invalid_backend")
+
+    # Output byte ceiling enforced on Gemini API and Anthropic API SDK transports
+    huge_neon = NeonAdapter(backend="gemini_api", api_client=_StubGeminiSDK({"default": "Z" * 4096}))
+    with pytest.raises(AdapterOutputLimitError):
+        huge_neon.check_literature_novelty("check", max_output_bytes=512)
+
+    huge_opus = OpusArbiterAdapter(api_client=_StubAnthropicSDK("Z" * 4096))
+    with pytest.raises(AdapterOutputLimitError):
+        huge_opus.invoke(
+            ProviderRequest(
+                role="live_3family_referee",
+                prompt="audit",
+                max_output_bytes=512,
+                third_family_referee=True,
+            )
+        )
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(AdapterUnavailableError):
+        OpusArbiterAdapter().invoke(
+            ProviderRequest(role="live_3family_referee", prompt="audit", third_family_referee=True)
+        )
+
+    # CLI rejects unsafe run_id cleanly with SystemExit(2)
+    with pytest.raises(SystemExit) as exc:
+        workflow_main(["--mode", "live", "--run-id", "../escape", "--sha", SHA, "--preflight"])
+    assert exc.value.code == 2
+
+
+def test_global_compaction_cap_of_six_halts_lean_prover_loop_before_exceeding(run_store):
+    rounds_run = []
+
+    def failing_synth(_ctx, _cand, round_num, _errs):
+        rounds_run.append(round_num)
+        return {"lean_source": "theorem bad : True := by sorry\n", "target": "AroProofs.Inventory"}
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(max_compactions=6, max_rounds_per_stage=4),
+        claim_key="conj-compaction-cap",
+        mode="offline",
+        check_git_clean=False,
+        stage_overrides={
+            # FALSIFY=1 + REFINE=1 + PROOF=2/round -> at most 2 rounds (1+1+4=6); round 3 stops!
+            Stage.PROOF: StageSpec(Stage.PROOF, timeout_sec=120, calls=4, tokens=3000, compactions=2, replay_safe=True),
+        },
+        conjecture_proposer=lambda _c, _p, _l: ConjectureCandidate(
+            conjecture_id="conj-compaction-cap",
+            statement="Parametric compaction-bound probe for all d >= 20.",
+            taxonomy="exact_reformulation",
+            assumptions=("box_uncertainty",),
+            tested_dimension=25,
+            is_parametric=True,
+            parameter_quantification="for all d >= 20",
+            claims_scalability=True,
+        ),
+        adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
+        lean_synthesizer=failing_synth,
+    )
+    state = graph.execute(run_store, SHA)
+    assert state["stage"] == Stage.STOP
+    assert state["history"][-1]["reason"] == "compactions"
+    assert state["ledger"]["compactions"] == 6
+    assert rounds_run == [1, 2]

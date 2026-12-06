@@ -1,40 +1,80 @@
-# Running a v4 research card locally
+# Running the Autoresearcher v4 Engine
 
-The Board assigns the card; the graph records one run in the card's worktree. It does not assign work, update the Board, start cloud sessions, publish a study pack, or attest results. The installed example is an **OPR-02 replay** of specified claims, not a theorem prover for arbitrary submissions.
+The Board assigns the card; `engine/workflow_graph.py` records one bounded, resumable run in the card's worktree. It does not assign work, update the Board, start cloud sessions, publish a study pack, or attest results. Only the human owner may set `attested`.
 
-## Reproduce the example
+Two execution modes share the same single-writer durable kernel:
 
-On Linux, use the project Python environment, GNU `timeout`, the pinned Lean toolchain and a populated local Mathlib cache. Start from a clean checkout. Choose a fresh `run_id` for a new execution, not to reset a stopped card's budget.
+1. **Offline deterministic replay (`--mode replay`, default):** replays the pinned OPR-02 controls, literature checks, `<refuted_priors>` lookup, and Lean 4 axiom verification with zero LLM tokens and zero network egress.
+2. **Live autonomous discovery (`--mode live`):** runs pluggable autonomous discovery stages driven by `openai/gpt-6.2-astra` (`high`) and `google/gemini-4-neon` (`high`/`xhigh`), with `anthropic/claude-opus-5.5` (`high`) reserved strictly as the 3rd independent family referee in `live_3family` cross-family audits (D-76). Deprecated `gemini-4-carbon` and forbidden `zcode` are rejected fail-closed before any subprocess or API call.
+
+## Mode 1: Offline OPR-02 Replay
+
+On Linux, use the project Python environment, GNU `timeout`, the pinned Lean toolchain, and a populated local Mathlib cache. Start from a clean checkout. Choose a fresh `--run-id` for a new execution, not to reset a stopped card's budget.
 
 ```sh
 export TMPDIR="$HOME/.local/state/autoresearcher/tmp"; mkdir -p "$TMPDIR"
 sha=$(git rev-parse HEAD)
-.venv/bin/python -B -m engine.workflow_graph --run-id opr02-review --sha "$sha" --preflight
-.venv/bin/python -B -m engine.workflow_graph --run-id opr02-review --sha "$sha"
-# After interruption, same SHA, ID, recipe, claim and budget:
-.venv/bin/python -B -m engine.workflow_graph --run-id opr02-review --sha "$sha" --resume
+python3 -B -m engine.workflow_graph --mode replay --run-id opr02-review --sha "$sha" --preflight
+python3 -B -m engine.workflow_graph --mode replay --run-id opr02-review --sha "$sha"
+# After interruption, same SHA, ID, mode, recipe, claim and budget:
+python3 -B -m engine.workflow_graph --mode replay --run-id opr02-review --sha "$sha" --resume
 ```
 
-`intake → literature_pin → falsify_first → conjecture_refine → lean_proof → cross_family_audit → study_guide → ready_for_attestation`. The default recipe checks the checkout identity, the literature catalogue, 14 historical controls and T1–T7 in both interpreter modes, then the 55 named theorem dependencies. At refinement it writes the exact `<refuted_priors>` block and looks up the claim. For a negative control, use a different run ID and `--claim-key c83f2a6/156`: the run terminates `refuted` before proof. Exact IDs, aliases and normalized verbatim refuted statements are recognized; identifying arbitrarily rephrased or more narrowly qualified lemmas still requires mathematical review.
+`intake → literature_pin → falsify_first → conjecture_refine → lean_proof → cross_family_audit → study_guide → ready_for_attestation`. The replay recipe checks the checkout identity, the literature catalog, 14 historical controls and T1–T7 in both `-B` and `-B -O`, then the 55 named theorem dependencies. At refinement it writes the exact `<refuted_priors>` block and looks up the claim. For a negative control, use a different run ID and `--claim-key c83f2a6/156`: the run terminates `refuted` before proof.
 
-**Expected offline stop:** exit 2 at `cross_family_audit`. No independent receipt is bundled. Do not repeatedly resume a hold: each attempt has a cost, including one round. A trusted Board controller can provide `build_replay(..., audit_handler=...)`. Only *after authenticating* its offline L1 pass and cross-family L2 acceptance should it return `Outcome(Decision.ADVANCE, reason, AuditReceipt(...))`. The engine checks both candidate SHAs, distinct receipt digests and distinct families; strings and hashes alone do **not** authenticate a reviewer. A pure local run has no `--accept` bypass. `ready_for_attestation` is a handoff, not an attestation. Other terminal states: `refuted` (evidence), `descoped` (reason), `budget_stopped` (resource). A missing executable, failed test or timeout is never a mathematical refutation.
+**Expected offline stop:** exit 2 at `cross_family_audit`. No independent receipt is bundled, and there is no `--accept` bypass. A trusted controller can pass `build_replay(..., audit_handler=...)` only after authenticating its offline L1 pass and cross-family L2 acceptance.
 
-## Guarantees and limits
+## Mode 2: Live Autonomous Discovery (Astra + Neon + 3-Family Referee)
 
-- `StageSpec` declares the stage, per-attempt deadline, expected number of rounds, call ceiling and token/CU/compaction allowances. Before any stage starts, `BudgetSpec.preflight` checks the ordered plan, sums allowances and deadlines over estimated rounds, and rejects excess. Runtime limits still apply when estimates prove optimistic. A model round, tool launch and compaction are distinct units. The shipped recipe uses zero tokens, zero compactions and zero CU.
-- An attempt durably prepays tokens, CU and compactions; even a crash cannot refund them. Each `Attempt.run` debits its declared maximum against that allowance and persists the call reservation **before** process launch. All attempts, including holds/retries, count toward the per-stage hard cap of four; the entire run has at most six reserved compactions. A trusted provider adapter must pass and enforce real provider-side caps. The engine does not inspect arbitrary programs' billing or interpret any command as permission to buy compute.
-- The POSIX main-thread stage timer and monotonic subprocess deadline share the remaining wall allowance. Elapsed time between launches counts on resume. The command guard uses argv, separate process groups, a GNU timeout backstop, a pipe-drain deadline and an 8 MiB output ceiling. It kills local descendants in that group; it is **not** a sandbox for daemonizing code, a remote job cancellation protocol, or a hard real-time guarantee against OS failure. Do not put remote/daemonized work behind this local adapter.
-- `~/.local/state/autoresearcher/runs/<run_id>/checkpoint.json` contains the plan, candidate SHA, per-stage rounds, cumulative ledger, command statuses and stdout/stderr SHA-256 digests, plus the transition history. Single-writer `flock`, same-directory temporary files, `fsync`, atomic rename and checksum protect the last complete checkpoint. A crash may leave a reservation with unknown outcome. Resume reruns *only* a declared replay-safe stage with a fresh charged round; ambiguous non-idempotent work stops for reconciliation. A checksum detects corruption, not deliberate same-user modification.
+Live discovery wires modular dependency-injected provider runners (`engine/live_adapters.py`) into the resumable v4 workflow graph (`build_autonomous_discovery`):
 
-## Adding a domain or exporting the guide
+| Provider / Adapter | Model & Reasoning | Transport | Authorized Roles (D-76) |
+| --- | --- | --- | --- |
+| `PiAstraAdapter` (`openai`) | `gpt-6.2-astra` (`high`) | `pi` CLI (`--print --no-session --no-tools`) | `conjecture_propose`, `conjecture_refine`, `lean_proof_synthesis`, `benchmark_synthesis`, `live_3family_referee` |
+| `NeonAdapter` (`google`) | `gemini-4-neon` (`high` / `xhigh`) | `agy` CLI (`--print --effort`) or Gemini API (`google_search`) | `literature_novelty_check`, `formalist_audit`, `lean_latex_parity`, `live_3family_referee` (+ VLM PDF audit) |
+| `OpusArbiterAdapter` (`anthropic`) | `claude-opus-5.5` (`high`) | Anthropic API | **Strictly** 3rd independent referee/arbiter (`third_family_referee=True`) inside `live_3family` audits only |
 
-`engine/domain_spec.py` defines the adapter boundary. A new plugin declares problem families, runs pinned checkers only through the supplied runner, exposes sourced witnesses, and renders study material. Register the adapter with `get_plugin` and write a recipe with named stage handlers and an explicit plan. The RLVR and discrete-search adapters are **contracts only**; their missing verification methods raise rather than succeed. No solver result or external dataset is simulated.
-
-`engine.graveyard_memory.GraveyardMemory` reads versioned JSON, not model recollection: `lookup('O8')` retrieves a witness; `frontier_graph()` resolves typed links; `to_json()` serializes the index. Positive probes and open children are not refuted priors. Export existing OPR-02 study material independently of the audit hold, without changing scientific status:
+Preflight and launch examples:
 
 ```sh
-.venv/bin/python -B -m engine.study_guide_exporter --guides-root learn/guides
-.venv/bin/python -B -m learn.build_pack opr-02 --guides-root learn/guides
+sha=$(git rev-parse HEAD)
+python3 -B -m engine.workflow_graph --mode live --run-id disc-run-01 --sha "$sha" \
+  --claim-key conj-d40-prefix-exact --neon-backend agy --neon-effort high --preflight
+python3 -B -m engine.workflow_graph --mode live --run-id disc-run-01 --sha "$sha" \
+  --claim-key conj-d40-prefix-exact --dossier path/to/dossier --neon-backend gemini_api
+# Resume after interruption without losing budget accounting or runtime graveyard state:
+python3 -B -m engine.workflow_graph --mode live --run-id disc-run-01 --sha "$sha" \
+  --claim-key conj-d40-prefix-exact --dossier path/to/dossier --neon-backend gemini_api --resume
 ```
 
-This validates the four-file local import contract. It does not write a LearnHarness profile, upload the private corpus, or contact a server.
+### Autonomous Stage Pipeline
+
+1. **`intake`**: validates clean candidate checkout matching `--sha` and records mode metadata.
+2. **`literature_pin`**: screens novelty against the 7 mandatory classic/modern anchors — Ben-Tal (2006), Goulart-Kerrigan-Maciejowski (2006), Bertsimas-Goyal (2012), Iancu-Sharma-Sviridenko (2013), Georghiou-Wiesemann-Kuhn (2015), Georghiou-Tsoukalas-Wiesemann (2020/2026), and Thoma-Walther-Schiffer (2024) — plus Atlas `lean_proved` entries and live `gemini-4-neon` grounded search (`tools=[{"google_search": {}}]`). Already-known results terminate early as `descoped` with zero falsification or proof budget spent.
+3. **`falsify_first` (`conjecture_propose` + adversarial falsification)**:
+   - Proposes a parametric, high-dimensional (`d >= 20`) conjecture via `PiAstraAdapter` with fresh `<refuted_priors>` injected.
+   - Pre-screens against `GraveyardMemory`, the executable `GraveyardBank` trap rules, and `engine/anti_toy_gate.py` (rejecting low-dimensional toy scalability claims as `descoped`).
+   - Runs exact-rational (`fractions.Fraction`) / LP adversarial falsification and the T1–T7 battery **before** spending any Lean proof budget.
+   - Any discovered counterexample is atomically persisted into `GraveyardMemory` (`graveyard_runtime.json`, immediately entering `<refuted_priors>` across retries and `--resume` runs), and the run terminates `refuted`.
+4. **`conjecture_refine`**: writes `refuted-priors.xml`, re-verifies against `GraveyardMemory`, and runs hostile mathematical formalist pre-check via `NeonAdapter`.
+5. **`lean_proof` (`lean_prover_loop`)**: bounded iterative Lean 4 proof synthesis (hard cap: max 4 rounds per stage, max 6 compactions per run) synthesizing proofs via `PiAstraAdapter`, invoking `lake build` + `scripts/verify_lean_axioms.sh`, and checking Lean-vs-LaTeX parity via `NeonAdapter`. `audit_lean_proof_artifacts` fails closed on any active `sorry`, `admit`, `sorryAx`, custom `axiom` declaration, nonstandard axiom outside `{propext, Classical.choice, Quot.sound}`, or non-measurable `Classical.choose` / `Classical.epsilon` gap (comments and string literals stripped first).
+6. **`cross_family_audit`**: bridges directly to `engine/referee_panel.py` (`RefereePanel.review(..., mode="live_3family")`) using `NeonAdapter` (with `grounded_search=True` + VLM PDF audit), `PiAstraAdapter`, and `OpusArbiterAdapter` (`third_family_referee=True`). Only after authenticating both an exact-SHA offline L1 receipt and a `live_3family` `ACCEPT` with verified HMAC transport receipts does it emit an `AuditReceipt` binding `l1_candidate_sha == l2_candidate_sha == sha`, distinct 64-hex `l1_receipt_sha256 != l2_receipt_sha256`, and strictly disjoint `author_family` vs `reviewer_family`. Missing L1 receipts, missing 3rd-family Opus, `REJECT`, or `NEEDS_LIVE_REFEREE` hold fail-closed at `cross_family_audit`.
+7. **`study_guide` → `ready_for_attestation`**: exports local study notes (`study.md`) without setting `attested`.
+
+## Budget, Isolation & Durability Invariants
+
+- **Preflight & Prepaid Ledger:** `StageSpec` declares per-attempt timeout, call ceiling, token/CU/compaction reservations, and `replay_safe` flag. `BudgetSpec.preflight` validates the full ordered plan before any directory creation or external call. Every attempt durably prepays tokens, compactions, cloud CU, and calls into `checkpoint.json` **before** launching a subprocess or provider adapter; a crash never refunds spent budget. Hard ceilings: at most 4 rounds per stage and at most 6 compactions across the entire run.
+- **Process-Group Isolation & Byte Ceilings:** Both `run_bounded_command` and `engine.live_adapters.run_isolated_subprocess` execute shell-free argv vectors in a dedicated POSIX session (`start_new_session=True`), guarded by a GNU `timeout --signal=KILL` watchdog, a monotonic `selectors` pipe-drain deadline, an 8 MiB (or stricter request-configured) combined stdout/stderr byte ceiling, and `os.killpg(..., SIGKILL)` teardown on timeout, output-limit breach, or exit.
+- **Zero Secret Leakage:** `redact_secrets`, `sanitize_argv_for_log`, and `sanitize_checkpoint_data` scrub API keys, bearer tokens, private keys, basic-auth URLs, secret CLI flags, and active credential environment variables before persisting `checkpoint.json`, command logs, error messages, or runtime `GraveyardMemory` witnesses.
+- **Single-Writer Durability:** `~/.local/state/autoresearcher/runs/<run_id>/checkpoint.json` is protected by non-blocking `flock` (`writer.lock`), same-directory temporary files, `fsync`, atomic `os.replace`, directory `fsync`, and a SHA-256 payload checksum. On `--resume`, SHA, plan, recipe, and budget must match identically; interrupted non-replay-safe stages (such as `cross_family_audit`) transition to `descoped` for manual reconciliation rather than blindly double-charging external API calls.
+
+## Adding a Domain or Exporting the Study Guide
+
+`engine/domain_spec.py` defines the domain adapter boundary (`get_plugin`). `engine.graveyard_memory.GraveyardMemory` reads versioned JSON snapshots and optionally loads/persists runtime counterexamples via `runtime_path=...` (`record_counterexample(...)`, `lookup(...)`, `match_prior(...)`, `frontier_graph()`, `refuted_priors()`). Export existing OPR-02 study material independently of the audit hold without changing scientific status:
+
+```sh
+python3 -B -m engine.study_guide_exporter --guides-root learn/guides
+python3 -B -m learn.build_pack opr-02 --guides-root learn/guides
+```
+
+This validates the four-file local import contract without writing a LearnHarness profile, uploading a private corpus, or contacting a server.

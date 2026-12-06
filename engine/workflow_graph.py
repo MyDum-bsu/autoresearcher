@@ -1,30 +1,65 @@
-"""Local v4 execution kernel. Stages are trusted code, not a sandbox or a queue.
+"""Local v4 execution kernel & autonomous discovery engine (D-76).
 
-An attempt is charged *before* it starts. A crash never refunds a call or a
-round. Only explicitly replay-safe handlers can be retried after interruption.
-Run `python -m engine.workflow_graph --help` for the offline replay driver.
+Supports both:
+  - Offline deterministic OPR-02 replay (``--mode replay``, zero LLM tokens).
+  - Live autonomous discovery (``--mode live``) driven by OpenAI ``gpt-6.2-astra`` (high)
+    and Google ``gemini-4-neon`` (high/xhigh) with Anthropic ``claude-opus-5.5`` (high)
+    strictly as the 3rd independent family referee in ``live_3family`` audits.
+
+An attempt is charged *before* it starts. A crash never refunds a call, token,
+compaction, or round. Only explicitly replay-safe handlers can be retried after
+interruption. Run ``python3 -B -m engine.workflow_graph --help`` for CLI usage.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
 import enum
 import fcntl
 import hashlib
+import inspect
 import json
 import math
 import os
 import re
 import selectors
+import shutil
 import signal
 import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from fractions import Fraction
 from pathlib import Path
+from typing import Any
+
+from engine.anti_toy_gate import CANONICAL_TAXONOMY, evaluate_anti_toy
+from engine.domain_spec import get_plugin
+from engine.graveyard_memory import GraveyardMemory
+from engine.live_adapters import (
+    AdapterOutputLimitError,
+    AdapterPolicyError,
+    AdapterTimeoutError,
+    BannedModelError,
+    LiveAdapterBundle,
+    LiveAdapterError,
+    LiveProviderAdapter,
+    NeonAdapter,
+    OpusArbiterAdapter,
+    PiAstraAdapter,
+    ProviderRequest,
+    ProviderResponse,
+    redact_secrets,
+    sanitize_argv_for_log,
+    sanitize_checkpoint_data,
+)
+from engine.memory.graveyard import GraveyardBank
+from engine.referee_panel import MODE_LIVE_3FAMILY, RefereeError, RefereePanel
 
 REPO = Path(__file__).resolve().parents[1]
 STATE = Path.home() / '.local/state/autoresearcher'
+ALLOWED_LEAN_AXIOMS = frozenset({'propext', 'Classical.choice', 'Quot.sound'})
 
 
 class Stage(str, enum.Enum):
@@ -44,6 +79,88 @@ class Stage(str, enum.Enum):
 PATH = (Stage.INTAKE, Stage.LITERATURE, Stage.FALSIFY, Stage.REFINE, Stage.PROOF,
         Stage.AUDIT, Stage.GUIDE, Stage.READY)
 NEXT = dict(zip(PATH, PATH[1:]))
+
+
+# Mandatory classic and modern literature anchors checked during `literature_pin`.
+MANDATORY_LITERATURE_ANCHORS: tuple[dict[str, Any], ...] = (
+    {
+        'id': 'bental_2006',
+        'citation': 'Ben-Tal (2006)',
+        'authors': ('Aharon Ben-Tal', 'Stephen Boyd', 'Arkadi Nemirovski'),
+        'year': '2006',
+        'title': 'Extending scope of robust optimization: comprehensive robust counterparts of uncertain problems',
+        'known_rules': (
+            (('ben-tal', 'comprehensive robust counterpart'), ('2006', 'tractable', 'conic')),
+            (('comprehensive robust counterpart',), ('uncertain linear', 'piecewise linear', 'conic')),
+        ),
+    },
+    {
+        'id': 'gkm_2006',
+        'citation': 'Goulart-Kerrigan-Maciejowski (2006)',
+        'authors': ('Paul J. Goulart', 'Eric C. Kerrigan', 'Jan M. Maciejowski'),
+        'year': '2006',
+        'title': 'Optimization over state feedback policies for robust control with constraints',
+        'known_rules': (
+            (('disturbance feedback', 'affine disturbance'), ('state feedback', 'q-parameterization', 'youla'), ('equivalen', 'convex', 'same')),
+            (('goulart', 'kerrigan', 'maciejowski'), ('state feedback', 'disturbance feedback')),
+        ),
+    },
+    {
+        'id': 'bg_2012',
+        'citation': 'Bertsimas-Goyal (2012)',
+        'authors': ('Dimitris Bertsimas', 'Vineet Goyal'),
+        'year': '2012',
+        'title': 'On the power and limitations of affine policies in two-stage adaptive optimization',
+        'known_rules': (
+            (('affine decision rule', 'affine polic', 'adr'), ('simplex',), ('exact', 'optimal')),
+            (('bertsimas', 'goyal'), ('2012', 'simplex', 'affine polic')),
+        ),
+    },
+    {
+        'id': 'iss_2013',
+        'citation': 'Iancu-Sharma-Sviridenko (2013)',
+        'authors': ('Dan A. Iancu', 'Mayank Sharma', 'Maxim Sviridenko'),
+        'year': '2013',
+        'title': 'Supermodularity and affine policies in dynamic robust optimization',
+        'known_rules': (
+            (('supermodular', 'lattice'), ('affine polic', 'affine decision rule'), ('optimal', 'exact', 'dynamic robust')),
+            (('iancu', 'sharma', 'sviridenko'), ('supermodular', 'affine')),
+        ),
+    },
+    {
+        'id': 'gwk_2015',
+        'citation': 'Georghiou-Wiesemann-Kuhn (2015)',
+        'authors': ('Angelos Georghiou', 'Wolfram Wiesemann', 'Daniel Kuhn'),
+        'year': '2015',
+        'title': 'Generalized decision rule approximations for stochastic programming via liftings',
+        'known_rules': (
+            (('generalized decision rule', 'piecewise linear decision rule'), ('lifting', 'lifted'), ('stochastic programming', 'approximation', 'tractable')),
+            (('georghiou', 'wiesemann', 'kuhn'), ('2015', 'lifting', 'generalized decision')),
+        ),
+    },
+    {
+        'id': 'gtw_2020_2026',
+        'citation': 'Georghiou-Tsoukalas-Wiesemann (2020/2026)',
+        'authors': ('Angelos Georghiou', 'Angelos Tsoukalas', 'Wolfram Wiesemann'),
+        'year': '2020/2026',
+        'title': 'Primal-Dual Lifting Scheme (2020) and Optimality of Affine Decision Rules in DRO (2025/2026)',
+        'known_rules': (
+            (('primal-dual lifting', 'primal dual lifting'), ('two-stage robust', 'adjustable robust')),
+            (('inverse-positive', 'm-matrix', 'dominating constraint'), ('affine decision rule', 'adr'), ('optimal', 'exact')),
+            (('georghiou', 'tsoukalas', 'wiesemann'), ('2020', '2025', '2026', 'lifting', 'optimality')),
+        ),
+    },
+    {
+        'id': 'tws_2024',
+        'citation': 'Thoma-Walther-Schiffer (2024)',
+        'authors': ('Fabian Thoma', 'Grit Walther', 'Maximilian Schiffer'),
+        'year': '2024',
+        'title': 'Multistage adaptive robust optimization and decision rule approximations',
+        'known_rules': (
+            (('thoma', 'walther', 'schiffer'), ('2024', 'robust', 'decision rule', 'multistage')),
+        ),
+    },
+)
 
 
 class BudgetExceeded(ValueError):
@@ -260,10 +377,10 @@ class Decision(str, enum.Enum):
 
 @dataclasses.dataclass(frozen=True)
 class AuditReceipt:
-    """Receipt *references*, supplied only by a trusted Board audit handler.
+    """Receipt *references*, supplied only by a trusted Board or live_3family audit handler.
 
     The controller authenticates the L1 pass and independent L2 ACCEPT first.
-    Hash and SHA checks here bind that handoff; they are not authentication.
+    Hash and SHA checks here bind that handoff; they are not standalone authentication.
     """
     l1_candidate_sha: str
     l2_candidate_sha: str
@@ -273,12 +390,15 @@ class AuditReceipt:
     reviewer_family: str
 
     def matches(self, sha):
-        return (self.l1_candidate_sha == self.l2_candidate_sha == sha and
+        if not (self.l1_candidate_sha == self.l2_candidate_sha == sha and
                 all(re.fullmatch('[0-9a-f]{64}', d) for d in
                     (self.l1_receipt_sha256, self.l2_receipt_sha256)) and
                 self.l1_receipt_sha256 != self.l2_receipt_sha256 and
-                all(s.strip() for s in (self.author_family, self.reviewer_family)) and
-                self.author_family.strip().casefold() != self.reviewer_family.strip().casefold())
+                all(s.strip() for s in (self.author_family, self.reviewer_family))):
+            return False
+        author_tokens = {t.strip().casefold() for t in re.split(r'[+,]', self.author_family) if t.strip()}
+        reviewer_tokens = {t.strip().casefold() for t in re.split(r'[+,]', self.reviewer_family) if t.strip()}
+        return bool(author_tokens and reviewer_tokens) and author_tokens.isdisjoint(reviewer_tokens)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -298,13 +418,7 @@ class Attempt:
         self.priors = priors
         self.used = {'tokens': 0, 'compactions': 0, 'cloud_cu': 0.0}
 
-    def run(self, argv, *, cwd: Path, tokens: int = 0, compactions: int = 0, cloud_cu: float = 0):
-        """Debit an operation against this attempt's prepaid allowance before launch.
-
-        Local checkers cost zero provider units. A trusted provider adapter must
-        request its *maximum*, not an optimistic estimate, and cap the provider
-        call accordingly. There is no provider adapter in the offline recipe.
-        """
+    def _debit(self, *, tokens: int = 0, compactions: int = 0, cloud_cu: float = 0.0) -> dict[str, Any]:
         cost = dict(tokens=tokens, compactions=compactions, cloud_cu=cloud_cu)
         for k, n in cost.items():
             _number(n, integral=k != 'cloud_cu')
@@ -316,8 +430,14 @@ class Attempt:
             raise BudgetExceeded('calls')
         self.calls += 1
         ledger['calls'] += 1
+        return cost
+
+    def run(self, argv, *, cwd: Path, tokens: int = 0, compactions: int = 0, cloud_cu: float = 0):
+        """Debit an operation against this attempt's prepaid allowance before launch."""
+        cost = self._debit(tokens=tokens, compactions=compactions, cloud_cu=cloud_cu)
+        ledger = self.state['ledger']
         event = {'stage': self.spec.stage, 'round': ledger['rounds'][self.spec.stage],
-                 'argv': list(argv), 'status': 'reserved', 'cost': cost}
+                 'argv': list(sanitize_argv_for_log(argv)), 'status': 'reserved', 'cost': cost}
         self.state['commands'].append(event)
         self.store.save(self.state)
         try:
@@ -335,6 +455,92 @@ class Attempt:
         self.store.save(self.state)
         result.check_returncode()
         return result
+
+    def invoke_adapter(
+        self,
+        adapter: LiveProviderAdapter,
+        request: ProviderRequest,
+        *,
+        cwd: Path = REPO,
+        tokens: int = 0,
+        compactions: int = 0,
+        cloud_cu: float = 0.0,
+    ) -> ProviderResponse:
+        """Debit prepaid allowance, persist a secret-free reservation, and invoke a live adapter."""
+        cost = self._debit(tokens=tokens, compactions=compactions, cloud_cu=cloud_cu)
+        ledger = self.state['ledger']
+        event: dict[str, Any] = {
+            'stage': self.spec.stage,
+            'round': ledger['rounds'][self.spec.stage],
+            'kind': 'provider_adapter',
+            'provider': adapter.provider,
+            'family': adapter.family,
+            'model': adapter.model,
+            'role': request.role,
+            'status': 'reserved',
+            'cost': cost,
+        }
+        self.state['commands'].append(event)
+        self.store.save(self.state)
+        remaining = self.end - time.monotonic()
+        if remaining < 0.001:
+            event['status'] = 'timeout'
+            self.store.save(self.state)
+            raise BudgetExceeded('wall time')
+        clamped = dataclasses.replace(request, timeout_sec=min(request.timeout_sec, remaining))
+        try:
+            response = adapter.invoke(
+                clamped,
+                cwd=cwd,
+                scratch=self.store.directory / 'scratch',
+            )
+        except AdapterTimeoutError as exc:
+            event.update(
+                status='timeout',
+                stdout_sha256=exc.stdout_sha256,
+                stderr_sha256=exc.stderr_sha256,
+            )
+            self.store.save(self.state)
+            raise BudgetExceeded('command timeout') from exc
+        except AdapterOutputLimitError as exc:
+            event['status'] = 'output_limit'
+            self.store.save(self.state)
+            raise BudgetExceeded('output byte ceiling') from exc
+        except (BannedModelError, AdapterPolicyError) as exc:
+            event['status'] = 'policy_rejected'
+            event['error'] = redact_secrets(str(exc))
+            self.store.save(self.state)
+            raise
+        except Exception as exc:
+            event['status'] = 'error'
+            event['error'] = redact_secrets(f'{type(exc).__name__}: {exc}')
+            self.store.save(self.state)
+            raise
+        event.update(status='finished', **response.to_checkpoint_record())
+        self.store.save(self.state)
+        return response
+
+    def reserve_event(
+        self,
+        label: str,
+        *,
+        tokens: int = 0,
+        compactions: int = 0,
+        cloud_cu: float = 0.0,
+    ) -> dict[str, Any]:
+        """Durably reserve a non-subprocess trusted operation (e.g. 3-family referee panel)."""
+        cost = self._debit(tokens=tokens, compactions=compactions, cloud_cu=cloud_cu)
+        ledger = self.state['ledger']
+        event: dict[str, Any] = {
+            'stage': self.spec.stage,
+            'round': ledger['rounds'][self.spec.stage],
+            'kind': redact_secrets(label),
+            'status': 'reserved',
+            'cost': cost,
+        }
+        self.state['commands'].append(event)
+        self.store.save(self.state)
+        return event
 
 
 class _WallExpired(BudgetExceeded):
@@ -364,8 +570,9 @@ def _wall_guard(seconds):
 class ResearchGraph:
     """A lease accounts for modeled work, not for arbitrary untrusted programs.
 
-    Handlers must use Attempt.run for external work; use bounded local data for
-    in-process bookkeeping. A nonzero checker is a hold, never a refutation.
+    Handlers must use Attempt.run / Attempt.invoke_adapter for external work;
+    use bounded local data for in-process bookkeeping. A nonzero checker is a
+    hold, never a mathematical refutation.
     """
 
     def __init__(self, plan: Sequence[StageSpec], handlers: Mapping[Stage, Callable],
@@ -404,9 +611,11 @@ class ResearchGraph:
             ledger = state['ledger']
 
             def transition(dest, reason, evidence=''):
-                state['history'].append({'from': state['stage'], 'to': dest, 'reason': reason,
+                clean_reason = redact_secrets(str(reason))
+                clean_evidence = redact_secrets(str(evidence))
+                state['history'].append({'from': state['stage'], 'to': dest, 'reason': clean_reason,
                                          'sha': candidate_sha, 'time': time.time(),
-                                         'evidence_sha256': _sha(evidence.encode()),
+                                         'evidence_sha256': _sha(clean_evidence.encode()),
                                          'ledger': json.loads(_encode(ledger))})
                 state.update(stage=dest, inflight=False)
                 store.save(state)
@@ -453,7 +662,7 @@ class ResearchGraph:
                     transition(Stage.STOP, str(exc))
                     break
                 except Exception as exc:
-                    transition(stage, f'hold: {type(exc).__name__}: {exc}')
+                    transition(stage, f'hold: {type(exc).__name__}: {redact_secrets(str(exc))}')
                     break
                 dest = {Decision.ADVANCE: NEXT[stage], Decision.HOLD: stage, Decision.RETRY: stage,
                         Decision.REFUTED: Stage.REFUTED, Decision.DESCOPED: Stage.DESCOPED}[result.decision]
@@ -463,6 +672,1079 @@ class ResearchGraph:
             return state
 
 
+# ---------------------------------------------------------------------------
+# Autonomous Discovery Data Models & Deterministic Checkers (AR4-02)
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class ConjectureCandidate:
+    """Structured high-dimensional conjecture candidate proposed for falsification."""
+
+    conjecture_id: str
+    statement: str
+    taxonomy: str
+    assumptions: tuple[str, ...]
+    dimension_regime: str = 'd >= 20, T >= 10'
+    tested_dimension: int = 20
+    is_parametric: bool = True
+    parameter_quantification: str = ''
+    structure_class: str = ''
+    claims_scalability: bool = True
+    author_family: str = 'openai'
+    author_model: str = 'gpt-6.2-astra'
+    lean_target_decl: str = ''
+    lean_module: str = 'AroProofs.Inventory'
+    falsification_spec: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.conjecture_id.strip() or not self.statement.strip():
+            raise ValueError('ConjectureCandidate requires non-empty conjecture_id and statement')
+        if self.taxonomy not in CANONICAL_TAXONOMY:
+            raise ValueError(f'invalid taxonomy {self.taxonomy!r}; expected one of {sorted(CANONICAL_TAXONOMY)}')
+
+    def to_anti_toy_claim(self) -> dict[str, Any]:
+        return {
+            'kind': 'positive_theorem',
+            'id': self.conjecture_id,
+            'statement': self.statement,
+            'taxonomy': self.taxonomy,
+            'is_parametric': self.is_parametric,
+            'parameter_quantification': self.parameter_quantification,
+            'structure_class': self.structure_class,
+            'tested_dimension': self.tested_dimension,
+            'claims_scalability': self.claims_scalability,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return sanitize_checkpoint_data(
+            {
+                'conjecture_id': self.conjecture_id,
+                'statement': self.statement,
+                'taxonomy': self.taxonomy,
+                'assumptions': list(self.assumptions),
+                'dimension_regime': self.dimension_regime,
+                'tested_dimension': self.tested_dimension,
+                'is_parametric': self.is_parametric,
+                'parameter_quantification': self.parameter_quantification,
+                'structure_class': self.structure_class,
+                'claims_scalability': self.claims_scalability,
+                'author_family': self.author_family,
+                'author_model': self.author_model,
+                'lean_target_decl': self.lean_target_decl,
+                'lean_module': self.lean_module,
+                'falsification_spec': dict(self.falsification_spec),
+            }
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ConjectureCandidate:
+        if not isinstance(data, Mapping):
+            raise ValueError('ConjectureCandidate payload must be a JSON object')
+        assumptions_raw = data.get('assumptions', ())
+        if isinstance(assumptions_raw, str):
+            assumptions = (assumptions_raw.strip(),) if assumptions_raw.strip() else ()
+        elif isinstance(assumptions_raw, Sequence):
+            assumptions = tuple(str(x).strip() for x in assumptions_raw if str(x).strip())
+        else:
+            raise ValueError('ConjectureCandidate.assumptions must be a sequence')
+        tested_dim = data.get('tested_dimension', 20)
+        if isinstance(tested_dim, bool) or not isinstance(tested_dim, int):
+            raise ValueError(f'ConjectureCandidate.tested_dimension must be an int, got {tested_dim!r}')
+        return cls(
+            conjecture_id=str(data.get('conjecture_id', '')).strip(),
+            statement=str(data.get('statement', '')).strip(),
+            taxonomy=str(data.get('taxonomy', 'exact_reformulation')).strip(),
+            assumptions=assumptions,
+            dimension_regime=str(data.get('dimension_regime', 'd >= 20, T >= 10')).strip(),
+            tested_dimension=tested_dim,
+            is_parametric=bool(data.get('is_parametric', True)),
+            parameter_quantification=str(data.get('parameter_quantification', '')).strip(),
+            structure_class=str(data.get('structure_class', '')).strip(),
+            claims_scalability=bool(data.get('claims_scalability', True)),
+            author_family=str(data.get('author_family', 'openai')).strip().lower() or 'openai',
+            author_model=str(data.get('author_model', 'gpt-6.2-astra')).strip() or 'gpt-6.2-astra',
+            lean_target_decl=str(data.get('lean_target_decl', '')).strip(),
+            lean_module=str(data.get('lean_module', 'AroProofs.Inventory')).strip() or 'AroProofs.Inventory',
+            falsification_spec=dict(data.get('falsification_spec', {}))
+            if isinstance(data.get('falsification_spec'), Mapping)
+            else {},
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class FalsificationOutcome:
+    """Exact-rational / LP adversarial falsification result."""
+
+    survived: bool
+    witness_id: str | None = None
+    witness_summary: str = ''
+    exact_rationals: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    minimal_dimensions: Mapping[str, int] | None = None
+    oracle_name: str = 'exact_rational_lp'
+    evidence_paths: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return sanitize_checkpoint_data(
+            {
+                'survived': bool(self.survived),
+                'witness_id': self.witness_id,
+                'witness_summary': self.witness_summary,
+                'exact_rationals': dict(self.exact_rationals),
+                'minimal_dimensions': dict(self.minimal_dimensions) if self.minimal_dimensions else None,
+                'oracle_name': self.oracle_name,
+                'evidence_paths': list(self.evidence_paths),
+            }
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class LeanAuditResult:
+    """Fail-closed static + kernel Lean 4 audit verdict."""
+
+    passed: bool
+    violations: tuple[str, ...]
+    axioms_observed: tuple[str, ...]
+    source_sha256: str
+
+
+def check_literature_novelty(
+    claim_text: str,
+    *,
+    repo_root: Path = REPO,
+) -> dict[str, Any]:
+    """Screen a candidate claim against the 7 mandatory classic/modern anchors."""
+    if not isinstance(claim_text, str) or not claim_text.strip():
+        raise ValueError('claim_text must be a non-empty string')
+    haystack = ' '.join(claim_text.lower().split())
+    matched_ids: list[str] = []
+    matched_anchors: list[dict[str, str]] = []
+    for anchor in MANDATORY_LITERATURE_ANCHORS:
+        hit = False
+        for rule in anchor['known_rules']:
+            if all(any(tok in haystack for tok in group) for group in rule):
+                hit = True
+                break
+        if hit:
+            matched_ids.append(anchor['id'])
+            matched_anchors.append(
+                {
+                    'id': anchor['id'],
+                    'citation': anchor['citation'],
+                    'title': anchor['title'],
+                }
+            )
+    # Also check exact normalized statement match against already-proved Atlas theorems
+    atlas_path = repo_root / 'research' / 'atlas' / 'atlas.json'
+    matched_atlas: list[str] = []
+    if atlas_path.is_file():
+        try:
+            atlas = json.loads(atlas_path.read_text(encoding='utf-8'))
+            for node in atlas.get('nodes', []):
+                if node.get('status') == 'lean_proved':
+                    stmt = ' '.join(str(node.get('statement_en', '')).lower().split())
+                    if stmt and stmt == haystack:
+                        matched_atlas.append(str(node['id']))
+        except (OSError, json.JSONDecodeError, KeyError):
+            pass
+
+    novel = not matched_ids and not matched_atlas
+    reasons: list[str] = []
+    if matched_ids:
+        reasons.append('matches mandatory anchor(s): ' + ', '.join(matched_ids))
+    if matched_atlas:
+        reasons.append('already lean_proved in Atlas: ' + ', '.join(matched_atlas))
+    return {
+        'novel': novel,
+        'verdict': 'NOVEL' if novel else 'ALREADY_KNOWN',
+        'anchors_checked': [a['id'] for a in MANDATORY_LITERATURE_ANCHORS],
+        'matched_anchor_ids': matched_ids,
+        'matched_anchors': matched_anchors,
+        'matched_atlas_ids': matched_atlas,
+        'reason': '; '.join(reasons) if reasons else 'no overlap with known mandatory anchor theorems',
+    }
+
+
+def run_exact_rational_falsifier(spec: Mapping[str, Any]) -> FalsificationOutcome:
+    """Pure-Python exact Fraction falsifier over vertex-wise adaptive vs affine costs.
+
+    Zero floating-point tolerance drift: every bound is evaluated using ``fractions.Fraction``.
+    """
+    if not isinstance(spec, Mapping):
+        raise ValueError('falsification spec must be a mapping')
+    vertices = spec.get('vertices')
+    adaptive_raw = spec.get('adaptive_optima')
+    affine_raw = spec.get('affine_costs')
+    if (
+        not isinstance(vertices, Sequence)
+        or not isinstance(adaptive_raw, Sequence)
+        or not isinstance(affine_raw, Sequence)
+        or len(vertices) == 0
+        or not (len(vertices) == len(adaptive_raw) == len(affine_raw))
+    ):
+        raise ValueError('exact rational falsifier requires non-empty equal-length vertices, adaptive_optima, affine_costs')
+
+    adaptive = [Fraction(str(x)) for x in adaptive_raw]
+    affine = [Fraction(str(x)) for x in affine_raw]
+    v_aro = max(adaptive)
+    v_adr = max(affine)
+    gap = v_adr - v_aro
+    max_vertex_gap = max(a - b for a, b in zip(affine, adaptive, strict=True))
+    instance_id = str(spec.get('instance_id') or 'exact-rational-instance').strip()
+    dim = len(vertices[0]) if isinstance(vertices[0], Sequence) and not isinstance(vertices[0], (str, bytes)) else 1
+
+    if gap > 0 or max_vertex_gap > 0:
+        witness_id = f'CE-{re.sub(r"[^A-Za-z0-9_.-]+", "-", instance_id)}'
+        return FalsificationOutcome(
+            survived=False,
+            witness_id=witness_id,
+            witness_summary=(
+                f'Exact rational falsifier refuted {instance_id}: '
+                f'V_ADR={v_adr} > V_ARO={v_aro} (gap={gap}, max_vertex_gap={max_vertex_gap}).'
+            ),
+            exact_rationals={
+                'v_aro': str(v_aro),
+                'v_adr': str(v_adr),
+                'gap': str(gap),
+                'max_vertex_gap': str(max_vertex_gap),
+            },
+            minimal_dimensions={'d': max(1, int(dim)), 'vertices': len(vertices)},
+            oracle_name='exact_rational_lp',
+        )
+    return FalsificationOutcome(
+        survived=True,
+        exact_rationals={
+            'v_aro': str(v_aro),
+            'v_adr': str(v_adr),
+            'gap': '0',
+            'max_vertex_gap': str(max_vertex_gap),
+        },
+        minimal_dimensions={'d': max(1, int(dim)), 'vertices': len(vertices)},
+        oracle_name='exact_rational_lp',
+    )
+
+
+_CHAR_LIT_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'")
+_CUSTOM_AXIOM_RE = re.compile(r'(?m)^\s*(?:(?:private|protected|local)\s+)*axiom\s+([A-Za-z_][A-Za-z0-9_.\']*)')
+_AXIOMS_LIST_RE = re.compile(r'(?:depends on axioms:|nonstandard axiom dependency:[^\[]*)\s*\[([^\]]*)\]', re.IGNORECASE)
+_CLASSICAL_CHOOSE_RE = re.compile(r'\bClassical\.(?:choose|epsilon|indefiniteDescription)\b')
+_MEASURABLE_PROOF_RE = re.compile(
+    r'\b(?:theorem|lemma)\b[\s\S]{0,240}\b(?:Measurable|BorelMeasurable|StronglyMeasurable|AEMeasurable)\b'
+)
+
+
+def _strip_lean_comments_and_strings(text: str) -> str:
+    """Strip Lean 4 line comments, nested block comments, char/string/raw-string literals, and guillemets."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    depth = 0
+    in_string = False
+    in_guillemet = False
+    raw_hashes: int | None = None
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ''
+        if depth > 0:
+            if ch == '/' and nxt == '-':
+                depth += 1
+                i += 2
+            elif ch == '-' and nxt == '/':
+                depth -= 1
+                i += 2
+            elif ch == '\n':
+                out.append('\n')
+                i += 1
+            else:
+                i += 1
+            continue
+        if in_guillemet:
+            if ch == '»':
+                in_guillemet = False
+                out.append('»')
+                i += 1
+            elif ch == '\n':
+                out.append('\n')
+                i += 1
+            else:
+                i += 1
+            continue
+        if raw_hashes is not None:
+            closing = '"' + ('#' * raw_hashes)
+            if text.startswith(closing, i):
+                out.append('""')
+                i += len(closing)
+                raw_hashes = None
+            elif ch == '\n':
+                out.append('\n')
+                i += 1
+            else:
+                i += 1
+            continue
+        if in_string:
+            if ch == '\\' and i + 1 < n:
+                if nxt == '\n':
+                    out.append('\n')
+                i += 2
+            elif ch == '"':
+                in_string = False
+                out.append('"')
+                i += 1
+            elif ch == '\n':
+                out.append('\n')
+                i += 1
+            else:
+                i += 1
+            continue
+        if ch == "'" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'»")):
+            m = _CHAR_LIT_RE.match(text, i)
+            if m:
+                out.append("''")
+                i = m.end()
+                continue
+        if ch == '«':
+            in_guillemet = True
+            out.append('«')
+            i += 1
+            continue
+        if ch == 'r' and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'")):
+            j = i + 1
+            while j < n and text[j] == '#':
+                j += 1
+            if j < n and text[j] == '"':
+                raw_hashes = j - (i + 1)
+                i = j + 1
+                continue
+        if ch == '"':
+            in_string = True
+            out.append('"')
+            i += 1
+        elif ch == '/' and nxt == '-':
+            depth = 1
+            i += 2
+        elif ch == '-' and nxt == '-':
+            while i < n and text[i] != '\n':
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return ''.join(out)
+
+
+def audit_lean_proof_artifacts(
+    lean_source: str,
+    *,
+    build_stdout: str = '',
+    build_stderr: str = '',
+    build_exit_code: int = 0,
+    axiom_stdout: str = '',
+    axiom_stderr: str = '',
+    axiom_exit_code: int = 0,
+    require_measurable_policy: bool = True,
+) -> LeanAuditResult:
+    """Fail-closed Lean 4 source + kernel build + axiom auditor.
+
+    Rejects:
+      - ``sorry``, ``admit``, ``sorryAx`` in stripped source or kernel diagnostics
+      - custom ``axiom`` declarations or any axiom outside ``{propext, Classical.choice, Quot.sound}``
+      - non-measurable ``Classical.choose`` / ``Classical.epsilon`` selector gap
+      - nonzero ``lake build`` or ``scripts/verify_lean_axioms.sh`` exit codes
+    """
+    violations: list[str] = []
+    axioms_observed: set[str] = set()
+    clean = _strip_lean_comments_and_strings(lean_source or '')
+    src_sha = _sha((lean_source or '').encode('utf-8'))
+
+    if not clean.strip():
+        violations.append('empty_lean_source')
+    if re.search(r'\b(?:sorry|sorryAx)\b', clean):
+        violations.append('sorry_detected')
+    if re.search(r'\badmit\b', clean):
+        violations.append('admit_detected')
+    for match in _CUSTOM_AXIOM_RE.finditer(clean):
+        violations.append(f'custom_axiom_declaration:{match.group(1)}')
+    if require_measurable_policy and _CLASSICAL_CHOOSE_RE.search(clean):
+        if not _MEASURABLE_PROOF_RE.search(clean):
+            violations.append('non_measurable_classical_choose_gap')
+
+    combined_diag = '\n'.join((build_stdout, build_stderr, axiom_stdout, axiom_stderr))
+    if re.search(r"\bsorryAx\b|declaration uses 'sorry'|proof placeholder", combined_diag, re.IGNORECASE):
+        violations.append('sorry_in_kernel_output')
+    if 'non_measurable_classical_choose' in combined_diag.lower():
+        violations.append('non_measurable_classical_choose_gap')
+
+    for m in _AXIOMS_LIST_RE.finditer(combined_diag):
+        for raw_ax in m.group(1).split(','):
+            ax = raw_ax.strip().strip('`"\' ')
+            if not ax:
+                continue
+            axioms_observed.add(ax)
+            if ax not in ALLOWED_LEAN_AXIOMS:
+                violations.append(f'disallowed_lean_axiom:{ax}')
+
+    if (
+        ('nonstandard axiom dependency' in combined_diag.lower() or 'missing theorem:' in combined_diag.lower())
+        and not any(v.startswith('disallowed_lean_axiom:') for v in violations)
+    ):
+        violations.append('axiom_audit_rejected')
+
+    if build_exit_code != 0:
+        violations.append(f'lake_build_failed:exit={build_exit_code}')
+    if axiom_exit_code != 0:
+        violations.append(f'verify_lean_axioms_failed:exit={axiom_exit_code}')
+
+    ordered_violations = tuple(dict.fromkeys(violations))
+    return LeanAuditResult(
+        passed=not ordered_violations,
+        violations=ordered_violations,
+        axioms_observed=tuple(sorted(axioms_observed)),
+        source_sha256=src_sha,
+    )
+
+
+def _extract_json_object(text: str) -> dict[str, Any]:
+    raw = text.strip()
+    if raw.startswith('```'):
+        lines = [line for line in raw.splitlines() if not line.strip().startswith('```')]
+        raw = '\n'.join(lines).strip()
+    start = raw.find('{')
+    end = raw.rfind('}')
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError('expected a JSON object in provider output')
+    parsed = json.loads(raw[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError('provider output JSON must be an object')
+    return parsed
+
+
+def _call_with_arity(fn: Callable, *args: Any) -> Any:
+    sig = inspect.signature(fn)
+    params = list(sig.parameters.values())
+    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params):
+        return fn(*args)
+    positional = [
+        p for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    return fn(*args[: len(positional)])
+
+
+def run_live_3family_audit_bridge(
+    ctx: Attempt,
+    *,
+    candidate_sha: str,
+    dossier_dir: Path | None,
+    adapters: LiveAdapterBundle | None,
+    l1_verifier: Callable[..., Mapping[str, Any]] | None,
+    author_family: str = 'openai',
+    repo_root: Path = REPO,
+    budget_eur: float = 3.0,
+) -> Outcome:
+    """Bridge Stage.AUDIT directly to engine.referee_panel.RefereePanel live_3family."""
+    if dossier_dir is None or not Path(dossier_dir).is_dir():
+        return Outcome(Decision.HOLD, f'missing_dossier_for_live_3family_audit at {candidate_sha}')
+    if adapters is None or adapters.opus is None:
+        return Outcome(
+            Decision.HOLD,
+            f'requires live_3family adapters (google + openai + anthropic 3rd-family arbiter) at {candidate_sha}',
+        )
+    if l1_verifier is None:
+        return Outcome(Decision.HOLD, f'missing_l1_verification_receipt at {candidate_sha}')
+
+    l1_res = _call_with_arity(l1_verifier, ctx, candidate_sha)
+    if (
+        not isinstance(l1_res, Mapping)
+        or l1_res.get('passed') is not True
+        or str(l1_res.get('candidate_sha', '')) != candidate_sha
+        or not re.fullmatch(r'[0-9a-f]{64}', str(l1_res.get('receipt_sha256', '')))
+    ):
+        return Outcome(Decision.HOLD, f'l1_verification_failed_or_sha_mismatch at {candidate_sha}')
+    l1_receipt_sha256 = str(l1_res['receipt_sha256'])
+
+    panel_timeout = max(120.0, float(ctx.spec.timeout_sec))
+    event = ctx.reserve_event('live_3family_referee_panel', tokens=min(ctx.spec.tokens, 6000))
+    try:
+        verdict = RefereePanel(repo_root).review(
+            Path(dossier_dir),
+            mode=MODE_LIVE_3FAMILY,
+            budget_eur=budget_eur,
+            google_client=adapters.neon.as_referee_client(timeout_sec=panel_timeout),
+            openai_client=adapters.astra.as_referee_client(timeout_sec=panel_timeout),
+            anthropic_client=adapters.opus.as_referee_client(timeout_sec=panel_timeout),
+            google_grounded_search=True,
+        )
+    except (RefereeError, LiveAdapterError) as exc:
+        event['status'] = 'error'
+        event['error'] = redact_secrets(str(exc))
+        ctx.store.save(ctx.state)
+        return Outcome(Decision.HOLD, f'live_3family_audit_error: {redact_secrets(str(exc))}')
+
+    verdict_dict = sanitize_checkpoint_data(verdict.to_dict())
+    ctx.store.write_file('referee-verdict.json', _encode(verdict_dict))
+    event['status'] = 'finished'
+    event['decision'] = verdict.decision
+    event['mode'] = verdict.mode
+    ctx.store.save(ctx.state)
+
+    if verdict.mode != MODE_LIVE_3FAMILY or verdict.decision != 'ACCEPT':
+        detail = '; '.join(verdict.blocking_issues) or 'requires all 3 distinct live families to ACCEPT'
+        return Outcome(Decision.HOLD, f'live_3family_audit_{verdict.decision.lower()}: {detail}')
+
+    families = sorted({r.family.strip().lower() for r in verdict.family_reviews})
+    if set(families) != {'anthropic', 'google', 'openai'}:
+        return Outcome(Decision.HOLD, f'incomplete_live_3family_set: {families}')
+
+    clean_author = author_family.strip().lower() or 'openai'
+    independent_families = sorted(f for f in families if f != clean_author)
+    if len(independent_families) < 2:
+        return Outcome(Decision.HOLD, f'insufficient_independent_referee_families for author={clean_author!r}')
+
+    l2_payload = {
+        'candidate_sha': candidate_sha,
+        'mode': verdict.mode,
+        'decision': verdict.decision,
+        'author_family': clean_author,
+        'reviewer_families': independent_families,
+        'family_reviews': verdict_dict['family_reviews'],
+    }
+    l2_receipt_sha256 = _sha(_encode(l2_payload))
+    receipt = AuditReceipt(
+        l1_candidate_sha=candidate_sha,
+        l2_candidate_sha=candidate_sha,
+        l1_receipt_sha256=l1_receipt_sha256,
+        l2_receipt_sha256=l2_receipt_sha256,
+        author_family=clean_author,
+        reviewer_family='+'.join(independent_families),
+    )
+    if not receipt.matches(candidate_sha):
+        return Outcome(Decision.HOLD, f'invalid_audit_receipt_parity at {candidate_sha}')
+
+    ctx.state['audit_panel'] = sanitize_checkpoint_data(
+        {
+            'mode': verdict.mode,
+            'decision': verdict.decision,
+            'families': families,
+            'independent_reviewer_families': independent_families,
+            'l1_receipt_sha256': l1_receipt_sha256,
+            'l2_receipt_sha256': l2_receipt_sha256,
+        }
+    )
+    ctx.store.save(ctx.state)
+    return Outcome(
+        Decision.ADVANCE,
+        f'live_3family ACCEPT at {candidate_sha}; l1={l1_receipt_sha256[:12]} l2={l2_receipt_sha256[:12]}',
+        receipt,
+    )
+
+
+def _check_clean_candidate(ctx: Attempt, repo_root: Path) -> None:
+    status = ctx.run(['git', 'status', '--porcelain=v2', '--branch', '--untracked-files=normal'], cwd=repo_root)
+    lines = status.stdout.splitlines()
+    if f"# branch.oid {ctx.state['sha']}" not in lines or any(not line.startswith('# ') for line in lines):
+        raise ValueError('candidate SHA mismatch or dirty checkout')
+
+
+def build_autonomous_discovery(
+    budget: BudgetSpec,
+    *,
+    claim_key: str,
+    mode: str = 'live',
+    adapters: LiveAdapterBundle | None = None,
+    repo_root: Path = REPO,
+    runtime_graveyard_path: Path | None = None,
+    dossier_dir: Path | None = None,
+    conjecture_proposer: Callable[..., Any] | None = None,
+    adversarial_falsifier: Callable[..., FalsificationOutcome] | None = None,
+    lean_synthesizer: Callable[..., Mapping[str, Any]] | None = None,
+    lean_verifier: Callable[..., Mapping[str, Any]] | None = None,
+    literature_checker: Callable[..., Mapping[str, Any]] | None = None,
+    l1_verifier: Callable[..., Mapping[str, Any]] | None = None,
+    audit_handler: Callable[[Attempt], Outcome] | None = None,
+    check_git_clean: bool = True,
+    stage_overrides: Mapping[Stage, StageSpec] | None = None,
+) -> ResearchGraph:
+    """Build a bounded, resumable v4 autonomous discovery graph (live Astra+Neon or offline)."""
+    norm_mode = mode.strip().lower()
+    if norm_mode not in {'live', 'offline'}:
+        raise ValueError(f"unsupported discovery mode {mode!r}; expected 'live' or 'offline'")
+
+    memory = GraveyardMemory(repo_root, runtime_path=runtime_graveyard_path)
+    plugin = get_plugin('ogu_aro', repo_root)
+
+    def _artifacts(ctx: Attempt) -> dict[str, Any]:
+        return ctx.state.setdefault('artifacts', {})
+
+    def intake(ctx: Attempt) -> Outcome:
+        if check_git_clean:
+            _check_clean_candidate(ctx, repo_root)
+        _artifacts(ctx).setdefault('mode', norm_mode)
+        return Outcome(
+            Decision.ADVANCE,
+            f'v4 autonomous discovery intake ({norm_mode}); candidate {ctx.state["sha"]}; claim {claim_key}',
+        )
+
+    def literature_pin(ctx: Attempt) -> Outcome:
+        if literature_checker is not None:
+            report = dict(_call_with_arity(literature_checker, ctx, claim_key))
+        else:
+            report = check_literature_novelty(claim_key, repo_root=repo_root)
+            if report['novel'] and norm_mode == 'live' and adapters is not None:
+                anchor_list = '\n'.join(
+                    f"- {a['id']}: {a['citation']} — {a['title']}" for a in MANDATORY_LITERATURE_ANCHORS
+                )
+                prompt = (
+                    'Perform a grounded literature novelty check for the following research target.\n'
+                    f'TARGET: {claim_key}\n\n'
+                    'MANDATORY CLASSIC & MODERN ANCHORS:\n'
+                    f'{anchor_list}\n\n'
+                    'Output a line starting with `NOVELTY_VERDICT: NOVEL` or '
+                    '`NOVELTY_VERDICT: ALREADY_KNOWN` (with `MATCHED_ANCHOR: <id>` if known).'
+                )
+                resp = ctx.invoke_adapter(
+                    adapters.neon,
+                    ProviderRequest(
+                        role='literature_novelty_check',
+                        prompt=prompt,
+                        reasoning_level=adapters.neon.reasoning_level,
+                        grounded_search=True,
+                        timeout_sec=min(120.0, ctx.spec.timeout_sec),
+                    ),
+                    cwd=repo_root,
+                    tokens=min(ctx.spec.tokens, 3000),
+                )
+                verdict_match = re.search(r'(?im)^\s*NOVELTY_VERDICT\s*:\s*(NOVEL|ALREADY_KNOWN)\s*$', resp.text)
+                if not verdict_match:
+                    return Outcome(Decision.HOLD, 'malformed_literature_novelty_verdict from gemini-4-neon')
+                verdict_val = verdict_match.group(1).upper()
+                anchor_match = re.search(r'(?im)^\s*MATCHED_ANCHOR\s*:\s*([A-Za-z0-9_.-]+)', resp.text)
+                report['live_verdict'] = verdict_val
+                report['live_stdout_sha256'] = resp.stdout_sha256
+                if verdict_val == 'ALREADY_KNOWN':
+                    report['novel'] = False
+                    report['verdict'] = 'ALREADY_KNOWN'
+                    if anchor_match:
+                        report.setdefault('matched_anchor_ids', []).append(anchor_match.group(1))
+                    report['reason'] = redact_secrets(resp.text.strip()[:300])
+
+        clean_report = sanitize_checkpoint_data(report)
+        ctx.store.write_file('literature-pin.json', _encode(clean_report))
+        _artifacts(ctx)['literature_pin'] = clean_report
+        ctx.store.save(ctx.state)
+
+        if not report.get('novel', False):
+            matched = ', '.join(report.get('matched_anchor_ids', [])) or 'prior_literature'
+            return Outcome(
+                Decision.DESCOPED,
+                f"already_known_literature ({matched}): {report.get('reason', 'known result')}",
+            )
+        return Outcome(
+            Decision.ADVANCE,
+            f"literature_pin novel against {len(MANDATORY_LITERATURE_ANCHORS)} mandatory anchors; "
+            f"digest={_sha(_encode(clean_report))[:12]}",
+        )
+
+    def falsify_first(ctx: Attempt) -> Outcome:
+        priors_xml = memory.refuted_priors()
+        lit_report = _artifacts(ctx).get('literature_pin', {})
+
+        # 1. conjecture_propose
+        if conjecture_proposer is not None:
+            proposed = _call_with_arity(conjecture_proposer, ctx, priors_xml, lit_report)
+            candidate = (
+                proposed if isinstance(proposed, ConjectureCandidate) else ConjectureCandidate.from_dict(proposed)
+            )
+        elif norm_mode == 'live' and adapters is not None:
+            prompt = (
+                'Propose ONE non-trivial high-dimensional conjecture candidate (d >= 20, parametric) '
+                'as a strict JSON object with keys: conjecture_id, statement, taxonomy, assumptions, '
+                'dimension_regime, tested_dimension, is_parametric, parameter_quantification, '
+                'structure_class, claims_scalability, lean_target_decl, lean_module.\n\n'
+                f'TARGET: {claim_key}\n\n{priors_xml}\n'
+            )
+            resp = ctx.invoke_adapter(
+                adapters.astra,
+                ProviderRequest(
+                    role='conjecture_propose',
+                    prompt=prompt,
+                    reasoning_level=adapters.astra.reasoning_level,
+                    timeout_sec=min(120.0, ctx.spec.timeout_sec),
+                ),
+                cwd=repo_root,
+                tokens=min(ctx.spec.tokens, 4000),
+                compactions=min(ctx.spec.compactions, 1),
+            )
+            parsed = _extract_json_object(resp.text)
+            parsed.setdefault('author_family', adapters.astra.family)
+            parsed.setdefault('author_model', adapters.astra.model)
+            candidate = ConjectureCandidate.from_dict(parsed)
+        else:
+            candidate = ConjectureCandidate(
+                conjecture_id=claim_key,
+                statement=f'Parametric scoped candidate for {claim_key} across d >= 20.',
+                taxonomy='exact_reformulation',
+                assumptions=('box_uncertainty', 'fixed_recourse'),
+                dimension_regime='d >= 20, T >= 10',
+                tested_dimension=20,
+                is_parametric=True,
+                parameter_quantification='for all d >= 20 and T >= 10',
+                claims_scalability=True,
+            )
+
+        # 2. Pre-screen against GraveyardMemory, GraveyardBank, and Anti-Toy Gate
+        existing_prior = memory.match_prior(candidate.conjecture_id) or memory.match_prior(candidate.statement)
+        if existing_prior is not None and existing_prior.get('status') == 'refuted':
+            return Outcome(Decision.REFUTED, f"{existing_prior['id']}: {existing_prior['witness']}")
+
+        bank = GraveyardBank(repo_root)
+        screen = bank.screen_conjecture(
+            {'statement': candidate.statement, 'assumptions': list(candidate.assumptions)}
+        )
+        if screen.killed:
+            wit_id = f'CE-{candidate.conjecture_id}'
+            matched_ids = ','.join(hit.witness_id for hit in screen.matched_witnesses)
+            matched_reasons = '; '.join(f'{hit.witness_id}: {hit.reason}' for hit in screen.matched_witnesses)
+            summary = f'Killed by Graveyard obstruction(s) {matched_ids}: {matched_reasons}'
+            memory.record_counterexample(
+                wit_id,
+                claim=candidate.statement,
+                witness=summary,
+                aliases=(candidate.conjecture_id,),
+            )
+            ctx.store.write_file('refuted-priors.xml', memory.refuted_priors().encode('utf-8'))
+            return Outcome(Decision.REFUTED, f'{wit_id}: {summary}')
+
+        anti_toy = evaluate_anti_toy(candidate.to_anti_toy_claim())
+        if not anti_toy.passed:
+            return Outcome(
+                Decision.DESCOPED,
+                f"anti_toy_gate_rejected ({anti_toy.classification}): {','.join(anti_toy.reasons)}",
+            )
+
+        # 3. Adversarial exact-rational / LP falsification BEFORE spending proof budget
+        if adversarial_falsifier is not None:
+            falsification = _call_with_arity(adversarial_falsifier, ctx, candidate)
+        elif candidate.falsification_spec and 'vertices' in candidate.falsification_spec:
+            falsification = run_exact_rational_falsifier(candidate.falsification_spec)
+        else:
+            controls = plugin.run_falsifiers(ctx.run)
+            falsification = FalsificationOutcome(
+                survived=(controls.get('status') == 'controls_reproduced'),
+                oracle_name='ogu_aro_t1_t7_battery',
+            )
+
+        if not falsification.survived:
+            wit_id = falsification.witness_id or f'CE-{candidate.conjecture_id}'
+            wit_summary = falsification.witness_summary or 'Refuted by exact-rational/LP falsifier.'
+            persisted = memory.record_counterexample(
+                wit_id,
+                claim=candidate.statement,
+                witness=wit_summary,
+                evidence=falsification.evidence_paths,
+                aliases=(candidate.conjecture_id,),
+                minimal_dimensions=falsification.minimal_dimensions,
+                instance=falsification.exact_rationals or None,
+            )
+            ctx.store.write_file('counterexample.json', _encode(sanitize_checkpoint_data(persisted)))
+            ctx.store.write_file('refuted-priors.xml', memory.refuted_priors().encode('utf-8'))
+            _artifacts(ctx)['counterexample'] = sanitize_checkpoint_data(persisted)
+            ctx.store.save(ctx.state)
+            return Outcome(Decision.REFUTED, f'{wit_id}: {wit_summary}')
+
+        cand_dict = candidate.to_dict()
+        ctx.store.write_file('candidate-conjecture.json', _encode(cand_dict))
+        _artifacts(ctx)['conjecture'] = cand_dict
+        _artifacts(ctx)['falsification'] = falsification.to_dict()
+        ctx.store.save(ctx.state)
+        return Outcome(
+            Decision.ADVANCE,
+            f"conjecture {candidate.conjecture_id} survived {falsification.oracle_name}; "
+            f"tested_d={candidate.tested_dimension}",
+        )
+
+    def conjecture_refine(ctx: Attempt) -> Outcome:
+        ctx.store.write_file('refuted-priors.xml', ctx.priors.encode('utf-8'))
+        cand_dict = _artifacts(ctx).get('conjecture')
+        if isinstance(cand_dict, Mapping):
+            prior_stmt = memory.match_prior(str(cand_dict.get('statement', '')))
+            if prior_stmt and prior_stmt.get('status') == 'refuted':
+                return Outcome(Decision.REFUTED, f"{prior_stmt['id']}: {prior_stmt['witness']}")
+            if norm_mode == 'live' and adapters is not None:
+                resp = ctx.invoke_adapter(
+                    adapters.neon,
+                    ProviderRequest(
+                        role='formalist_audit',
+                        prompt=(
+                            'Hostile mathematical formalist pre-check of conjecture before Lean synthesis.\n'
+                            f"CONJECTURE: {cand_dict.get('statement')}\n"
+                            f"ASSUMPTIONS: {cand_dict.get('assumptions')}\n"
+                            f'{ctx.priors}\n'
+                            'Emit P0/P1 findings if unsound, or NO FINDINGS if ready for Lean 4 formalization.'
+                        ),
+                        reasoning_level=adapters.neon.reasoning_level,
+                        timeout_sec=min(60.0, ctx.spec.timeout_sec),
+                    ),
+                    cwd=repo_root,
+                    tokens=min(ctx.spec.tokens, 3000),
+                    compactions=min(ctx.spec.compactions, 1),
+                )
+                if re.search(r'(?m)^\s*P[01]\s+[A-Za-z0-9_.-]+\s*:', resp.text):
+                    return Outcome(
+                        Decision.HOLD,
+                        f'formalist_precheck_blocked: {redact_secrets(resp.text.strip()[:240])}',
+                    )
+        return Outcome(
+            Decision.ADVANCE,
+            'refined conjecture with fresh <refuted_priors>; sha256=' + _sha(ctx.priors.encode('utf-8'))[:16],
+        )
+
+    def lean_prover_loop(ctx: Attempt) -> Outcome:
+        round_num = int(ctx.state['ledger']['rounds'][Stage.PROOF])
+        rounds_log: list[dict[str, Any]] = _artifacts(ctx).setdefault('lean_rounds', [])
+        prior_errors = [err for entry in rounds_log for err in entry.get('violations', [])][-8:]
+        cand_dict = _artifacts(ctx).get('conjecture', {})
+
+        if lean_synthesizer is not None:
+            synth = dict(_call_with_arity(lean_synthesizer, ctx, cand_dict, round_num, prior_errors))
+            lean_source = str(synth.get('lean_source', ''))
+            target = str(synth.get('target', cand_dict.get('lean_module', 'AroProofs.Inventory')))
+        elif norm_mode == 'live' and adapters is not None:
+            feedback = '\n'.join(f'- {e}' for e in prior_errors) if prior_errors else 'none (first round)'
+            prompt = (
+                f'Synthesize Lean 4 proof (round {round_num}/{budget.max_rounds_per_stage}). '
+                'Strict rules: ZERO sorry, ZERO admit, ZERO custom axioms, ZERO non-measurable Classical.choose.\n'
+                f"CONJECTURE: {cand_dict.get('statement', claim_key)}\n"
+                f'PRIOR ROUND ERRORS (COMPACTED):\n{feedback}\n'
+            )
+            resp = ctx.invoke_adapter(
+                adapters.astra,
+                ProviderRequest(
+                    role='lean_proof_synthesis',
+                    prompt=prompt,
+                    reasoning_level=adapters.astra.reasoning_level,
+                    timeout_sec=min(120.0, ctx.spec.timeout_sec),
+                ),
+                cwd=repo_root,
+                tokens=min(ctx.spec.tokens, 2000),
+                compactions=min(ctx.spec.compactions, 1),
+            )
+            lean_source = resp.text
+            target = str(cand_dict.get('lean_module', 'AroProofs.Inventory'))
+        else:
+            raise ValueError('lean_prover_loop requires a live Astra adapter or injected lean_synthesizer')
+
+        ctx.store.write_file(f'lean-round-{round_num}.lean', lean_source.encode('utf-8'))
+
+        # Static audit runs immediately (fail-closed before wasting kernel time if broken,
+        # while still honoring kernel verification when static checks pass).
+        static_audit = audit_lean_proof_artifacts(lean_source)
+        if not static_audit.passed:
+            rounds_log.append(
+                {
+                    'round': round_num,
+                    'passed': False,
+                    'violations': list(static_audit.violations),
+                    'source_sha256': static_audit.source_sha256,
+                }
+            )
+            ctx.store.save(ctx.state)
+            return Outcome(
+                Decision.RETRY,
+                f"lean_round_{round_num}_rejected: {','.join(static_audit.violations)}",
+            )
+
+        if lean_verifier is not None:
+            ver = dict(_call_with_arity(lean_verifier, ctx, lean_source, target))
+            build_stdout = str(ver.get('build_stdout', ''))
+            build_stderr = str(ver.get('build_stderr', ''))
+            build_exit = int(ver.get('build_exit_code', 0))
+            axiom_stdout = str(ver.get('axiom_stdout', ''))
+            axiom_stderr = str(ver.get('axiom_stderr', ''))
+            axiom_exit = int(ver.get('axiom_exit_code', 0))
+        else:
+            lean_dir = repo_root / 'verification' / 'lean'
+            elan_lake = Path.home() / '.elan' / 'bin' / 'lake'
+            lake_bin = shutil.which('lake') or (str(elan_lake) if elan_lake.is_file() else 'lake')
+            try:
+                build_res = ctx.run([lake_bin, 'build', target], cwd=lean_dir)
+                build_stdout, build_stderr, build_exit = build_res.stdout, build_res.stderr, build_res.returncode
+            except subprocess.CalledProcessError as exc:
+                build_stdout = exc.stdout or ''
+                build_stderr = exc.stderr or ''
+                build_exit = exc.returncode
+            try:
+                ax_res = ctx.run(
+                    ['bash', '-c', 'source scripts/verify_lean_axioms.sh && verify_lean_axioms'],
+                    cwd=repo_root,
+                )
+                axiom_stdout, axiom_stderr, axiom_exit = ax_res.stdout, ax_res.stderr, ax_res.returncode
+            except subprocess.CalledProcessError as exc:
+                axiom_stdout = exc.stdout or ''
+                axiom_stderr = exc.stderr or ''
+                axiom_exit = exc.returncode
+
+        full_audit = audit_lean_proof_artifacts(
+            lean_source,
+            build_stdout=build_stdout,
+            build_stderr=build_stderr,
+            build_exit_code=build_exit,
+            axiom_stdout=axiom_stdout,
+            axiom_stderr=axiom_stderr,
+            axiom_exit_code=axiom_exit,
+        )
+        violations = list(full_audit.violations)
+
+        # In live mode, verify Lean-vs-LaTeX semantic parity using gemini-4-neon
+        if full_audit.passed and norm_mode == 'live' and adapters is not None:
+            parity_resp = ctx.invoke_adapter(
+                adapters.neon,
+                ProviderRequest(
+                    role='lean_latex_parity',
+                    prompt=(
+                        'Verify strict Lean-vs-LaTeX semantic parity (quantifiers, chronology, hypotheses, signs).\n'
+                        f"CONJECTURE: {cand_dict.get('statement', claim_key)}\n"
+                        f'LEAN SOURCE:\n{lean_source}\n'
+                        'Output `PARITY_VERDICT: ALIGNED` or `PARITY_VERDICT: MISMATCH` with explanation.'
+                    ),
+                    reasoning_level=adapters.neon.reasoning_level,
+                    timeout_sec=min(120.0, ctx.spec.timeout_sec),
+                ),
+                cwd=repo_root,
+                tokens=min(ctx.spec.tokens - ctx.used['tokens'], 1000),
+            )
+            if not re.search(r'(?im)^\s*PARITY_VERDICT\s*:\s*ALIGNED\s*$', parity_resp.text):
+                violations.append('lean_latex_parity_mismatch')
+
+        passed = not violations
+        round_record = {
+            'round': round_num,
+            'passed': passed,
+            'violations': violations,
+            'axioms_observed': list(full_audit.axioms_observed),
+            'source_sha256': full_audit.source_sha256,
+            'target': target,
+        }
+        rounds_log.append(round_record)
+        ctx.store.save(ctx.state)
+
+        if not passed:
+            return Outcome(Decision.RETRY, f"lean_round_{round_num}_rejected: {','.join(violations)}")
+
+        ctx.store.write_file('lean-proof-receipt.json', _encode(round_record))
+        _artifacts(ctx)['lean_proof'] = round_record
+        ctx.store.save(ctx.state)
+        return Outcome(
+            Decision.ADVANCE,
+            f"lean_prover_loop passed on round {round_num}; source_sha256={full_audit.source_sha256[:12]}",
+        )
+
+    def cross_family_audit(ctx: Attempt) -> Outcome:
+        if audit_handler is not None:
+            return audit_handler(ctx)
+        if norm_mode != 'live':
+            return Outcome(
+                Decision.HOLD,
+                f"requires live_3family cross-family audit at {ctx.state['sha']}",
+            )
+        cand_dict = _artifacts(ctx).get('conjecture', {})
+        author_family = str(cand_dict.get('author_family', 'openai'))
+        return run_live_3family_audit_bridge(
+            ctx,
+            candidate_sha=ctx.state['sha'],
+            dossier_dir=dossier_dir,
+            adapters=adapters,
+            l1_verifier=l1_verifier,
+            author_family=author_family,
+            repo_root=repo_root,
+        )
+
+    def study_guide(ctx: Attempt) -> Outcome:
+        text = plugin.export_study_brief().encode('utf-8')
+        ctx.store.write_file('study.md', text)
+        return Outcome(Decision.ADVANCE, 'study.md sha256=' + _sha(text))
+
+    # Resource envelope fitting inside default BudgetSpec() even under a 4-round lean_proof run:
+    #   calls: 1 + 2 + 5 + 2 + 4*4 + 4 + 1 = 31 <= 32
+    #   tokens: 0 + 3000 + 4000 + 3000 + 4*3000 + 6000 + 0 = 28000 <= 32000
+    #   compactions: 0 + 0 + 1 + 1 + 4*1 + 0 + 0 = 6 <= 6
+    default_specs = (
+        StageSpec(Stage.INTAKE, timeout_sec=10, calls=1, tokens=0, compactions=0, replay_safe=True),
+        StageSpec(Stage.LITERATURE, timeout_sec=120, calls=2, tokens=3000, compactions=0, replay_safe=True),
+        StageSpec(Stage.FALSIFY, timeout_sec=120, calls=5, tokens=4000, compactions=1, replay_safe=True),
+        StageSpec(Stage.REFINE, timeout_sec=60, calls=2, tokens=3000, compactions=1, replay_safe=True),
+        StageSpec(Stage.PROOF, timeout_sec=120, calls=4, tokens=3000, compactions=1, replay_safe=True),
+        StageSpec(Stage.AUDIT, timeout_sec=120, calls=4, tokens=6000, compactions=0, replay_safe=False),
+        StageSpec(Stage.GUIDE, timeout_sec=30, calls=1, tokens=0, compactions=0, replay_safe=True),
+    )
+    overrides = dict(stage_overrides or {})
+    plan = [overrides.get(spec.stage, spec) for spec in default_specs]
+
+    handlers = {
+        Stage.INTAKE: intake,
+        Stage.LITERATURE: literature_pin,
+        Stage.FALSIFY: falsify_first,
+        Stage.REFINE: conjecture_refine,
+        Stage.PROOF: lean_prover_loop,
+        Stage.AUDIT: cross_family_audit,
+        Stage.GUIDE: study_guide,
+    }
+    return ResearchGraph(
+        plan,
+        handlers,
+        budget,
+        recipe=f'ogu_aro:autonomous-discovery-{norm_mode}:v4',
+        priors=memory.refuted_priors,
+        claim_key=claim_key,
+        lookup=memory.match_prior,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Unified CLI entrypoint for offline OPR-02 replay and live Astra+Neon discovery."""
+    from engine.v4_replay import build_replay
+
+    ap = argparse.ArgumentParser(description='Autoresearcher v4 resumable discovery & replay runner.')
+    ap.add_argument('--mode', choices=('replay', 'live'), default='replay',
+                    help='Execution mode: deterministic offline OPR-02 replay or live Astra+Neon discovery')
+    ap.add_argument('--run-id', required=True, help='unique local receipt ID for an existing card')
+    ap.add_argument('--sha', required=True, help='full clean candidate commit (also required on resume)')
+    ap.add_argument('--claim-key', default='terminal_buffer_exact')
+    ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--preflight', action='store_true', help='print the estimate without running any stages')
+    ap.add_argument('--dossier', default=None, help='dossier directory for live_3family cross-family audit')
+    ap.add_argument('--neon-backend', choices=('agy', 'gemini_api'), default='agy',
+                    help='Google gemini-4-neon transport backend in --mode live')
+    ap.add_argument('--neon-effort', choices=('high', 'xhigh'), default='high',
+                    help='Google gemini-4-neon reasoning effort in --mode live')
+    args = ap.parse_args(argv)
+    try:
+        if args.mode == 'replay':
+            graph = build_replay(BudgetSpec(), args.claim_key)
+        else:
+            store_preview = DurableRunStore(args.run_id)
+            bundle = LiveAdapterBundle(
+                astra=PiAstraAdapter(),
+                neon=NeonAdapter(backend=args.neon_backend, reasoning_level=args.neon_effort),
+                opus=OpusArbiterAdapter(),
+            )
+            graph = build_autonomous_discovery(
+                BudgetSpec(),
+                claim_key=args.claim_key,
+                mode='live',
+                adapters=bundle,
+                runtime_graveyard_path=store_preview.directory / 'graveyard_runtime.json',
+                dossier_dir=Path(args.dossier) if args.dossier else None,
+            )
+        if args.preflight:
+            print(json.dumps(graph.estimate, sort_keys=True))
+            return 0
+        store = DurableRunStore(args.run_id)
+        state = graph.execute(store, args.sha, resume=args.resume)
+        print(json.dumps({k: state[k] for k in ('stage', 'sha', 'ledger')}, sort_keys=True))
+        print(f"{state['history'][-1]['reason']}\nCheckpoint: {store.path}")
+        ok_stages = (Stage.READY, Stage.REFUTED) if args.mode == 'replay' else (Stage.READY, Stage.REFUTED, Stage.DESCOPED)
+        return 0 if state['stage'] in ok_stages else 2
+    except (ValueError, OSError, KeyError, LiveAdapterError) as exc:
+        ap.exit(2, f'v4: {redact_secrets(str(exc))}\n')
+
+
 if __name__ == '__main__':
-    from engine.v4_replay import main
     raise SystemExit(main())

@@ -8,9 +8,15 @@ edges between them. Loading memory neither runs a checker nor attests a claim.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 from xml.etree.ElementTree import Element, SubElement, indent, tostring
+
+from engine.live_adapters import redact_secrets
 
 _REGISTRY = "domains/ogu_aro/graveyard_witnesses/registry.json"
 _ATLAS = "research/atlas/atlas.json"
@@ -35,15 +41,27 @@ def _check_refs(checks: list[dict]) -> list[str]:
     return refs
 
 
-class GraveyardMemory:
-    """A deterministic snapshot of repo_root, with no cache or writable DB."""
+def _sync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
-    def __init__(self, repo_root: Path):
+
+class GraveyardMemory:
+    """Deterministic snapshot of repo_root with optional crash-safe runtime persistence."""
+
+    def __init__(self, repo_root: Path, *, runtime_path: Path | None = None):
         registry = _load(repo_root, _REGISTRY)["witnesses"]
         atlas = {n["id"]: n for n in _load(repo_root, _ATLAS)["nodes"]}
         frontier = _load(repo_root, _FRONTIER)
         self._nodes: dict[str, dict] = {}
         self._keys: dict[str, str] = {}
+        self._runtime_path: Path | None = (
+            Path(runtime_path).expanduser().resolve() if runtime_path is not None else None
+        )
+        self._runtime_records: dict[str, dict[str, Any]] = {}
 
         # Never silently drop a new control (or infer that it is a refutation).
         annotations = frontier["registry_annotations"]
@@ -78,6 +96,101 @@ class GraveyardMemory:
             if source not in self._nodes or target not in self._nodes:
                 raise ValueError(f"Dangling frontier edge: {source} -> {target}")
             self._edges.append({"source": source, "relation": relation, "target": target})
+
+        if self._runtime_path is not None and self._runtime_path.is_file():
+            self._load_runtime_records()
+
+    def _load_runtime_records(self) -> None:
+        if self._runtime_path is None:
+            return
+        doc = json.loads(self._runtime_path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict) or doc.get("schema_version") != 1:
+            raise ValueError(f"Unsupported runtime graveyard schema in {self._runtime_path.name}")
+        records = doc.get("records")
+        if not isinstance(records, dict):
+            raise ValueError(f"Malformed runtime graveyard records in {self._runtime_path.name}")
+        for key, record in sorted(records.items()):
+            if not isinstance(key, str) or not key.strip() or not isinstance(record, dict):
+                raise ValueError("Invalid runtime graveyard record entry")
+            if record.get("status") != "refuted":
+                raise ValueError(f"Runtime graveyard only stores refuted counterexamples: {key!r}")
+            stored = deepcopy(record)
+            self._add(key, stored)
+            self._runtime_records[key] = stored
+
+    def _persist_runtime_records(self) -> None:
+        if self._runtime_path is None:
+            return
+        self._runtime_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        payload = json.dumps(
+            {"schema_version": 1, "records": self._runtime_records},
+            sort_keys=True,
+            ensure_ascii=False,
+            indent=2,
+        ).encode("utf-8")
+        with tempfile.NamedTemporaryFile(dir=self._runtime_path.parent, delete=False) as stream:
+            tmp = Path(stream.name)
+            try:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(tmp, self._runtime_path)
+                _sync_dir(self._runtime_path.parent)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    def record_counterexample(
+        self,
+        witness_id: str,
+        *,
+        claim: str,
+        witness: str,
+        evidence: Sequence[str] = (),
+        aliases: Sequence[str] = (),
+        minimal_dimensions: Mapping[str, int] | None = None,
+        instance: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persist a newly falsified counterexample so it enters <refuted_priors>."""
+        if not isinstance(witness_id, str) or not witness_id.strip():
+            raise ValueError("witness_id must be a non-empty string")
+        if not isinstance(claim, str) or not claim.strip():
+            raise ValueError("claim must be a non-empty string")
+        if not isinstance(witness, str) or not witness.strip():
+            raise ValueError("witness must be a non-empty string")
+
+        key = redact_secrets(witness_id.strip())
+        clean_claim = redact_secrets(claim.strip())
+        clean_witness = redact_secrets(witness.strip())
+        clean_aliases = [redact_secrets(str(a).strip()) for a in aliases if str(a).strip()]
+        clean_evidence = [redact_secrets(str(e).strip()) for e in evidence if str(e).strip()]
+
+        record: dict[str, Any] = {
+            "status": "refuted",
+            "claim": clean_claim,
+            "witness": clean_witness,
+            "evidence": clean_evidence,
+        }
+        if clean_aliases:
+            record["aliases"] = clean_aliases
+        if minimal_dimensions is not None:
+            record["minimal_dimensions"] = {str(k): int(v) for k, v in minimal_dimensions.items()}
+        if instance is not None:
+            record["instance"] = deepcopy(dict(instance))
+
+        existing = self.lookup(key)
+        if existing is not None:
+            if (
+                existing.get("status") == "refuted"
+                and existing.get("claim") == clean_claim
+                and existing.get("witness") == clean_witness
+            ):
+                return existing
+            raise ValueError(f"Conflicting graveyard witness already exists for {key!r}")
+
+        self._add(key, record)
+        self._runtime_records[key] = deepcopy(record)
+        self._persist_runtime_records()
+        return deepcopy(self._nodes[key])
 
     def _add(self, key: str, record: dict) -> None:
         for name in [key, *record.get("aliases", [])]:
