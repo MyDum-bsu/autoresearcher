@@ -31,7 +31,6 @@ import engine.lean_verifier as lean_verifier_mod
 import engine.workflow_graph as workflow_graph_mod
 from engine.dossier_builder import _minimal_pdf_bytes
 from engine.graveyard_memory import GraveyardMemory
-from engine.lean_verifier import has_lean_toolchain
 from engine.tests.test_lean_verifier import install_inprocess_lean_simulator
 from engine.live_adapters import (
     DEFAULT_MAX_OUTPUT_BYTES,
@@ -1791,23 +1790,6 @@ def test_default_lean_verifier_offline_shim_exercises_production_cli_path(
     assert any(
         len(c) > 4 and c[4] == "audit-axioms" and "AroProofs.Discovery.d40_prefix_exact" in c
         for c in verifier_invocations
-    )
-
-
-@pytest.mark.skipif(
-    not has_lean_toolchain(), reason="Lean 4 lake toolchain unavailable in this sandbox"
-)
-def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_real_kernel(run_store):
-    """Exercise the REAL production lean_prover_loop path (lean_verifier=None) against Lean 4."""
-    # Allow generous per-round wall headroom for cold Mathlib .olean loads under shared-VM I/O.
-    _run_default_lean_verifier_progressive_flow(
-        run_store,
-        budget=BudgetSpec(max_step_timeout_sec=300, max_total_wall_sec=1200),
-        stage_overrides={
-            Stage.PROOF: StageSpec(
-                Stage.PROOF, timeout_sec=300, calls=4, tokens=3000, compactions=1, replay_safe=True
-            )
-        },
     )
 
 

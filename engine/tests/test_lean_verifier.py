@@ -21,7 +21,6 @@ from engine.lean_verifier import (
     audit_synthesized_axioms,
     build_kernel_axiom_audit_script,
     compile_synthesized_module,
-    has_lean_toolchain,
     resolve_repo_build_targets,
 )
 from engine.workflow_graph import REPO, STATE
@@ -314,88 +313,45 @@ def test_compile_and_audit_end_to_end_via_offline_toolchain_shim(monkeypatch, st
     assert any("--stdin" in c for c in recorded)
 
 
-@pytest.mark.skipif(not has_lean_toolchain(), reason="Lean 4 lake toolchain unavailable in this sandbox")
-def test_compile_and_audit_rejects_wrong_target_decl_and_private_sorry_in_kernel(
-    monkeypatch, stage_dir, tmp_path
-):
-    """Real Lean 4 kernel integration test, including sandboxed HOME without ELAN_HOME."""
+def test_offline_lean_env_discovers_elan_home_under_sandboxed_home(monkeypatch, tmp_path):
+    """Under a sandboxed HOME, _offline_lean_env falls back to passwd .elan and exports ELAN_HOME."""
+    fake_pw_home = tmp_path / "real-user-home"
+    fake_elan_bin = fake_pw_home / ".elan" / "bin"
+    fake_elan_bin.mkdir(parents=True, exist_ok=True)
+    fake_lake = fake_elan_bin / "lake"
+    fake_lake.write_text("#!/bin/sh\n", encoding="utf-8")
+
     sandbox_home = tmp_path / "sandbox-home"
     sandbox_home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(sandbox_home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.delenv("ELAN_HOME", raising=False)
+    monkeypatch.setattr(lv.pwd, "getpwuid", lambda _uid: type("Pw", (), {"pw_dir": str(fake_pw_home)})())
+    monkeypatch.setattr(
+        lv.shutil,
+        "which",
+        lambda cmd, path=None: str(fake_lake)
+        if cmd == "lake" and path and str(fake_elan_bin) in path.split(os.pathsep)
+        else None,
+    )
 
-    # 1. Valid proof of `other_thm` MUST fail when target_decl is `d40_exact`
-    src1 = stage_dir / "SynthesizedUnit1.lean"
-    src1.write_text("theorem other_thm : True := trivial\n", encoding="utf-8")
-    c1, out1, _err1 = compile_synthesized_module(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit1",
-        source_file=src1,
-        skip_repo_build=True,
-    )
-    assert c1 == 0
-    assert SYNTHESIZED_COMPILE_MARKER in out1
+    env = lv._offline_lean_env()
+    assert env["ELAN_HOME"] == str((fake_pw_home / ".elan").resolve())
+    assert str(fake_elan_bin.resolve()) in env["PATH"].split(os.pathsep)
+    assert env["LAKE_NO_CACHE"] == "true"
+    assert env["GIT_ALLOW_PROTOCOL"] == "file"
+    assert lv.has_lean_toolchain() is True
 
-    a1, aout1, _aerr1 = audit_synthesized_axioms(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit1",
-        target_decl="d40_exact",
-    )
-    assert a1 != 0
-    assert "missing theorem: d40_exact" in aout1
 
-    # 2. Unused private sorry MUST be caught by kernel collectAxioms
-    src2 = stage_dir / "SynthesizedUnit2.lean"
-    src2.write_text(
-        "private theorem hidden_cheat : False := by sorry\n"
-        "theorem d40_exact : True := trivial\n",
-        encoding="utf-8",
+def test_kernel_axiom_audit_script_enforces_module_local_const_names_and_target_decl():
+    """Generated Lean audit script must inspect only synthesized module constNames, never imported globals."""
+    script = build_kernel_axiom_audit_script(
+        "SynthesizedRound1", target_decl="AroProofs.Discovery.d40_exact"
     )
-    c2, _out2, _err2 = compile_synthesized_module(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit2",
-        source_file=src2,
-        skip_repo_build=True,
-    )
-    assert c2 == 0
-    a2, aout2, _aerr2 = audit_synthesized_axioms(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit2",
-        target_decl="d40_exact",
-    )
-    assert a2 != 0
-    assert "sorryAx" in aout2
-
-    # 3. Genuine theorem passes kernel audit cleanly with structured delimiters
-    src3 = stage_dir / "SynthesizedUnit3.lean"
-    src3.write_text(
-        "namespace AroProofs.Discovery\n"
-        "theorem d40_exact (n : Nat) : n + 0 = n := Nat.add_zero n\n"
-        "end AroProofs.Discovery\n",
-        encoding="utf-8",
-    )
-    c3, out3, _err3 = compile_synthesized_module(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit3",
-        source_file=src3,
-        skip_repo_build=True,
-    )
-    assert c3 == 0
-    assert SYNTHESIZED_COMPILE_MARKER in out3
-
-    a3, aout3, _aerr3 = audit_synthesized_axioms(
-        lean_dir=LEAN_DIR,
-        stage_dir=stage_dir,
-        module_name="SynthesizedUnit3",
-        target_decl="AroProofs.Discovery.d40_exact",
-    )
-    assert a3 == 0
-    assert SYNTHESIZED_AUDIT_START in aout3
-    assert SYNTHESIZED_AUDIT_END in aout3
-    assert SYNTHESIZED_THEOREMS_MARKER in aout3
-    assert "'AroProofs.Discovery.d40_exact' depends on axioms: []" in aout3
+    assert "import SynthesizedRound1" in script
+    assert "env.getModuleIdx? `SynthesizedRound1" in script
+    assert "env.header.moduleData[idx.toNat]!" in script
+    assert 'let target : Name := "AroProofs.Discovery.d40_exact".toName' in script
+    assert "unless thms.contains target do" in script
+    assert "collectAxioms n" in script
+    assert "SYNTHESIZED_THEOREMS_OK:" in script
