@@ -213,6 +213,32 @@ def test_scalability_claim_rejects_toy_dimensions_below_20():
     assert not v_missing.passed
     assert "toy_dimension_scaling_claim" in v_missing.reasons
 
+    # dimensions={"n": 200} alone is NOT evidence of tested spatial/state dimension d >= 20
+    v_n_only = evaluate_anti_toy(
+        {
+            "kind": "positive_theorem",
+            "taxonomy": "policy_class_exactness",
+            "is_parametric": True,
+            "parameter_quantification": "for all n >= 1",
+            "claims_scalability": True,
+            "dimensions": {"n": 200},
+        }
+    )
+    assert not v_n_only.passed
+    assert "toy_dimension_scaling_claim" in v_n_only.reasons
+
+    v_tested_n_only = evaluate_anti_toy(
+        positive_claim(claims_scalability=True, tested_dimensions={"n": 200, "T": 100})
+    )
+    assert not v_tested_n_only.passed
+    assert "toy_dimension_scaling_claim" in v_tested_n_only.reasons
+
+    v_d19_n200 = evaluate_anti_toy(
+        positive_claim(claims_scalability=True, dimensions={"d": 19, "n": 200})
+    )
+    assert not v_d19_n200.passed
+    assert "toy_dimension_scaling_claim" in v_d19_n200.reasons
+
     # Prose scalability/high-dimensional claim with d=4 rejected
     v_prose = evaluate_anti_toy(
         positive_claim(

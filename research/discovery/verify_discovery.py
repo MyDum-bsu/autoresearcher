@@ -35,7 +35,9 @@ from research.discovery.loop import (  # noqa: E402
     check_frozen_core_sha256,
 )
 from research.discovery.routing import (  # noqa: E402
+    MODEL_CLAUDE_OPUS_5_5,
     MODEL_GEMINI_4_NEON,
+    MODEL_GPT_6_2_ASTRA,
     MODEL_OPUS_5_5_SURGICAL,
     STAGE_ROUTING_MATRIX,
     FormalGateViolationError,
@@ -45,6 +47,7 @@ from research.discovery.routing import (  # noqa: E402
     validate_model_spec,
     validate_review_separation,
     validate_routing_matrix,
+    validate_three_family_referee_panel,
 )
 from research.discovery.state import (  # noqa: E402
     STATE_FILENAME,
@@ -65,6 +68,9 @@ def _expect(cond: bool, msg: str) -> None:
 def verify_discovery_pipeline(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, Any]:
     """Run routing audit, frozen-core audit, and both end-to-end offline dry-runs."""
     routing_summary = validate_routing_matrix(STAGE_ROUTING_MATRIX)
+    validate_three_family_referee_panel(
+        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA, MODEL_CLAUDE_OPUS_5_5)
+    )
 
     frozen_ok, frozen_errors = check_frozen_core_sha256(repo_root)
     _expect(frozen_ok, f"Frozen Lean 4 core integrity failed: {frozen_errors}")
@@ -234,18 +240,31 @@ def run_self_test() -> int:
         lambda: validate_model_spec(non_ds, role="engineering"),
     )
 
-    # 5. Surgical `opus-5.5` without trigger/quota AND rogue executor payload smuggle MUST fail
+    # 5. Standalone `claude-opus-5.5` for semantic alignment (even with surgical trigger + quota)
+    #    AND rogue executor payload smuggle MUST fail closed under D-76
     _expect_raises(
         RoutingPolicyError,
-        "surgical_trigger",
-        "unauthorized-surgical-opus",
+        "strictly requires google/gemini-4-neon",
+        "standalone-opus-semantic-alignment",
         lambda: validate_review_separation(
             MODEL_GEMINI_4_NEON,
             MODEL_OPUS_5_5_SURGICAL,
-            surgical_trigger=False,
-            opus_quota_remaining=0,
+            surgical_trigger=True,
+            opus_quota_remaining=1,
         ),
     )
+    with tempfile.TemporaryDirectory(prefix="aro-r12-opus-flag-") as tmp_flag:
+        _expect_raises(
+            RoutingPolicyError,
+            "forbidden under d-76",
+            "standalone-surgical-opus-loop-flag",
+            lambda: DiscoveryLoop(
+                pathlib.Path(tmp_flag),
+                requested_node_id="conj-o4-closure-scheduling",
+                surgical_opus=True,
+                opus_quota=1,
+            ),
+        )
 
     class _RogueOpusSmuggleExecutor(OfflineMockExecutor):
         def audit_semantic_alignment(
@@ -267,8 +286,6 @@ def run_self_test() -> int:
             pathlib.Path(tmp),
             executor=_RogueOpusSmuggleExecutor(scenario="prove"),
             requested_node_id="conj-o4-closure-scheduling",
-            surgical_opus=True,
-            opus_quota=0,
         )
         _expect_raises(
             RoutingPolicyError,

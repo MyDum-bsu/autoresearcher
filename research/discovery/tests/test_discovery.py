@@ -36,6 +36,7 @@ from research.discovery.routing import (
     validate_model_spec,
     validate_review_separation,
     validate_routing_matrix,
+    validate_three_family_referee_panel,
 )
 from research.discovery.state import (
     STATE_FILENAME,
@@ -100,26 +101,24 @@ class TestRoutingPolicy(unittest.TestCase):
         rev_for_pi = select_reviewer_route(MODEL_PI_SOL)
         self.assertEqual(rev_for_pi.canonical_id, "google/gemini-4-neon")
 
-        # Surgical claude-opus-5.5 permitted ONLY when explicitly triggered AND quota > 0
-        rev_opus = select_reviewer_route(
-            MODEL_GEMINI_4_NEON, surgical_trigger=True, opus_quota_remaining=2
-        )
-        self.assertEqual(rev_opus.canonical_id, "anthropic/claude-opus-5.5")
+        # Standalone surgical claude-opus-5.5 routing is banned under D-76 (reserved strictly
+        # for the 3rd independent seat in a live 3-family referee panel)
+        for kwargs in (
+            {"surgical_trigger": True, "opus_quota_remaining": 2},
+            {"surgical_trigger": True, "opus_quota_remaining": 0, "prefer_surgical_opus": True},
+            {"surgical_trigger": False, "opus_quota_remaining": 5, "prefer_surgical_opus": True},
+            {"surgical_trigger": True, "opus_quota_remaining": 5, "prefer_surgical_opus": True},
+        ):
+            with self.assertRaises(RoutingPolicyError):
+                select_reviewer_route(MODEL_GEMINI_4_NEON, **kwargs)
 
-        with self.assertRaises(RoutingPolicyError):
-            select_reviewer_route(
-                MODEL_GEMINI_4_NEON,
-                surgical_trigger=True,
-                opus_quota_remaining=0,
-                prefer_surgical_opus=True,
-            )
-        with self.assertRaises(RoutingPolicyError):
-            select_reviewer_route(
-                MODEL_GEMINI_4_NEON,
-                surgical_trigger=False,
-                opus_quota_remaining=5,
-                prefer_surgical_opus=True,
-            )
+        # SEMANTIC_ALIGNMENT_AUDIT routing matrix must not include Anthropic Opus even as fallback
+        align_route = STAGE_ROUTING_MATRIX["SEMANTIC_ALIGNMENT_AUDIT"]
+        self.assertEqual(align_route.primary.canonical_id, "openai/gpt-6.2-astra")
+        self.assertEqual(
+            tuple(fb.canonical_id for fb in align_route.fallbacks),
+            ("google/gemini-4-neon",),
+        )
 
         # Rogue / low-reasoning model forbidden for semantic alignment audit
         with self.assertRaises(RoutingPolicyError):
@@ -133,13 +132,24 @@ class TestRoutingPolicy(unittest.TestCase):
                 role="semantic_alignment_audit",
             )
 
-        # Self-acceptance forbidden
+        # Opus forbidden for semantic_alignment_audit / hard_math_review even with trigger + quota
+        for forbidden_audit_role in ("semantic_alignment_audit", "hard_math_review"):
+            with self.assertRaises(RoutingPolicyError):
+                validate_model_spec(
+                    MODEL_CLAUDE_OPUS_5_5,
+                    role=forbidden_audit_role,
+                    surgical_trigger=True,
+                    opus_quota_remaining=1,
+                    third_family_referee=True,
+                )
+
+        # Self-acceptance and standalone Opus review separation forbidden
         with self.assertRaises(RoutingPolicyError):
             validate_review_separation(MODEL_GEMINI_4_NEON, MODEL_GEMINI_4_NEON)
         with self.assertRaises(RoutingPolicyError):
             validate_review_separation(
-                MODEL_OPUS_5_5_SURGICAL,
-                MODEL_OPUS_5_5_SURGICAL,
+                MODEL_GEMINI_4_NEON,
+                MODEL_CLAUDE_OPUS_5_5,
                 surgical_trigger=True,
                 opus_quota_remaining=1,
             )
@@ -256,27 +266,25 @@ class TestDiscoveryLoopWorkflows(unittest.TestCase):
             self.assertEqual(len(st_done.lemmas), 3)
             self.assertTrue(all(lm["sorry_free"] for lm in st_done.lemmas))
 
-    def test_surgical_opus_consumes_quota_during_alignment_audit(self) -> None:
+    def test_discovery_loop_rejects_standalone_surgical_opus_for_semantic_alignment(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aro-test-opus-") as tmp:
             sdir = pathlib.Path(tmp)
-            loop = DiscoveryLoop(
-                sdir,
-                scenario="prove",
-                requested_node_id="conj-o4-closure-scheduling",
-                surgical_opus=True,
-                opus_quota=1,
-            )
-            st = loop.run()
-            self.assertEqual(st.status, "PROVED")
-            self.assertEqual(st.opus_quota_remaining, 0)
-            self.assertEqual(
-                st.alignment_verdict["reviewer_route"]["provider"],
-                "anthropic",
-            )
-            self.assertEqual(
-                st.alignment_verdict["reviewer_route"]["model"],
-                "claude-opus-5.5",
-            )
+            with self.assertRaises(RoutingPolicyError):
+                DiscoveryLoop(
+                    sdir,
+                    scenario="prove",
+                    requested_node_id="conj-o4-closure-scheduling",
+                    surgical_opus=True,
+                    opus_quota=1,
+                )
+            with self.assertRaises(RoutingPolicyError):
+                DiscoveryLoop(
+                    sdir,
+                    scenario="prove",
+                    requested_node_id="conj-o4-closure-scheduling",
+                    surgical_opus=True,
+                    opus_quota=0,
+                )
 
     def test_state_store_rejects_tampered_and_stale_files(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aro-test-state-") as tmp:
@@ -334,8 +342,6 @@ class TestDiscoveryLoopWorkflows(unittest.TestCase):
                 pathlib.Path(tmp),
                 executor=RogueOpusExecutor(scenario="prove"),
                 requested_node_id="conj-o4-closure-scheduling",
-                surgical_opus=True,
-                opus_quota=0,
             )
             with self.assertRaises(RoutingPolicyError):
                 loop.run()
@@ -492,30 +498,48 @@ def test_d76_heavy_math_routing_bans_carbon_and_enforces_neon_astra_opus_roles()
             role="formalist_review",
         )
 
-    # Anthropic claude-opus-5.5 forbidden for creative math, formalist, literature even with trigger+quota
-    for forbidden_role in ("creative_math", "formalist_review", "literature_grounding", "engineering"):
+    # Anthropic claude-opus-5.5 forbidden for ALL standalone roles even with trigger+quota
+    for forbidden_role in (
+        "creative_math",
+        "formalist_review",
+        "literature_grounding",
+        "hard_math_review",
+        "semantic_alignment_audit",
+        "engineering",
+    ):
         with pytest.raises(RoutingPolicyError):
             validate_model_spec(
                 MODEL_CLAUDE_OPUS_5_5,
                 role=forbidden_role,
                 surgical_trigger=True,
                 opus_quota_remaining=5,
+                third_family_referee=True,
             )
 
-    # Anthropic claude-opus-5.5 forbidden as siam_referee without explicit 3rd-family / surgical trigger
+    # Anthropic claude-opus-5.5 permitted ONLY as the 3rd independent seat in a live 3-family referee panel
     with pytest.raises(RoutingPolicyError):
         validate_model_spec(MODEL_CLAUDE_OPUS_5_5, role="siam_referee")
+    with pytest.raises(RoutingPolicyError):
+        validate_model_spec(
+            MODEL_CLAUDE_OPUS_5_5,
+            role="siam_referee",
+            surgical_trigger=True,
+            opus_quota_remaining=1,
+        )
     validate_model_spec(
         MODEL_CLAUDE_OPUS_5_5,
         role="siam_referee",
         third_family_referee=True,
     )
-    validate_model_spec(
-        MODEL_CLAUDE_OPUS_5_5,
-        role="siam_referee",
-        surgical_trigger=True,
-        opus_quota_remaining=1,
+    validate_three_family_referee_panel(
+        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA, MODEL_CLAUDE_OPUS_5_5)
     )
+    with pytest.raises(RoutingPolicyError):
+        validate_three_family_referee_panel((MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA))
+    with pytest.raises(RoutingPolicyError):
+        validate_three_family_referee_panel(
+            (MODEL_GEMINI_4_NEON, MODEL_GEMINI_4_NEON_XHIGH, MODEL_CLAUDE_OPUS_5_5)
+        )
 
     # Fast extraction and screening still route strictly to gemini-4-hydrogen
     validate_model_spec(MODEL_GEMINI_4_HYDROGEN, role="fast_extraction")

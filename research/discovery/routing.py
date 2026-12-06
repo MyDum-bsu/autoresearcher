@@ -7,12 +7,13 @@ Enforces strict routing and separation-of-duties invariants:
   - Heavy mathematics (Atlas, conjectures, decomposition, proof, formalist critique &
     grounded literature verification): strictly `google/gemini-4-neon (high/xhigh)` or
     `openai/gpt-6.2-astra (high)`. Deprecated `gemini-4-carbon` is rejected fail-closed.
-  - Hard math review, Semantic Alignment Audit & 3-family referee panels: independent
-    cross-family reviewer (`author_family != reviewer_family`, verified against canonical
-    family inference so `family` cannot be spoofed), plus the Lean 4 formal kernel;
-    `anthropic/claude-opus-5.5 (high)` is reserved strictly as the 3rd independent
-    referee/arbiter family (or explicit surgical review with `surgical_trigger=True`
-    and `opus_quota_remaining > 0`).
+  - Hard math review & Semantic Alignment Audit: independent cross-family reviewer
+    (`author_family != reviewer_family`, verified against canonical family inference so
+    `family` cannot be spoofed) routed strictly to `google/gemini-4-neon (high/xhigh)` or
+    `openai/gpt-6.2-astra (high)`, plus the Lean 4 formal kernel.
+  - Live 3-family referee panels (`siam_referee`): `anthropic/claude-opus-5.5 (high)` is
+    reserved strictly as the 3rd independent seat (`third_family_referee=True`) alongside
+    `google/gemini-4-neon` and `openai/gpt-6.2-astra`; standalone Opus routing is forbidden.
   - Formal kernel verdicts (Lean 4 `0 sorry`, `0 custom axioms`, intact frozen `AroCore/`)
     cannot be bypassed or substituted by LLM approval.
 """
@@ -33,8 +34,16 @@ from research.discovery import (
 _DEEPSEEK_MODEL_RE = re.compile(r"^deepseek-[a-z0-9._-]+$", re.IGNORECASE)
 _ZCODE_RE = re.compile(r"zcode", re.IGNORECASE)
 _BANNED_CARBON_RE = re.compile(r"gemini-4-carbon", re.IGNORECASE)
-_HEAVY_MATH_ROLES = frozenset({"creative_math", "formalist_review", "literature_grounding"})
-_REFEREE_ARBITER_ROLES = frozenset({"siam_referee", "hard_math_review", "semantic_alignment_audit"})
+_HEAVY_MATH_ROLES = frozenset(
+    {
+        "creative_math",
+        "formalist_review",
+        "literature_grounding",
+        "hard_math_review",
+        "semantic_alignment_audit",
+    }
+)
+_THREE_FAMILY_PANEL_ROLES = frozenset({"siam_referee"})
 
 
 class RoutingPolicyError(RuntimeError):
@@ -228,7 +237,7 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="SEMANTIC_ALIGNMENT_AUDIT",
         role="semantic_alignment_audit",
         primary=MODEL_GPT_6_2_ASTRA,
-        fallbacks=(MODEL_GEMINI_4_NEON, MODEL_CLAUDE_OPUS_5_5),
+        fallbacks=(MODEL_GEMINI_4_NEON,),
         requires_lean_kernel=True,
         requires_cross_family_review=True,
     ),
@@ -332,7 +341,7 @@ def validate_model_spec(
                     f"Model {spec.canonical_id!r} (reasoning={reasoning!r}) "
                     "is not permitted for role 'engineering'"
                 )
-        if role in _REFEREE_ARBITER_ROLES:
+        if role in _THREE_FAMILY_PANEL_ROLES:
             allowed_review = _is_heavy_neon_or_astra(spec.canonical_id, reasoning) or (
                 spec.canonical_id == "anthropic/claude-opus-5.5" and reasoning == "high"
             )
@@ -342,19 +351,15 @@ def validate_model_spec(
                     f"is not permitted for role {role!r}"
                 )
         if is_opus:
-            if role not in _REFEREE_ARBITER_ROLES:
+            if role not in _THREE_FAMILY_PANEL_ROLES:
                 raise RoutingPolicyError(
-                    f"Anthropic {spec.canonical_id!r} is permitted only as the 3rd independent "
-                    f"referee/arbiter family, not role {role!r}"
+                    f"Anthropic {spec.canonical_id!r} is reserved strictly as the 3rd independent "
+                    f"seat in a live 3-family referee panel, not standalone role {role!r}"
                 )
-            authorized_third_family = role == "siam_referee" and third_family_referee
-            authorized_surgical = surgical_trigger and opus_quota_remaining > 0
-            if not (authorized_third_family or authorized_surgical):
+            if not third_family_referee:
                 raise RoutingPolicyError(
-                    f"Surgical/3rd-family {spec.canonical_id!r} requires surgical_trigger=True and "
-                    f"opus_quota_remaining > 0 (or third_family_referee=True for siam_referee); "
-                    f"got trigger={surgical_trigger}, quota={opus_quota_remaining}, "
-                    f"third_family_referee={third_family_referee}"
+                    f"Anthropic {spec.canonical_id!r} requires third_family_referee=True inside "
+                    f"a live 3-family referee panel (standalone surgical routing is forbidden under D-76)"
                 )
 
 
@@ -382,6 +387,31 @@ def validate_review_separation(
         )
 
 
+def validate_three_family_referee_panel(specs: tuple[ModelSpec, ...] | list[ModelSpec]) -> None:
+    """Validate that a live 3-family referee panel uses Neon, Astra, and Opus in distinct seats."""
+    if not isinstance(specs, (list, tuple)) or len(specs) != 3:
+        raise RoutingPolicyError("A live 3-family referee panel requires exactly 3 model specs")
+    seen_families: set[str] = set()
+    seen_ids: set[str] = set()
+    for spec in specs:
+        is_third_seat = isinstance(spec, ModelSpec) and spec.family.strip().lower() == "anthropic"
+        validate_model_spec(
+            spec,
+            role="siam_referee",
+            third_family_referee=is_third_seat,
+        )
+        fam = infer_model_family(spec.provider, spec.model)
+        if fam in seen_families:
+            raise RoutingPolicyError(f"Duplicate family {fam!r} in 3-family referee panel")
+        seen_families.add(fam)
+        seen_ids.add(spec.canonical_id)
+    required = {"google/gemini-4-neon", "openai/gpt-6.2-astra", "anthropic/claude-opus-5.5"}
+    if seen_ids != required:
+        raise RoutingPolicyError(
+            f"3-family referee panel must contain {sorted(required)}, got {sorted(seen_ids)}"
+        )
+
+
 def select_reviewer_route(
     author: ModelSpec,
     *,
@@ -389,28 +419,15 @@ def select_reviewer_route(
     opus_quota_remaining: int = 0,
     prefer_surgical_opus: bool = False,
 ) -> ModelSpec:
-    """Select a policy-compliant independent cross-family reviewer for `author`."""
+    """Select a policy-compliant independent cross-family reviewer for `author` under D-76."""
     validate_model_spec(author)
     author_fam = infer_model_family(author.provider, author.model)
 
-    if prefer_surgical_opus:
-        # Fail closed if caller explicitly requests Opus without trigger or quota
-        validate_review_separation(
-            author,
-            MODEL_OPUS_5_5_SURGICAL,
-            surgical_trigger=surgical_trigger,
-            opus_quota_remaining=opus_quota_remaining,
+    if prefer_surgical_opus or surgical_trigger:
+        raise RoutingPolicyError(
+            "Standalone surgical Anthropic claude-opus-5.5 routing is forbidden under D-76; "
+            "claude-opus-5.5 is reserved strictly as the 3rd independent seat in a live 3-family referee panel"
         )
-        return MODEL_OPUS_5_5_SURGICAL
-
-    if surgical_trigger and opus_quota_remaining > 0 and author_fam != "anthropic":
-        validate_review_separation(
-            author,
-            MODEL_OPUS_5_5_SURGICAL,
-            surgical_trigger=True,
-            opus_quota_remaining=opus_quota_remaining,
-        )
-        return MODEL_OPUS_5_5_SURGICAL
 
     if author_fam != "gemini":
         validate_review_separation(author, MODEL_GEMINI_4_NEON)
@@ -484,13 +501,7 @@ def validate_routing_matrix(matrix: dict[str, StageRoute] = STAGE_ROUTING_MATRIX
             raise RoutingPolicyError(f"Stage {stage!r} has invalid role {route.role!r}")
         validate_model_spec(route.primary, role=route.role)
         for fb in route.fallbacks:
-            is_surgical_fb = "opus" in fb.model.lower()
-            validate_model_spec(
-                fb,
-                role=route.role,
-                surgical_trigger=is_surgical_fb,
-                opus_quota_remaining=1 if is_surgical_fb else 0,
-            )
+            validate_model_spec(fb, role=route.role)
 
     # Verify Lean 4 kernel mandatory stages
     if not matrix["LEAN4_BLUEPRINT_VERIFY"].requires_lean_kernel:

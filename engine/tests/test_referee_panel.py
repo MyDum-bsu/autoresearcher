@@ -494,7 +494,7 @@ def test_live_3family_edge_cases_boundaries_linked_manuscript_and_idempotency(tm
     )
     assert v_oor.decision == "NEEDS_LIVE_REFEREE"
 
-    # 5. Linked legacy manuscript with pipeline leaks: P2 in offline, P1 blocking REJECT in live_3family
+    # 5. Linked manuscript with pipeline leaks: P1 blocking REJECT in BOTH offline and live_3family
     paper_dir = tmp_path / "repo" / "papers" / "leaky-paper"
     paper_dir.mkdir(parents=True)
     (paper_dir / "main.tex").write_text("See physical pp.~2--6 and Run-02.\n", encoding="utf-8")
@@ -520,8 +520,9 @@ def test_live_3family_edge_cases_boundaries_linked_manuscript_and_idempotency(tm
     )
     repo_panel = RefereePanel(tmp_path / "repo")
     v_linked_off = repo_panel.review(d, live=False)
-    assert v_linked_off.decision == "NEEDS_LIVE_REFEREE"
-    assert any(f.code == "manuscript_pipeline_leak" and f.severity == "P2" for f in v_linked_off.editor_findings)
+    assert v_linked_off.decision == "REJECT"
+    assert any(f.code == "manuscript_pipeline_leak" and f.severity == "P1" for f in v_linked_off.editor_findings)
+    assert any("manuscript_pipeline_leak" in x for x in v_linked_off.blocking_issues)
     v_linked_live = repo_panel.review(
         d,
         live=True,
@@ -531,6 +532,23 @@ def test_live_3family_edge_cases_boundaries_linked_manuscript_and_idempotency(tm
     )
     assert v_linked_live.decision == "REJECT"
     assert any("manuscript_pipeline_leak" in x for x in v_linked_live.blocking_issues)
+
+    # Sanitizing the linked manuscript restores NEEDS_LIVE_REFEREE offline and ACCEPT under live_3family
+    (paper_dir / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nClean theorem statement.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    v_clean_off = repo_panel.review(d, live=False)
+    assert v_clean_off.decision == "NEEDS_LIVE_REFEREE"
+    assert v_clean_off.blocking_issues == ()
+    v_clean_live = repo_panel.review(
+        d,
+        live=True,
+        google_client=_StubGeminiTransport(_substantive_review("9.5")),
+        openai_client=_StubOpenAITransport(_substantive_review("9.5")),
+        anthropic_client=_StubAnthropicTransport(_substantive_review("9.5")),
+    )
+    assert v_clean_live.decision == "ACCEPT"
 
     # 6. OpenAI chat.completions transport fallback also works with gpt-6.2-astra
     class _StubOpenAIChatTransport:

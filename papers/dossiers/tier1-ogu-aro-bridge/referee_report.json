@@ -1,34 +1,39 @@
 {
-  "blocking_issues": [],
-  "decision": "NEEDS_LIVE_REFEREE",
+  "blocking_issues": [
+    "siam_editor:P1:manuscript_pipeline_leak:manuscript_leak:physical_pages:papers/tier1-ogu-aro-bridge/main.tex @linked_manuscript_tex",
+    "siam_editor:P1:manuscript_pipeline_leak:manuscript_leak:repo_internal_path:papers/tier1-ogu-aro-bridge/main.tex @linked_manuscript_tex",
+    "siam_editor:P1:manuscript_pipeline_leak:manuscript_leak:sha256_hash:papers/tier1-ogu-aro-bridge/main.tex @linked_manuscript_tex",
+    "siam_editor:P1:manuscript_pipeline_leak:manuscript_leak:unattested_draft:papers/tier1-ogu-aro-bridge/main.tex @linked_manuscript_tex"
+  ],
+  "decision": "REJECT",
   "editor_findings": [
     {
       "code": "manuscript_pipeline_leak",
       "location": "linked_manuscript_tex",
       "message": "manuscript_leak:physical_pages:papers/tier1-ogu-aro-bridge/main.tex",
       "role": "siam_editor",
-      "severity": "P2"
+      "severity": "P1"
     },
     {
       "code": "manuscript_pipeline_leak",
       "location": "linked_manuscript_tex",
       "message": "manuscript_leak:repo_internal_path:papers/tier1-ogu-aro-bridge/main.tex",
       "role": "siam_editor",
-      "severity": "P2"
+      "severity": "P1"
     },
     {
       "code": "manuscript_pipeline_leak",
       "location": "linked_manuscript_tex",
       "message": "manuscript_leak:sha256_hash:papers/tier1-ogu-aro-bridge/main.tex",
       "role": "siam_editor",
-      "severity": "P2"
+      "severity": "P1"
     },
     {
       "code": "manuscript_pipeline_leak",
       "location": "linked_manuscript_tex",
       "message": "manuscript_leak:unattested_draft:papers/tier1-ogu-aro-bridge/main.tex",
       "role": "siam_editor",
-      "severity": "P2"
+      "severity": "P1"
     }
   ],
   "family_reviews": [],

@@ -62,7 +62,7 @@ _SCALABILITY_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_TESTED_DIM_KEYS = ("tested_dimension", "max_tested_dimension", "max_tested_d")
-_DIM_MAPPING_PRIORITY_KEYS = ("d", "state_dim", "dim", "dimension", "state", "n")
+_DIM_MAPPING_PRIORITY_KEYS = ("d", "tested_d", "state_dim", "dim", "dimension")
 
 
 @dataclasses.dataclass(frozen=True)

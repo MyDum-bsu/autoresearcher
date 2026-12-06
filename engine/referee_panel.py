@@ -1045,19 +1045,13 @@ class SiamEditorReferee:
         live: bool = False,
         client: Any = None,
         budget_eur: float = HARD_DAILY_BUDGET_EUR,
-        strict_linked_manuscript: bool = False,
     ) -> tuple[tuple[RefereeFinding, ...], ReviewBudgetLedger]:
         dossier = _require_dossier(dossier_dir)
         ledger = ReviewBudgetLedger(cap_eur=budget_eur)
         findings: list[RefereeFinding] = []
         findings.extend(self._check_taxonomy_distinction(dossier))
         findings.extend(self._check_assumption_necessity(dossier))
-        findings.extend(
-            self._check_latex_hygiene(
-                dossier,
-                strict_linked_manuscript=strict_linked_manuscript or live,
-            )
-        )
+        findings.extend(self._check_latex_hygiene(dossier))
         findings.extend(self._check_placeholders(dossier))
         if live:
             live_findings, ledger = _run_live_text_review(
@@ -1137,12 +1131,7 @@ class SiamEditorReferee:
                     )
         return findings
 
-    def _check_latex_hygiene(
-        self,
-        dossier: Path,
-        *,
-        strict_linked_manuscript: bool = False,
-    ) -> list[RefereeFinding]:
+    def _check_latex_hygiene(self, dossier: Path) -> list[RefereeFinding]:
         findings: list[RefereeFinding] = []
         for path in sorted(dossier.rglob("*.log"), key=lambda p: p.relative_to(dossier).as_posix()):
             try:
@@ -1161,14 +1150,13 @@ class SiamEditorReferee:
                 _finding(self.role, "P1", "manuscript_pipeline_leak", violation, "dossier_tex")
             )
         linked_hygiene = manuscript_hygiene_lint(dossier, self.repo_root, include_linked=True)
-        linked_severity = "P1" if strict_linked_manuscript else "P2"
         for violation in linked_hygiene.violations:
             if violation in local_set:
                 continue
             findings.append(
                 _finding(
                     self.role,
-                    linked_severity,
+                    "P1",
                     "manuscript_pipeline_leak",
                     violation,
                     "linked_manuscript_tex",
@@ -1383,12 +1371,7 @@ class RefereePanel:
 
         dossier = _require_dossier(dossier_dir)
         formalist, _ = self.formalist.review(dossier, live=False, budget_eur=budget_eur)
-        editor, _ = self.editor.review(
-            dossier,
-            live=False,
-            budget_eur=budget_eur,
-            strict_linked_manuscript=run_live,
-        )
+        editor, _ = self.editor.review(dossier, live=False, budget_eur=budget_eur)
         vlm_offline, _ = self.vlm.review(dossier, live=False, budget_eur=budget_eur)
 
         if not run_live:

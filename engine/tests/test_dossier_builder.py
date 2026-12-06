@@ -699,8 +699,8 @@ def test_manuscript_hygiene_lint_passes_clean_manuscript_and_ignores_comments(fi
     assert isinstance(verdict, ManuscriptHygieneVerdict)
     assert verdict.valid, verdict.violations
     assert verdict.checked == 1
-    strict = validate_dossier(dossier, repo, check_manuscript_hygiene=True)
-    assert strict.valid, strict.violations
+    dossier_verdict = validate_dossier(dossier, repo)
+    assert dossier_verdict.valid, dossier_verdict.violations
 
 
 @pytest.mark.parametrize(
@@ -737,9 +737,10 @@ def test_manuscript_hygiene_lint_rejects_each_pipeline_artifact_leak(fixture_rep
     assert not via_dossier.valid
     assert any(f"manuscript_leak:{expected_code}:" in v for v in via_dossier.violations), via_dossier.violations
 
-    strict = validate_dossier(dossier, repo, check_manuscript_hygiene=True)
-    assert not strict.valid
-    assert any(f"manuscript_leak:{expected_code}:" in v for v in strict.violations), strict.violations
+    # validate_dossier MUST reject linked manuscript leaks by default (no opt-in flag required)
+    default_verdict = validate_dossier(dossier, repo)
+    assert not default_verdict.valid
+    assert any(f"manuscript_leak:{expected_code}:" in v for v in default_verdict.violations), default_verdict.violations
 
 
 def test_validate_dossier_rejects_leak_in_local_dossier_tex_by_default(fixture_repo):

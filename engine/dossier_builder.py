@@ -463,19 +463,13 @@ def manuscript_hygiene_lint(
     return ManuscriptHygieneVerdict(valid=not ordered, violations=tuple(ordered), checked=checked)
 
 
-def validate_dossier(
-    dossier_dir,
-    repo_root=None,
-    *,
-    check_manuscript_hygiene: bool = False,
-) -> DossierVerdict:
+def validate_dossier(dossier_dir, repo_root=None) -> DossierVerdict:
     """Validate all six artifact groups of a Territory Dossier.
 
     Collects every violation; never raises for content problems. Raises
     ValueError only when ``dossier_dir`` itself is missing or not a directory.
-    Local ``*.tex`` files inside the dossier are always checked for pipeline
-    artifact leaks; pass ``check_manuscript_hygiene=True`` to also require
-    linked ``papers/<id>/main.tex`` manuscripts to pass leak hygiene.
+    Both local ``*.tex`` files and linked ``papers/<id>/main.tex`` manuscripts
+    are checked fail-closed for pipeline artifact leaks.
     """
     path = _require_dir(dossier_dir)
     root = _resolve_root(repo_root)
@@ -500,7 +494,7 @@ def validate_dossier(
     violations += _check_manuscript_link(path / F05, root)
     violations += _check_spawns(path / D06)
     violations += list(
-        manuscript_hygiene_lint(path, root, include_linked=check_manuscript_hygiene).violations
+        manuscript_hygiene_lint(path, root, include_linked=True).violations
     )
     unique = sorted(set(violations))
     return DossierVerdict(valid=not unique, violations=tuple(unique))

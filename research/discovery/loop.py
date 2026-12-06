@@ -532,6 +532,11 @@ class DiscoveryLoop:
         validate_routing_matrix(STAGE_ROUTING_MATRIX)
         if not isinstance(opus_quota, int) or isinstance(opus_quota, bool) or opus_quota < 0:
             raise RoutingPolicyError(f"opus_quota must be a non-negative int, got {opus_quota!r}")
+        if surgical_opus:
+            raise RoutingPolicyError(
+                "Standalone surgical Anthropic claude-opus-5.5 routing for semantic alignment is "
+                "forbidden under D-76; reserve claude-opus-5.5 for the 3rd seat of a live 3-family referee panel"
+            )
         self.repo_root = repo_root.resolve()
         self.store = StateStore(state_dir)
         self.executor: StageExecutor = executor or OfflineMockExecutor(scenario=scenario)
@@ -924,18 +929,13 @@ class DiscoveryLoop:
                 raise DiscoveryStateError("SEMANTIC_ALIGNMENT_AUDIT requires active_conjecture")
             # Defense-in-depth: Lean 4 kernel verdict MUST already be valid before review
             validate_formal_kernel_verdict(state.lean_verdict)
+            if state.surgical_opus_authorized:
+                raise RoutingPolicyError(
+                    "Standalone surgical Anthropic claude-opus-5.5 routing for semantic alignment is forbidden under D-76"
+                )
             author_spec = ModelSpec.from_dict(state.active_conjecture["author_route"])
-            reviewer_spec = select_reviewer_route(
-                author_spec,
-                surgical_trigger=state.surgical_opus_authorized,
-                opus_quota_remaining=state.opus_quota_remaining,
-            )
-            validate_review_separation(
-                author_spec,
-                reviewer_spec,
-                surgical_trigger=state.surgical_opus_authorized,
-                opus_quota_remaining=state.opus_quota_remaining,
-            )
+            reviewer_spec = select_reviewer_route(author_spec)
+            validate_review_separation(author_spec, reviewer_spec)
 
             audit = self.executor.audit_semantic_alignment(
                 state.active_conjecture,
@@ -944,7 +944,7 @@ class DiscoveryLoop:
                 reviewer_spec,
                 self._should_stop,
             )
-            # Re-verify audit payload against router-assigned identities BEFORE debiting quota
+            # Re-verify audit payload against router-assigned identities
             ret_author = ModelSpec.from_dict(audit["author_route"])
             ret_reviewer = ModelSpec.from_dict(audit["reviewer_route"])
             if ret_author.canonical_id != author_spec.canonical_id:
@@ -957,15 +957,7 @@ class DiscoveryLoop:
                     f"Audit payload reviewer {ret_reviewer.canonical_id!r} does not match "
                     f"router-assigned reviewer {reviewer_spec.canonical_id!r}"
                 )
-            validate_review_separation(
-                ret_author,
-                ret_reviewer,
-                surgical_trigger=state.surgical_opus_authorized,
-                opus_quota_remaining=state.opus_quota_remaining,
-            )
-            if reviewer_spec.canonical_id == "anthropic/claude-opus-5.5":
-                state.opus_quota_remaining -= 1
-                state.opus_quota_used += 1
+            validate_review_separation(ret_author, ret_reviewer)
 
             state.alignment_verdict = {
                 **audit,
@@ -1007,17 +999,11 @@ class DiscoveryLoop:
                     f"Promotion blocked: alignment reviewer {ret_reviewer.canonical_id!r} "
                     f"does not match assigned reviewer {assigned_id!r}"
                 )
-            effective_opus_quota = (
-                state.opus_quota_used
-                if ret_reviewer.canonical_id == "anthropic/claude-opus-5.5"
-                else state.opus_quota_remaining
-            )
-            validate_review_separation(
-                ret_author,
-                ret_reviewer,
-                surgical_trigger=state.surgical_opus_authorized,
-                opus_quota_remaining=effective_opus_quota,
-            )
+            if state.surgical_opus_authorized:
+                raise RoutingPolicyError(
+                    "Promotion blocked: standalone surgical Anthropic claude-opus-5.5 routing is forbidden under D-76"
+                )
+            validate_review_separation(ret_author, ret_reviewer)
             pack = _write_unattested_learn_pack(self.store.state_dir, state)
             state.learn_pack = pack
             self._record_stage_done(
