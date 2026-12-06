@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import time
@@ -26,6 +27,8 @@ import pytest
 
 from engine.dossier_builder import _minimal_pdf_bytes
 from engine.graveyard_memory import GraveyardMemory
+from engine.lean_verifier import has_lean_toolchain
+from engine.tests.test_lean_verifier import install_offline_lean_shim
 from engine.live_adapters import (
     DEFAULT_MAX_OUTPUT_BYTES,
     MODEL_ANTHROPIC_OPUS,
@@ -1652,8 +1655,8 @@ def test_audit_lean_proof_artifacts_requires_target_decl_and_kernel_receipt():
     assert dotted_audit.violations == ()
 
 
-def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_real_kernel(run_store):
-    """Exercise the REAL production lean_prover_loop path (lean_verifier=None) against Lean 4."""
+def _run_default_lean_verifier_progressive_flow(run_store):
+    """Shared driver exercising lean_prover_loop with lean_verifier=None across 3 rounds."""
     dossier = _write_valid_dossier(run_store.directory / "dossier")
     conjecture_json = json.dumps(
         {
@@ -1721,7 +1724,7 @@ def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_r
     )
     l1_digest = hashlib.sha256(f"l1-real-lean:{SHA}".encode()).hexdigest()
 
-    # Notice: lean_verifier is NOT injected (None -> exercises real Lean 4 kernel!)
+    # Notice: lean_verifier is NOT injected (None -> exercises real engine.lean_verifier CLI path!)
     graph = build_autonomous_discovery(
         BudgetSpec(),
         claim_key="conj-real-lean-kernel",
@@ -1739,7 +1742,7 @@ def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_r
     assert len(lean_rounds) == 3
     # Round 1 MUST fail with lake_build_failed (broken proof `(1:Nat) = 2 := by simp`)
     assert lean_rounds[0]["passed"] is False
-    assert any("lake_build_failed" in v for v in lean_rounds[0]["violations"])
+    assert any("lake_build_failed:exit=1" in v for v in lean_rounds[0]["violations"])
     # Round 2 MUST fail with verify_lean_axioms_failed / disallowed_lean_axiom (`native_decide`)
     assert lean_rounds[1]["passed"] is False
     assert any(
@@ -1750,6 +1753,27 @@ def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_r
     assert lean_rounds[2]["passed"] is True
     assert lean_rounds[2]["target_decl"] == "AroProofs.Discovery.d40_prefix_exact"
     assert (run_store.directory / "lean-proof-receipt.json").is_file()
+
+
+def test_default_lean_verifier_offline_shim_exercises_production_cli_path(
+    monkeypatch, run_store, tmp_path
+):
+    """Exercise production lean_prover_loop (lean_verifier=None) via offline lake/lean shim in all sandboxes."""
+    shim_bin = install_offline_lean_shim(tmp_path / "lean-shim-bin")
+    shim_home = tmp_path / "shim-home"
+    shim_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(shim_home))
+    monkeypatch.delenv("ELAN_HOME", raising=False)
+    monkeypatch.setenv("PATH", str(shim_bin) + os.pathsep + os.environ.get("PATH", ""))
+    _run_default_lean_verifier_progressive_flow(run_store)
+
+
+@pytest.mark.skipif(
+    not has_lean_toolchain(), reason="Lean 4 lake toolchain unavailable in this sandbox"
+)
+def test_default_lean_verifier_rejects_broken_proof_and_accepts_valid_proof_in_real_kernel(run_store):
+    """Exercise the REAL production lean_prover_loop path (lean_verifier=None) against Lean 4."""
+    _run_default_lean_verifier_progressive_flow(run_store)
 
 
 def test_default_lean_verifier_never_advances_broken_proof_over_all_4_rounds(run_store):

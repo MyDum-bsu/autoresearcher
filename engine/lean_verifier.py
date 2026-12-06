@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -31,15 +32,57 @@ SYNTHESIZED_AUDIT_END = "=== SYNTHESIZED_AXIOM_AUDIT_END ==="
 SYNTHESIZED_THEOREMS_MARKER = "SYNTHESIZED_THEOREMS_OK:"
 
 
+def _candidate_elan_homes(env: Mapping[str, str]) -> list[Path]:
+    """Return ordered candidate .elan home directories, including passwd home under sandboxed HOME."""
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            resolved = p.expanduser().resolve()
+        except OSError:
+            return
+        if resolved not in seen:
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    elan_env = env.get("ELAN_HOME", "").strip()
+    if elan_env:
+        _add(Path(elan_env))
+    _add(Path.home() / ".elan")
+    try:
+        pw_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        _add(pw_home / ".elan")
+    except (KeyError, OSError):
+        pass
+    return candidates
+
+
 def _offline_lean_env(*, stage_dir: Path | None = None) -> dict[str, str]:
-    """Construct an offline Lean/Lake environment with ~/.elan/bin on PATH."""
+    """Construct an offline Lean/Lake environment, preserving explicit PATH and handling sandboxed HOME."""
     env = dict(os.environ)
-    elan_bin = Path.home() / ".elan" / "bin"
-    if elan_bin.is_dir():
-        cur_path = env.get("PATH", "")
-        parts = cur_path.split(os.pathsep) if cur_path else []
-        if str(elan_bin) not in parts:
-            env["PATH"] = str(elan_bin) + (os.pathsep + cur_path if cur_path else "")
+    existing_lake = shutil.which("lake", path=env.get("PATH"))
+    if existing_lake:
+        # If an elan shim is already on PATH while HOME is sandboxed and ELAN_HOME is unset,
+        # point ELAN_HOME at that shim's .elan directory so toolchain lookup succeeds.
+        lake_path = Path(existing_lake)
+        if (
+            not env.get("ELAN_HOME", "").strip()
+            and lake_path.parent.name == "bin"
+            and lake_path.parent.parent.name == ".elan"
+        ):
+            env["ELAN_HOME"] = str(lake_path.parent.parent)
+    else:
+        for elan_home in _candidate_elan_homes(env):
+            elan_bin = elan_home / "bin"
+            if (elan_bin / "lake").is_file():
+                cur_path = env.get("PATH", "")
+                parts = cur_path.split(os.pathsep) if cur_path else []
+                if str(elan_bin) not in parts:
+                    env["PATH"] = str(elan_bin) + (os.pathsep + cur_path if cur_path else "")
+                if not env.get("ELAN_HOME", "").strip():
+                    env["ELAN_HOME"] = str(elan_home)
+                break
     env["LAKE_NO_CACHE"] = "true"
     env["GIT_ALLOW_PROTOCOL"] = "file"
     if stage_dir is not None:
@@ -49,6 +92,12 @@ def _offline_lean_env(*, stage_dir: Path | None = None) -> dict[str, str]:
         env["TEMP"] = str(tmp_dir)
         env["TMP"] = str(tmp_dir)
     return env
+
+
+def has_lean_toolchain() -> bool:
+    """Return True iff an offline Lean/Lake executable is discoverable in this environment."""
+    env = _offline_lean_env()
+    return shutil.which("lake", path=env.get("PATH")) is not None
 
 
 def _find_lake(env: Mapping[str, str]) -> str:
