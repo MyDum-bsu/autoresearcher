@@ -12,12 +12,12 @@ verify_lean_axioms() (
     log=$(mktemp "$TMPDIR/advisor-lake.XXXXXXXX")
     trap 'rm -f -- "$log"' EXIT
 
-    if grep -nEw 'sorry|admit|sorryAx' AroProofs/{BridgeZonotopeEnvelope,Inventory,P6*}.lean; then
+    if grep -nEw 'sorry|admit|sorryAx' AroProofs/{BridgeZonotopeEnvelope,Inventory,P5ZonotopeExactness,P6*}.lean; then
         echo 'Proof placeholder in the demo sources' >&2; exit 1
     else
         [[ $? == 1 ]] || exit 1  # grep error, not a clean scan
     fi
-    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.Inventory >"$log" 2>&1; then
+    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.P5ZonotopeExactness AroProofs.Inventory >"$log" 2>&1; then
         tail -40 "$log" >&2; exit 1
     fi
     if grep -nEw 'sorryAx|sorry' "$log"; then
@@ -53,13 +53,19 @@ run_cmd do
       "terminal_buffer_exact", "refuted_parent_c83f2a6"])]
   let names := groups.flatMap fun (pre, xs) => xs.map fun x => (pre ++ x).toName
   unless names.length == 55 && names.eraseDups.length == 55 do throwError "bad demo manifest"
-  for n in names do
+  let p5 := ["transport_level", "corner_defect_zero", "adr_exact_of_generator_alignment",
+    "adr_additive_gap", "adr_relative_gap", "corner_markov_selection"].map fun x =>
+    ("AroProofs.P5ZonotopeExactness." ++ x).toName
+  unless p5.eraseDups.length == 6 do throwError "bad P5 manifest"
+  for n in names ++ p5 do
     let some (.thmInfo _) := env.find? n | throwError m!"missing theorem: {n}"
     let axioms ← collectAxioms n
     unless axioms.all (#[`propext, `Classical.choice, `Quot.sound].contains ·) do
       throwError m!"nonstandard axiom dependency: {n}: {axioms}"
+  logInfo "6/6 named P5 theorems: standard axioms only."
   logInfo "55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only."
 LEAN
+    grep -Fxq '6/6 named P5 theorems: standard axioms only.' "$log"
     grep -Fxq '55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.' "$log"
 )
 

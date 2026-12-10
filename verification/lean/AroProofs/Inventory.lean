@@ -15,6 +15,7 @@ import AroProofs.BridgeO2LiftedADR
 import AroProofs.BridgeG1MarkovSufficiency
 import AroProofs.BridgeO4SubmodularSubclass
 import AroProofs.BridgeP5CausalLocalAffine
+import AroProofs.P5ZonotopeExactness
 import AroProofs.BridgeP7CausalLiftingO8
 import AroProofs.P6SupportFrontier
 
@@ -199,6 +200,14 @@ import AroProofs.P6SupportFrontier
 #print axioms AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product
 #print axioms AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction
 #print axioms AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap
+
+-- Program B O1 (P5): Generator-aligned zonotope ADRs, repair bounds and measurable selection (6 targets)
+#print axioms AroProofs.P5ZonotopeExactness.transport_level
+#print axioms AroProofs.P5ZonotopeExactness.corner_defect_zero
+#print axioms AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment
+#print axioms AroProofs.P5ZonotopeExactness.adr_additive_gap
+#print axioms AroProofs.P5ZonotopeExactness.adr_relative_gap
+#print axioms AroProofs.P5ZonotopeExactness.corner_markov_selection
 
 -- Program B O8 (H-O8-1): Parametric Quantifier-Gap Formula & Multidimensional Suffix Coverage (3 targets)
 #print axioms AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula
