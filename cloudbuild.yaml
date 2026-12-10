@@ -1,0 +1,90 @@
+# Google Cloud Build CI pipeline for MyDum-bsu/autoresearcher.
+# Uses the default Cloud Build worker pool (Always Free tier; no custom billable machineType).
+# Trigger setup runbook: docs/CLOUD_BUILD_CI.md
+
+timeout: "2700s"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - id: python-verify
+    name: python:3.12-slim-bookworm
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        apt-get update
+        apt-get install -y --no-install-recommends git make
+        rm -rf /var/lib/apt/lists/*
+
+        python3 -m pip install --no-cache-dir --upgrade pip
+        python3 -m pip install --no-cache-dir pyyaml sympy pypdf pytest numpy scipy
+
+        git config --global --add safe.directory "$$(pwd)"
+
+        make verify-public-hygiene
+
+        (
+          candidate=$$(mktemp -d)
+          trap 'chmod -R u+w "$$candidate" && rm -rf "$$candidate"' EXIT
+          git archive HEAD | tar -x -C "$$candidate"
+          chmod -R a-w "$$candidate"
+          make -C "$$candidate" verify-m0 verify-counterexamples
+        )
+
+        make verify-corpus verify-transfer verify-falsifiers verify-lean \
+          verify-literature verify-discovery verify-remote verify-run02 verify-learn
+
+        python3 -B verification/gates/verify_guides.py --no-style
+        python3 -B verification/gates/verify_guides.py --no-style --self-test
+        python3 -B -O verification/gates/verify_guides.py --no-style
+        python3 -B -O verification/gates/verify_guides.py --no-style --self-test
+
+        # Run all pure-Python engine & domain tests (-B and -B -O);
+        # test_ogu_live_controls_and_lean_receipt requires Lean 4 and runs in lean-verify.
+        python3 -B -m pytest -q -p no:cacheprovider \
+          -k "not test_ogu_live_controls_and_lean_receipt" engine domains
+        python3 -B -O -m pytest -q -p no:cacheprovider \
+          -k "not test_ogu_live_controls_and_lean_receipt" engine domains
+
+  - id: lean-verify
+    name: python:3.12-slim-bookworm
+    env:
+      - LEAN_NUM_THREADS=1
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        apt-get update
+        apt-get install -y --no-install-recommends ca-certificates curl git make xz-utils zstd
+        rm -rf /var/lib/apt/lists/*
+
+        python3 -m pip install --no-cache-dir --upgrade pip
+        python3 -m pip install --no-cache-dir pyyaml sympy pypdf pytest
+
+        git config --global --add safe.directory "$$(pwd)"
+
+        curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+          | sh -s -- -y --default-toolchain none
+        export PATH="$$HOME/.elan/bin:$$PATH"
+        TOOLCHAIN="$$(tr -d '[:space:]' < verification/lean/lean-toolchain)"
+        elan toolchain install "$$TOOLCHAIN"
+        elan default "$$TOOLCHAIN"
+
+        (
+          cd verification/lean
+          lake exe cache get || true
+          LEAN_NUM_THREADS=1 lake build \
+            AroProofs.Inventory BridgeFormalV2.Model BridgeFormalV2.Goals
+        )
+
+        LEAN_NUM_THREADS=1 make verify-lean verify-lean-compile verify-atlas verify-claim
+        python3 -B -m pytest -q -p no:cacheprovider \
+          engine/tests/test_v4_plugins.py -k test_ogu_live_controls_and_lean_receipt
+        python3 -B -O -m pytest -q -p no:cacheprovider \
+          engine/tests/test_v4_plugins.py -k test_ogu_live_controls_and_lean_receipt

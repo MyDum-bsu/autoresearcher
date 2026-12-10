@@ -6,7 +6,7 @@
 
 1. **Verification soundness bypasses** — any flaw that allows `sorry`, custom axioms, weakened `frozen_core` goals, or vacuous Python `assert`-only checks (`python3 -O`) to pass `make verify-all` or `make verify-lean-compile`.
 2. **Accidental leakage of sensitive data** — credentials, API keys, private keys, personal identifiers, or host-specific paths committed to tracked files.
-3. **Supply-chain or CI workflow issues** — unsafe script execution in `verification/` or `.github/workflows/ci.yml`.
+3. **Supply-chain or CI workflow issues** — unsafe script execution in `verification/` or `cloudbuild.yaml`.
 
 ## Automated Safeguards
 
