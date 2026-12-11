@@ -85,6 +85,7 @@ def worker(args):
         claim_key=claim, adapters=bundle, runtime_graveyard_path=store.directory/'graveyard_runtime.json',
         check_git_clean=not args.offline_smoke, conjecture_proposer=smoke_proposal if args.offline_smoke else None,
         stage_overrides={s: StageSpec(s, 10, replay_safe=True) for s in NEXT} if args.offline_smoke else None)
+    graph.recipe += ':frontier-worker-v1'
     if args.dry_run:
         print(json.dumps(dict(seats=[bundle.astra.model + ':high', bundle.neon.model + ':high'],
                               budget=dataclasses.asdict(budget), estimate=graph.estimate), sort_keys=True))
@@ -101,6 +102,9 @@ def worker(args):
             h.update(hashlib.sha256((ROOT / rel).read_bytes()).digest())
         sha = h.hexdigest()
     else:
+        top = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=ROOT, text=True).strip()
+        if Path(top).resolve() != ROOT:
+            raise ValueError('Runner is not in the assigned repository root')
         sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if args.sha is not None and args.sha != sha:
         raise ValueError('Assigned SHA does not match the worktree')
@@ -124,11 +128,61 @@ def worker(args):
     if (args.live or args.sync) and (settled or state['stage'] == Stage.AUDIT):
         # Only the committed Inventory feeds these mirrors. A scratch theorem or
         # reviewer response, even at an audit hold, is never an index input.
-        print(f'Synchronized {sync_frontier(ROOT)} kernel-checked statements.')
+        with store.lock():
+            current = store.load()
+            if current['sha'] != sha or current['stage'] != state['stage']:
+                raise ValueError('Lease changed before sync')
+            if current.get('frontier_sync') != sha or args.sync:
+                head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+                changed = subprocess.check_output(['git', 'status', '--porcelain', '--', 'verification/lean',
+                                                   'research/FRONTIER_D200_BENCHMARK.csv'], cwd=ROOT)
+                if head != sha or changed:
+                    raise ValueError('Refusing to sync uncommitted theorem inputs')
+                print(f'Synchronized {sync_frontier(ROOT)} kernel-checked statements.')
+                current['frontier_sync'] = sha
+                store.save(current)
     print(f'{reason}\nCheckpoint: {store.path}')
     if args.offline_smoke:
         return 0 if state['stage'] == Stage.REFUTED else 2
     return 0 if settled else 2
+
+
+def serve(args):
+    """Read bounded Board dispatches for this worktree; no listener or local queue."""
+    if sys.stdin.isatty() or args.dry_run or args.run_id or args.sha or args.claim_key or args.resume or args.sync:
+        raise ValueError('Serve requires a controller pipe; lease options belong in each dispatch')
+    budget = budget_for(args)
+    base = [sys.executable, '-B', str(Path(__file__).resolve()), '--max-tokens', str(budget.max_tokens),
+            '--max-calls', str(budget.max_calls), '--max-compactions', str(budget.max_compactions)]
+    fields = {'run_id', 'sha', 'resume'}
+    if args.live:
+        if not args.model_canon:
+            raise ValueError('Live service requires a trusted --model-canon')
+        base += ['--live', '--model-canon', str(args.model_canon.resolve(strict=True))]
+        fields.add('claim_key')
+    else:
+        base.append('--offline-smoke')
+    while raw := sys.stdin.buffer.readline(4097):
+        if len(raw) > 4096 or not raw.endswith(b'\n'):
+            raise ValueError('Incomplete or oversized dispatch')
+        msg = json.loads(raw)
+        if (not isinstance(msg, dict) or set(msg) != fields or type(msg['resume']) is not bool
+                or not isinstance(msg['run_id'], str) or not re.fullmatch(r'[a-zA-Z0-9][\w.-]{0,95}', msg['run_id'], re.ASCII)
+                or not isinstance(msg['sha'], str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', msg['sha'])):
+            raise ValueError('Invalid dispatch identity or fields')
+        cmd = [*base, '--run-id', msg['run_id'], '--sha', msg['sha']]
+        if args.live:
+            claim = msg['claim_key']
+            if not isinstance(claim, str) or not claim.strip() or not claim.isprintable():
+                raise ValueError('Expected one printable claim key')
+            cmd.append('--claim-key=' + claim)
+        if msg['resume']:
+            cmd.append('--resume')
+        # Only the controller can supply leases. Fresh process per dispatch;
+        # child output goes to the operator log, not into the dispatch stream.
+        result = subprocess.run(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+        print(json.dumps(dict(run_id=msg['run_id'], sha=msg['sha'], exit_code=result.returncode)), flush=True)
+    return 0
 
 
 def main():
@@ -141,11 +195,13 @@ def main():
     ap.add_argument('--claim-key', help='the scoped research question on the card')
     ap.add_argument('--model-canon', type=Path, help='trusted local model canon (required live)')
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--serve', action='store_true', help='consume authorized NDJSON dispatches from a pipe until EOF')
     ap.add_argument('--sync', action='store_true', help='also kernel-check and refresh local study indexes')
     for key in ('max_tokens', 'max_calls', 'max_compactions'):
         ap.add_argument('--' + key.replace('_', '-'), type=int, default=getattr(BudgetSpec(), key))
     try:
-        return worker(ap.parse_args())
+        args = ap.parse_args()
+        return serve(args) if args.serve else worker(args)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
         ap.exit(2, 'discovery stopped: ' + redact_secrets(str(exc)) + '\n')
 

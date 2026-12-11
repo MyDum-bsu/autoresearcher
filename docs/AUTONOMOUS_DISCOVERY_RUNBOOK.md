@@ -28,7 +28,11 @@ Only `gpt-6.2-astra:high` (proposal/proof) and `gemini-4-neon:high` (literature/
 
 ## Unattended operation and recovery
 
-Use the above invocation as the Board worker's per-assignment entry point; leave the **dispatcher**, not a loop minting new run IDs, available 24/7. For example, the launch body of a supervised single-assignment service can use:
+For a **resident worker**, connect the trusted dispatcher's private pipe to `python3 -B scripts/run_autonomous_discovery.py --live --serve --model-canon "$CANON"`. It sleeps on input between assignments and processes one newline-delimited JSON object (up to 4096 bytes) at a time. Each object has exactly `run_id` (stable card ID), `sha` (full assigned commit), `claim_key` (the scoped question) and `resume` (boolean). There is no socket listener, prompt, local queue, or worktree path field. Do not expose this spending authority as a public endpoint. The controller must bind the pipe to the assigned slot and finish or park its card before reassigning the slot. Never mint a new ID to renew an exhausted card.
+
+A fresh child checks the assignment against the slot's checkout and uses the existing ledger on resume. Standard output is one JSON receipt per dispatch with `run_id`, `sha` and `exit_code`; operator logs use standard error. The service remains idle after a held lease, terminates on EOF and refuses malformed frames. Reconnect the trusted dispatcher after a service restart. For an offline transport rehearsal use `--offline-smoke --serve`, omitting `claim_key` from each frame. No live integration is enabled by these examples.
+
+Alternatively use the single-shot invocation as a Board entry point. For example, the launch body of a supervised single-assignment service can use:
 
 ```bash
 set -eu
