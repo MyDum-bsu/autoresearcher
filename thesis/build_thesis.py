@@ -37,11 +37,31 @@ def read(path):
     return path.read_text(encoding='utf-8')
 
 
+# Tokenize escaped symbols before interpreting braces or comment characters.
+# This is a lexical hygiene check, not a general TeX macro expander.
+TEX_MARKUP = re.compile(r'\\[A-Za-z@]+|\\[^\n]|[{}]|%[^\n]*(?:\n[ \t]*)?')
+
+
+def artifact_text(source):
+    def visible(match):
+        token = match[0]
+        if token in (r'\{', r'\}', r'\_', r'\%'):
+            return token[1:]
+        if token == r'\\':
+            return ' '
+        return ''
+
+    return TEX_MARKUP.sub(visible, source)
+
+
 def manuscript(path):
     require(path.resolve() == path, 'Unexpected manuscript symlink')
     raw = read(path)
-    require(not FORBIDDEN.search(raw.replace(r'\_', '_')), 'Internal artifact in ' + path.name)
-    # Comments cannot supply evidence for a printed claim.
+    # Keep the source check (including comments). Also scan across grouping
+    # tokens, which print nothing, even when groups are nested or adjacent.
+    require(not FORBIDDEN.search(raw.replace(r'\_', '_')) and
+            not FORBIDDEN.search(artifact_text(raw)), 'Internal artifact in ' + path.name)
+    # Structural parity must use the original groups, not the hygiene view.
     return re.sub(r'(?<!\\)%[^\n]*', '', raw)
 
 
