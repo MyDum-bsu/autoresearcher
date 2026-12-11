@@ -154,14 +154,15 @@ def test_hanging_provider_process_is_resumable(live_lease, tmp_path, monkeypatch
         return build(*args, **kwargs)
     monkeypatch.setattr(runner, 'build_autonomous_discovery', short_attempt)
     marker = tmp_path / 'resumed'
-    for name in ('pi', 'agy'):
-        exe = tmp_path / name
-        body = ('test ! -f "$RETRY_MARKER" || exit 13\necho waiting\nexec sleep 30' if name == binary
+    # L1 scratch can be mounted noexec. Substitute only the seat command;
+    # the adapter, process deadline, timeout receipt and retry remain real.
+    def seat_command(name):
+        body = ('test ! -f "$1" || exit 13\necho waiting\nexec sleep 30' if name == binary
                 else 'echo NOVELTY_VERDICT: NOVEL')
-        exe.write_text('#!/bin/sh\n' + body + '\n')
-        exe.chmod(0o700)
-    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
-    monkeypatch.setenv('RETRY_MARKER', str(marker))
+        return ['/bin/sh', '-c', body, name, str(marker)]
+
+    monkeypatch.setattr(runner.PiAstraAdapter, 'build_argv', lambda *_: seat_command('pi'))
+    monkeypatch.setattr(runner.SubscriptionNeon, 'build_agy_argv', lambda *_: seat_command('agy'))
     held = []
     def backoff(seconds):
         state = store.load()
@@ -176,7 +177,7 @@ def test_hanging_provider_process_is_resumable(live_lease, tmp_path, monkeypatch
     monkeypatch.setattr(runner, 'time', SimpleNamespace(time=time.time, sleep=backoff))
     assert runner.worker(args) == 2
     final = store.load()
-    assert len(held) == 1
+    assert len(held) == 1, final['history'][-1]['reason']
     assert final['started'] == held[0]['started'] and final['sha'] == held[0]['sha'] == args.sha
     assert final['stage'] == stage and not final['inflight']
     assert final['ledger']['calls'] == held[0]['ledger']['calls'] + 1
