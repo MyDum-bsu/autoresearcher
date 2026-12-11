@@ -111,8 +111,8 @@ def test_operator_resume(tmp_path):
     run(*args, '--resume', ok=False)
 
 
-@pytest.mark.parametrize('persistent', [False, True])
-def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch, persistent):
+@pytest.mark.parametrize('fault', ['output_cap', 'repeated', 'local_timeout', 'no_backoff_time'])
+def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch, fault):
     from engine import workflow_graph as graph
     from engine.live_adapters import AdapterTimeoutError, AdapterOutputLimitError
     from scripts import run_autonomous_discovery as runner
@@ -141,7 +141,7 @@ def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch,
 
     def transport(self, request, **kwargs):
         calls.append(request.role)
-        if persistent or len(calls) == 1:
+        if fault == 'repeated' or len(calls) == 1:
             raise AdapterTimeoutError('transport deadline', timeout_sec=request.timeout_sec)
         raise AdapterOutputLimitError('output cap')
 
@@ -151,14 +151,30 @@ def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch,
         assert held['sha'] == sha and held['commands'][-1]['status'] == 'timeout'
         waits.append((seconds, held['started']))
 
+    if fault == 'local_timeout':
+        def local_timeout(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs['timeout_sec'])
+        monkeypatch.setattr(graph, 'run_bounded_command', local_timeout)
+    def now():
+        if fault == 'no_backoff_time':
+            return store.load()['started'] + graph.BudgetSpec().max_total_wall_sec - 4
+        return time.time()
     monkeypatch.setattr(runner.SubscriptionNeon, 'invoke', transport)
-    monkeypatch.setattr(runner, 'time', SimpleNamespace(time=time.time, sleep=backoff))
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(time=now, sleep=backoff))
     assert runner.worker(args) == 2
     state = store.load()
-    attempts = 4 if persistent else 2
+    if fault == 'local_timeout':
+        assert not waits and not calls
+        assert state['stage'] == graph.Stage.STOP and state['history'][-1]['reason'] == 'command timeout'
+        return
+    if fault == 'no_backoff_time':
+        assert not waits and calls == ['literature_novelty_check']
+        assert state['stage'] == graph.Stage.LITERATURE and not state['inflight']
+        return
+    attempts = 4 if fault == 'repeated' else 2
     assert calls == ['literature_novelty_check'] * attempts
-    assert waits == [(5, state['started'])] * (4 if persistent else 1)
+    assert waits == [(5, state['started'])] * (4 if fault == 'repeated' else 1)
     assert state['ledger']['rounds'] == {'intake': 1, 'literature_pin': attempts}
     assert state['ledger']['calls'] == 1 + attempts and state['ledger']['tokens'] == 2500 * attempts
     assert state['stage'] == graph.Stage.STOP
-    assert state['history'][-1]['reason'] == ('rounds per stage' if persistent else 'output byte ceiling')
+    assert state['history'][-1]['reason'] == ('rounds per stage' if fault == 'repeated' else 'output byte ceiling')

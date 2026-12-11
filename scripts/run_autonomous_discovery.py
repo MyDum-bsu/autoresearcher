@@ -13,9 +13,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from engine.graveyard_memory import GraveyardMemory
-from engine.live_adapters import LiveAdapterBundle, NeonAdapter, PiAstraAdapter, redact_secrets
-from engine.workflow_graph import (NEXT, BudgetSpec, ConjectureCandidate, DurableRunStore, Stage, StageSpec,
-                                   build_autonomous_discovery, run_bounded_command)
+from engine.live_adapters import AdapterTimeoutError, LiveAdapterBundle, NeonAdapter, PiAstraAdapter, redact_secrets
+from engine.workflow_graph import (NEXT, BudgetExceeded, BudgetSpec, ConjectureCandidate, Decision,
+                                   DurableRunStore, Outcome, Stage, StageSpec, build_autonomous_discovery,
+                                   run_bounded_command)
 from research.atlas.sync_frontier import sync_frontier
 
 
@@ -53,7 +54,21 @@ def budget_for(args):
                                max_calls=args.max_calls, max_compactions=args.max_compactions)
 
 
+TRANSPORT_TIMEOUT = 'provider transport timeout'
 SMOKE_PRIOR = 'c83f2a6/156'
+
+
+def hold_on_transport_timeout(handler):
+    def run_stage(ctx):
+        try:
+            return handler(ctx)
+        except BudgetExceeded as exc:
+            # Attempt already charged the call and saved its timeout receipt.
+            # Local command timeouts have the same message, not the same cause.
+            if isinstance(exc.__cause__, AdapterTimeoutError):
+                return Outcome(Decision.HOLD, TRANSPORT_TIMEOUT)
+            raise
+    return run_stage
 
 
 def smoke_proposal(ctx, *_):
@@ -112,6 +127,7 @@ def worker(args):
         if subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT):
             raise ValueError('Live worktree must be clean, including on resume')
         verify_seats(bundle, args.model_canon)
+        graph.handlers = {stage: hold_on_transport_timeout(handler) for stage, handler in graph.handlers.items()}
     resume = args.resume
     while True:
         state = graph.execute(store, sha, resume=resume)
@@ -119,7 +135,7 @@ def worker(args):
         print(json.dumps({k: state[k] for k in ('sha', 'stage', 'ledger')}, sort_keys=True), flush=True)
         # Only transport timeouts are automatically retried. The same SHA, wall
         # deadline and prepaid ledger survive every retry and process restart.
-        if not (args.live and reason.startswith('hold: AdapterTimeoutError:') and
+        if not (args.live and reason == f'hold: {TRANSPORT_TIMEOUT}' and
                 time.time() + 5 < state['started'] + budget.max_total_wall_sec):
             break
         time.sleep(5)
