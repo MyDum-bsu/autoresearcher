@@ -1,0 +1,8 @@
+\begin{tikzpicture}\begin{axis}[width=.84\linewidth,height=5cm,
+axis lines*=left,xlabel={Purchased observations},ylabel={Total reserve},
+xmin=.95,xmax=3.65,ymin=0,ymax=16000,xtick={1,2,3},scaled ticks=false,
+ytick={0,4000,8000,12000,16000},ymajorgrids,grid style={black!12}]
+\addplot[thick,mark=*,black,dashed] coordinates {(1,14400) (2,14400) (3,14400)} node[right]{Static};
+\addplot[thick,mark=*,blue!65!black] coordinates {(1,8400) (2,7800) (3,7400)} node[right]{Affine};
+\addplot[thick,mark=*,teal!80!black] coordinates {(1,6420) (2,3642) (3,2450)} node[right]{Lifted};
+\end{axis}\end{tikzpicture}

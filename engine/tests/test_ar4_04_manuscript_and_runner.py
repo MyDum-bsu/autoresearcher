@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 from pathlib import Path
@@ -64,7 +65,7 @@ def test_clean_build_without_tex(tmp_path):
 
 def test_operator_resume(tmp_path):
     assert RUNNER.is_file(), 'no single-card discovery CLI'
-    env = {**os.environ, 'HOME': str(tmp_path)}
+    env = {**os.environ, 'HOME': str(tmp_path), 'PYTHONUSERBASE': site.getuserbase()}
     def run(*args, ok=True):
         result = subprocess.run([sys.executable, '-B', str(RUNNER), *args], env=env,
                                 capture_output=True, text=True, cwd=tmp_path)
@@ -77,10 +78,17 @@ def test_operator_resume(tmp_path):
     files = list(tmp_path.rglob('checkpoint.json'))
     assert len(files) == 1
     state = files[0].read_bytes()
-    assert json.loads(state)['state']['ledger']['tokens'] == 0
+    checkpoint = json.loads(state)['state']
+    assert checkpoint['stage'] == 'refuted'
+    assert checkpoint['ledger']['tokens'] == checkpoint['ledger']['compactions'] == 0
+    assert json.loads((files[0].parent/'ring-replay.json').read_text()) == {'verified_cases': 108}
     run(*args, ok=False)
     run(*args, '--resume')
     assert files[0].read_bytes() == state
     run(*args, '--resume', '--max-compactions', '7', ok=False)
+    run(*args, '--resume', '--max-compactions', '4', ok=False)
+    run('--live', ok=False)
+    run('--dry-run', '--max-tokens', '1', ok=False)
+    assert files[0].read_bytes() == state
     files[0].write_text('{}')
     run(*args, '--resume', ok=False)
