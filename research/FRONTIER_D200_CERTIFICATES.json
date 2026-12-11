@@ -1,0 +1,9329 @@
+{
+  "schema": "ring-frontier-v1",
+  "records": [
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 840,
+      "U": 840
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 84,
+          "U": 84
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 122,
+          "U": 122
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 660,
+      "U": 660
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 840,
+      "U": 840
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 84,
+          "U": 84
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 122,
+          "U": 122
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 660,
+      "U": 660
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 840,
+      "U": 840
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 84,
+          "U": 84
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 122,
+          "U": 122
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 660,
+      "U": 660
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 60,
+          "U": 60
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 780,
+      "U": 780
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 44,
+          "U": 44
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 82,
+          "U": 82
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 402,
+      "U": 402
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 60,
+          "U": 60
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 780,
+      "U": 780
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 44,
+          "U": 44
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 82,
+          "U": 82
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 402,
+      "U": 402
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 840,
+      "U": 840
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 444,
+      "U": 444
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 60,
+          "U": 60
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 740,
+      "U": 740
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 42,
+          "U": 42
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 290,
+      "U": 290
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 60,
+          "U": 60
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 740,
+      "U": 740
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 42,
+          "U": 42
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 290,
+      "U": 290
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 160,
+          "U": 160
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 240,
+          "U": 240
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 280,
+          "U": 280
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 320,
+          "U": 320
+        }
+      ],
+      "L": 1440,
+      "U": 1440
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 20,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 60,
+          "U": 60
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 80,
+          "U": 80
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 120,
+          "U": 120
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 140,
+          "U": 140
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 160,
+          "U": 160
+        }
+      ],
+      "L": 740,
+      "U": 740
+    },
+    {
+      "d": 20,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 60,
+      "row_checks": 160,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 40,
+          "U": 40
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 42,
+          "U": 42
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 46,
+          "U": 46
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 50,
+          "U": 50
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 88,
+          "U": 88
+        }
+      ],
+      "L": 290,
+      "U": 290
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 2100,
+      "U": 2100
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 204,
+          "U": 204
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 302,
+          "U": 302
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1620,
+      "U": 1620
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 2100,
+      "U": 2100
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 204,
+          "U": 204
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 302,
+          "U": 302
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1620,
+      "U": 1620
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 2100,
+      "U": 2100
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 204,
+          "U": 204
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 302,
+          "U": 302
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1620,
+      "U": 1620
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 150,
+          "U": 150
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1950,
+      "U": 1950
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 104,
+          "U": 104
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 202,
+          "U": 202
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 942,
+      "U": 942
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 150,
+          "U": 150
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1950,
+      "U": 1950
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 104,
+          "U": 104
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 202,
+          "U": 202
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 942,
+      "U": 942
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 2100,
+      "U": 2100
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 1044,
+      "U": 1044
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 150,
+          "U": 150
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1850,
+      "U": 1850
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 102,
+          "U": 102
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 650,
+      "U": 650
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 150,
+          "U": 150
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1850,
+      "U": 1850
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 102,
+          "U": 102
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 650,
+      "U": 650
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3600,
+      "U": 3600
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 50,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 150,
+          "U": 150
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 250,
+          "U": 250
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 350,
+          "U": 350
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        }
+      ],
+      "L": 1850,
+      "U": 1850
+    },
+    {
+      "d": 50,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 150,
+      "row_checks": 400,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 100,
+          "U": 100
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 102,
+          "U": 102
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 106,
+          "U": 106
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 110,
+          "U": 110
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 208,
+          "U": 208
+        }
+      ],
+      "L": 650,
+      "U": 650
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 4200,
+      "U": 4200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 404,
+          "U": 404
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 602,
+          "U": 602
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3220,
+      "U": 3220
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 4200,
+      "U": 4200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 404,
+          "U": 404
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 602,
+          "U": 602
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3220,
+      "U": 3220
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 4200,
+      "U": 4200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 404,
+          "U": 404
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 602,
+          "U": 602
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3220,
+      "U": 3220
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3900,
+      "U": 3900
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 204,
+          "U": 204
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 402,
+          "U": 402
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 1842,
+      "U": 1842
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3900,
+      "U": 3900
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 204,
+          "U": 204
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 402,
+          "U": 402
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 1842,
+      "U": 1842
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 4200,
+      "U": 4200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 2044,
+      "U": 2044
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3700,
+      "U": 3700
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 202,
+          "U": 202
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 1250,
+      "U": 1250
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3700,
+      "U": 3700
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 202,
+          "U": 202
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 1250,
+      "U": 1250
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7200,
+      "U": 7200
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 100,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 300,
+          "U": 300
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 500,
+          "U": 500
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 700,
+          "U": 700
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        }
+      ],
+      "L": 3700,
+      "U": 3700
+    },
+    {
+      "d": 100,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 300,
+      "row_checks": 800,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 200,
+          "U": 200
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 202,
+          "U": 202
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 206,
+          "U": 206
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 210,
+          "U": 210
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 408,
+          "U": 408
+        }
+      ],
+      "L": 1250,
+      "U": 1250
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 8400,
+      "U": 8400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "optimal",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 804,
+          "U": 804
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1202,
+          "U": 1202
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 6420,
+      "U": 6420
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 8400,
+      "U": 8400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "uniform",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 804,
+          "U": 804
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1202,
+          "U": 1202
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 6420,
+      "U": 6420
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "bias": "3",
+          "slope": "3/4",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "bias": "7/2",
+          "slope": "7/8",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "1",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 8400,
+      "U": 8400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 1,
+      "schedule": "greedy",
+      "dates": [
+        4
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 4,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 804,
+          "U": 804
+        },
+        {
+          "t": 7,
+          "observed_date": 4,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1202,
+          "U": 1202
+        },
+        {
+          "t": 8,
+          "observed_date": 4,
+          "hidden_radius": 4,
+          "knot": -4,
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 6420,
+      "U": 6420
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7800,
+      "U": 7800
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "optimal",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 404,
+          "U": 404
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 802,
+          "U": 802
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 3642,
+      "U": 3642
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "bias": "3/2",
+          "slope": "1/2",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "bias": "2",
+          "slope": "2/3",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "bias": "5/2",
+          "slope": "5/6",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7800,
+      "U": 7800
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "uniform",
+      "dates": [
+        3,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 3,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 6,
+          "U": 6
+        },
+        {
+          "t": 4,
+          "observed_date": 3,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 404,
+          "U": 404
+        },
+        {
+          "t": 5,
+          "observed_date": 3,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 802,
+          "U": 802
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 3642,
+      "U": 3642
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 8400,
+      "U": 8400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 2,
+      "schedule": "greedy",
+      "dates": [
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "knot": -3,
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 4044,
+      "U": 4044
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7400,
+      "U": 7400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "optimal",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 402,
+          "U": 402
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 2450,
+      "U": 2450
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7400,
+      "U": 7400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "uniform",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 402,
+          "U": 402
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 2450,
+      "U": 2450
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "M0",
+      "features": 0,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 0,
+          "hidden_radius": 2,
+          "bias": "2",
+          "slope": "0",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 3,
+          "observed_date": 0,
+          "hidden_radius": 3,
+          "bias": "3",
+          "slope": "0",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 4,
+          "observed_date": 0,
+          "hidden_radius": 4,
+          "bias": "4",
+          "slope": "0",
+          "L": 1600,
+          "U": 1600
+        },
+        {
+          "t": 5,
+          "observed_date": 0,
+          "hidden_radius": 5,
+          "bias": "5",
+          "slope": "0",
+          "L": 2000,
+          "U": 2000
+        },
+        {
+          "t": 6,
+          "observed_date": 0,
+          "hidden_radius": 6,
+          "bias": "6",
+          "slope": "0",
+          "L": 2400,
+          "U": 2400
+        },
+        {
+          "t": 7,
+          "observed_date": 0,
+          "hidden_radius": 7,
+          "bias": "7",
+          "slope": "0",
+          "L": 2800,
+          "U": 2800
+        },
+        {
+          "t": 8,
+          "observed_date": 0,
+          "hidden_radius": 8,
+          "bias": "8",
+          "slope": "0",
+          "L": 3200,
+          "U": 3200
+        }
+      ],
+      "L": 14400,
+      "U": 14400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "ADR",
+      "features": 200,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "bias": "1",
+          "slope": "0",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "bias": "1",
+          "slope": "1/2",
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "bias": "3/2",
+          "slope": "3/4",
+          "L": 600,
+          "U": 600
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "bias": "2",
+          "slope": "1/2",
+          "L": 800,
+          "U": 800
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "bias": "5/2",
+          "slope": "5/8",
+          "L": 1000,
+          "U": 1000
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "bias": "3",
+          "slope": "1/2",
+          "L": 1200,
+          "U": 1200
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "bias": "7/2",
+          "slope": "7/12",
+          "L": 1400,
+          "U": 1400
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "bias": "4",
+          "slope": "2/3",
+          "L": 1600,
+          "U": 1600
+        }
+      ],
+      "L": 7400,
+      "U": 7400
+    },
+    {
+      "d": 200,
+      "T": 8,
+      "budget": 3,
+      "schedule": "greedy",
+      "dates": [
+        2,
+        4,
+        6
+      ],
+      "method": "P7_lifted",
+      "features": 600,
+      "row_checks": 1600,
+      "stages": [
+        {
+          "t": 1,
+          "observed_date": 0,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 400,
+          "U": 400
+        },
+        {
+          "t": 2,
+          "observed_date": 2,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 4,
+          "U": 4
+        },
+        {
+          "t": 3,
+          "observed_date": 2,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 402,
+          "U": 402
+        },
+        {
+          "t": 4,
+          "observed_date": 4,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 8,
+          "U": 8
+        },
+        {
+          "t": 5,
+          "observed_date": 4,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 406,
+          "U": 406
+        },
+        {
+          "t": 6,
+          "observed_date": 6,
+          "hidden_radius": 0,
+          "knot": 0,
+          "L": 12,
+          "U": 12
+        },
+        {
+          "t": 7,
+          "observed_date": 6,
+          "hidden_radius": 1,
+          "knot": -1,
+          "L": 410,
+          "U": 410
+        },
+        {
+          "t": 8,
+          "observed_date": 6,
+          "hidden_radius": 2,
+          "knot": -2,
+          "L": 808,
+          "U": 808
+        }
+      ],
+      "L": 2450,
+      "U": 2450
+    }
+  ]
+}

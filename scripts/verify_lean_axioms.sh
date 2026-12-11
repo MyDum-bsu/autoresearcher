@@ -12,12 +12,12 @@ verify_lean_axioms() (
     log=$(mktemp "$TMPDIR/advisor-lake.XXXXXXXX")
     trap 'rm -f -- "$log"' EXIT
 
-    if grep -nEw 'sorry|admit|sorryAx' AroProofs/{BridgeZonotopeEnvelope,Inventory,P5ZonotopeExactness,P6*}.lean; then
+    if grep -nEw 'sorry|admit|sorryAx' AroProofs/{BridgeZonotopeEnvelope,Inventory,P5ZonotopeExactness,P6*,P7GeneratorHierarchy}.lean; then
         echo 'Proof placeholder in the demo sources' >&2; exit 1
     else
         [[ $? == 1 ]] || exit 1  # grep error, not a clean scan
     fi
-    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.P6CoupledAdaptivityGap AroProofs.P5ZonotopeExactness AroProofs.Inventory >"$log" 2>&1; then
+    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.P6CoupledAdaptivityGap AroProofs.P5ZonotopeExactness AroProofs.P7GeneratorHierarchy AroProofs.Inventory >"$log" 2>&1; then
         tail -40 "$log" >&2; exit 1
     fi
     if grep -nEw 'sorryAx|sorry' "$log"; then
@@ -68,15 +68,22 @@ run_cmd do
     ``AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum,
     ``AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap]
   unless timing.eraseDups.length == 10 do throwError "bad timing manifest"
-  for n in names ++ p5 ++ timing do
+  let p7 := [``AroProofs.P7GeneratorHierarchy.feature_dimension_bound,
+    ``AroProofs.P7GeneratorHierarchy.lifted_policy_causal,
+    ``AroProofs.P7GeneratorHierarchy.policy_embedding,
+    ``AroProofs.P7GeneratorHierarchy.worst_case_monotone]
+  unless p7.eraseDups.length == 4 do throwError "bad P7 manifest"
+  for n in names ++ p5 ++ timing ++ p7 do
     let some (.thmInfo _) := env.find? n | throwError m!"missing theorem: {n}"
     let axioms ← collectAxioms n
     unless axioms.all (#[`propext, `Classical.choice, `Quot.sound].contains ·) do
       throwError m!"nonstandard axiom dependency: {n}: {axioms}"
+  logInfo "4/4 generator hierarchy theorems: standard axioms only."
   logInfo "10/10 coupled timing theorems: standard axioms only."
   logInfo "6/6 named P5 theorems: standard axioms only."
   logInfo "55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only."
 LEAN
+    grep -Fxq '4/4 generator hierarchy theorems: standard axioms only.' "$log"
     grep -Fxq '10/10 coupled timing theorems: standard axioms only.' "$log"
     grep -Fxq '6/6 named P5 theorems: standard axioms only.' "$log"
     grep -Fxq '55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.' "$log"

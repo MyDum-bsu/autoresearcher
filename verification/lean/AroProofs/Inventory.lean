@@ -17,6 +17,7 @@ import AroProofs.BridgeO4SubmodularSubclass
 import AroProofs.BridgeP5CausalLocalAffine
 import AroProofs.P5ZonotopeExactness
 import AroProofs.BridgeP7CausalLiftingO8
+import AroProofs.P7GeneratorHierarchy
 import AroProofs.P6SupportFrontier
 import AroProofs.P6CoupledAdaptivityGap
 
@@ -232,3 +233,9 @@ import AroProofs.P6CoupledAdaptivityGap
 #print axioms AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone
 #print axioms AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence
 #print axioms AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd
+
+-- Program B O2/O5 (P7): polynomial prefix dictionary and multistage robust values
+#print axioms AroProofs.P7GeneratorHierarchy.feature_dimension_bound
+#print axioms AroProofs.P7GeneratorHierarchy.lifted_policy_causal
+#print axioms AroProofs.P7GeneratorHierarchy.policy_embedding
+#print axioms AroProofs.P7GeneratorHierarchy.worst_case_monotone

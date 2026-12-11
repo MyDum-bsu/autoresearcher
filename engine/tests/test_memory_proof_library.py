@@ -29,7 +29,7 @@ EXPECTED_TRACK_COUNTS = {
     "O8": 10,
     "O4/O7": 8,
     "O1/O2/O5": 8,
-    "O2/O5-Lifting": 12,
+    "O2/O5-Lifting": 16,
 }
 
 

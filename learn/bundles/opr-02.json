@@ -39,7 +39,7 @@
   "evidence": {
     "verification/lean/AroProofs/BridgeZonotopeEnvelope.lean": "de07154ff38ad7d5156cd24c738473ec76f1598b9fd5e35c2d9337a4e15d8938",
     "verification/lean/AroProofs/P6SupportFrontier.lean": "c2c3577217a915edb6dec78f5663cb257bdb394bf56485168983c4f34ecc2402",
-    "verification/lean/AroProofs/Inventory.lean": "5b456963473072ad0d2f9372ccf6242b94b32ea8776b46f96caaa8f33ddceac7",
+    "verification/lean/AroProofs/Inventory.lean": "4b622466502939ef09c82b01d41ada7a099a4b3808a522d1d59f1885554195da",
     "research/ASTRA_S1_BREAKTHROUGH_REPORT.md": "351810f4f6b0cf59c90ecd5a8f4c16d1a8dc40695371176239d4d7bd3f4e26a3",
     "research/ASTRA_S1_WAVE2_REPORT.md": "24029eddf992f75e030e8649f22730630f426624c2e2036ba78f8435a1cd2510",
     "research/ASTRA_S1_P6_AXIOMS.txt": "357cf71db3fb2b2f13bac3fc125624bc657267d658ff5c0970502d87cbfdad92",
