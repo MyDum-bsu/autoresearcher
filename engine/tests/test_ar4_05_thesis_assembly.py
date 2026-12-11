@@ -63,6 +63,46 @@ def test_all_published_ring_costs():
         assert costs[r['d'], r['budget'], r['schedule'], tuple(r['dates']), r['method']] == (r['L'], r['U'])
 
 
+@pytest.fixture
+def manuscript_copy(tmp_path):
+    target = tmp_path / 'thesis'
+    shutil.copytree(THESIS, target, ignore=shutil.ignore_patterns('*.pdf', '__pycache__'))
+    for name in ('verification', 'research'):
+        (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
+    return target
+
+
+@pytest.mark.parametrize(('file', 'fragment'), [
+    ('chapters/ch1_survey.tex', 'Run-0{}2'),
+    ('chapters/ch2_bridge_formal.tex', 'Grave{{}{}}yard'),
+    ('chapters/ch3_adaptivity_lifting.tex', r'unattested\_dr{a}ft'),
+    ('chapters/ch4_experiments.tex', 'a' * 32 + '{}{}' + 'b' * 32),
+    ('chapters/appendix_lean.tex', '/ho{}me/private'),
+    ('main.tex', 'verifi{% omitted newline\n}cation/private'),
+    ('references.bib', 'Dark{}factory'),
+])
+def test_gate_rejects_grouped_artifact(manuscript_copy, file, fragment):
+    p = manuscript_copy / file
+    source = p.read_text()
+    if file == 'main.tex':
+        source = source.replace(r'\tableofcontents', fragment + '\n' + r'\tableofcontents')
+    elif file.endswith('.bib'):
+        source = source.replace('The construction', fragment + ' The construction', 1)
+    else:
+        source += '\n' + fragment + '\n'
+    assert fragment in source
+    p.write_text(source)
+    result = verify(manuscript_copy)
+    assert result.returncode == 1 and 'Internal artifact' in result.stderr, result
+
+
+def test_literal_printed_braces_are_not_empty_groups(manuscript_copy):
+    p = manuscript_copy / 'chapters/ch1_survey.tex'
+    p.write_text(p.read_text() + r' Run-0\{\}2')
+    result = verify(manuscript_copy)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(('file', 'pattern', 'substitute'), [
     ('main.tex', r'\\input\{[^}]+\}', ''),
     ('chapters/ch2_bridge_formal.tex', r'\\end\{theorem\}', r'\\end{proof}'),
@@ -74,15 +114,10 @@ def test_all_published_ring_costs():
     ('chapters/ch4_experiments.tex', '2.905827967435', '2.905827967439'),
     ('references.bib', r'\Z', '\n% Run-02'),
 ])
-def test_gate_rejects_drift(tmp_path, file, pattern, substitute):
-    assert (THESIS / 'build_thesis.py').is_file(), 'Missing thesis parity gate'
-    target = tmp_path / 'thesis'
-    shutil.copytree(THESIS, target, ignore=shutil.ignore_patterns('*.pdf', '__pycache__'))
-    for name in ('verification', 'research'):
-        (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
-    p = target / file
+def test_gate_rejects_drift(manuscript_copy, file, pattern, substitute):
+    p = manuscript_copy / file
     changed, n = re.subn(pattern, substitute, p.read_text(), count=1)
     assert n == 1
     p.write_text(changed)
-    result = verify(target)
+    result = verify(manuscript_copy)
     assert result.returncode == 1 and result.stderr.isascii(), result
