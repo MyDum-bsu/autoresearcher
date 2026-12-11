@@ -1,0 +1,36 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[thesis axis,width=.48\linewidth,height=5.3cm,ymode=log,xtick={10,20,30},xlabel={$T$},title={Переменные}]
+\addplot[navy,mark=*] coordinates {(10,36) (20,76) (30,116)};
+\addplot[teal,mark=square*] coordinates {(10,2708) (20,5718) (30,8728)};
+\addplot[crimson,mark=triangle*] coordinates {(10,2700) (20,5700) (30,8700)};
+\addplot[slate,mark=diamond*] coordinates {(10,1800) (20,3800) (30,5800)};
+\end{axis}
+\end{tikzpicture}%
+\begin{tikzpicture}
+\begin{axis}[thesis axis,width=.48\linewidth,height=5.3cm,ymode=log,xtick={10,20,30},xlabel={$T$},title={Ненулевые элементы}]
+\addplot[navy,mark=*] coordinates {(10,63) (20,133) (30,203)};
+\addplot[teal,mark=square*] coordinates {(10,7188) (20,15178) (30,23168)};
+\addplot[crimson,mark=triangle*] coordinates {(10,7164) (20,15124) (30,23084)};
+\addplot[slate,mark=diamond*] coordinates {(10,1800) (20,3800) (30,5800)};
+\end{axis}
+\end{tikzpicture}\par\medskip
+\begin{tikzpicture}
+\begin{axis}[thesis axis,width=.48\linewidth,height=5.3cm,ymode=log,xtick={10,20,30},xlabel={$T$},title={Стоимость $L=U$}]
+\addplot[navy,mark=*] coordinates {(10,129243000) (20,556971000) (30,1283184000)};
+\addplot[teal,mark=square*] coordinates {(10,113343900) (20,521172900) (30,1227486900)};
+\addplot[crimson,mark=triangle*] coordinates {(10,64621500) (20,278485500) (30,641592000)};
+\addplot[slate,mark=diamond*] coordinates {(10,41258880) (20,177900416) (30,410029816)};
+\end{axis}
+\end{tikzpicture}%
+\begin{tikzpicture}
+\begin{axis}[thesis axis,width=.48\linewidth,height=5.3cm,ymode=log,xtick={10,20,30},xlabel={$T$},title={Время решения, с}]
+\addplot[navy,mark=*] coordinates {(10,0.00223038000001452) (20,0.002385801000059473) (30,0.002673889999982748)};
+\addplot[teal,mark=square*] coordinates {(10,0.020656862999999248) (20,0.04002765500001715) (30,0.07089373899998463)};
+\addplot[crimson,mark=triangle*] coordinates {(10,0.027980123000020285) (20,0.05875051700002132) (30,0.09355238199998439)};
+\addplot[slate,mark=diamond*] coordinates {(10,0.03541262400005962) (20,0.12742810700001428) (30,0.2811385159999418)};
+\end{axis}
+\end{tikzpicture}
+\caption[Размер ЛП, стоимость и время решения]{Масштабирование при $d=200$: размер ЛП (верхняя панель), значение и время решения (нижняя). Ординаты логарифмические. Круг --- статика, квадрат --- ADR с задержкой, треугольник --- ADR, ромб --- подъём. Время измерено, сертификат относится только к стоимости.}\label{fig:scale}
+\end{figure}

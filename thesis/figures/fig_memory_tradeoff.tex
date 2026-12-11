@@ -1,0 +1,16 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[thesis axis,width=.88\linewidth,height=7cm,ymode=log,log basis y=2,xtick={0,...,7},xlabel={Разрядность $b$, бит},ylabel={Потеря},title={$\Delta(b)=T/2^b$}]
+\addplot[navy,mark=*] coordinates {(0,1) (1,0.5) (2,0.25) (3,0.125) (4,0.0625) (5,0.03125) (6,0.015625) (7,0.0078125)};
+\addlegendentry{$T=1$}
+\addplot[teal,mark=square*] coordinates {(0,3) (1,1.5) (2,0.75) (3,0.375) (4,0.1875) (5,0.09375) (6,0.046875) (7,0.0234375)};
+\addlegendentry{$T=3$}
+\addplot[crimson,mark=triangle*] coordinates {(0,5) (1,2.5) (2,1.25) (3,0.625) (4,0.3125) (5,0.15625) (6,0.078125) (7,0.0390625)};
+\addlegendentry{$T=5$}
+\addplot[slate,mark=diamond*] coordinates {(0,10) (1,5) (2,2.5) (3,1.25) (4,0.625) (5,0.3125) (6,0.15625) (7,0.078125)};
+\addlegendentry{$T=10$}
+\end{axis}
+\end{tikzpicture}
+\caption[Потеря точности при квантовании]{Цена квантования относительно точного наблюдения: верхняя и нижняя оценки потери совпадают. Каждый дополнительный бит уменьшает её вдвое.}\label{fig:memory}
+\end{figure}

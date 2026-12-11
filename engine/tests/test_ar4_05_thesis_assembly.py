@@ -1,5 +1,7 @@
 """Offline acceptance and negative controls for the BSU thesis."""
 from collections import Counter
+import csv
+from fractions import Fraction
 import json
 from pathlib import Path
 import re
@@ -61,6 +63,38 @@ def test_foundation_inventory():
         assert not re.search(r'includegraphics|matplotlib|\.png|\.pdf', source)
 
 
+def test_certified_plot_points():
+    """Independent oracle: compare the plotted series, not just generator bytes."""
+    dossiers = ROOT / 'papers/dossiers'
+
+    def points(name):
+        text = (THESIS / 'figures' / ('fig_' + name + '.tex')).read_text()
+        return [[(int(x), Fraction(y)) for x, y in re.findall(r'\((\d+),([-\d.]+)\)', series)]
+                for series in re.findall(r'coordinates \{([^}]+)\};', text)]
+
+    def expected(path, x, y, *columns, include=lambda r: True):
+        groups = {}
+        with path.open(newline='') as file:
+            for row in csv.DictReader(file):
+                if include(row):
+                    groups.setdefault(tuple(row[c] for c in columns), []).append(
+                        (int(row[x]), Fraction(row[y])))
+        return [sorted(values) for values in groups.values()]
+
+    def matches(actual, reference):
+        assert sorted(actual) == sorted(reference)
+
+    matches(points('d200_scaling'), expected(ROOT / 'research/FRONTIER_D200_BENCHMARK.csv',
+            'd', 'L', 'method', 'schedule', 'budget'))
+    matches(points('phase_diagram'), expected(dossiers / 'tier1-ogu-aro-bridge/phase_map.csv',
+            'r', 'U', 'instance', 'method'))
+    matches(points('memory_tradeoff'), expected(dossiers / 'tier2a-closure-scheduling/memory_tradeoff.csv',
+            'bits', 'loss_L', 'T', include=lambda r: r['dyadic_boundary'] == '1' and int(r['bits']) <= 7))
+    matches(points('ccg_and_scale'), [group for field in ('LP_vars', 'LP_nnz', 'U', 'linprog_s')
+            for group in expected(ROOT / 'research/ASTRA_S1_SCALE.csv', 'T', field, 'policy',
+                                  include=lambda r: r['d'] == '200')])
+
+
 def test_plot_regeneration(manuscript_copy):
     path = manuscript_copy / 'figures/fig_memory_tradeoff.tex'
     assert path.is_file(), 'Missing rate-distortion figure'
@@ -120,6 +154,7 @@ def manuscript_copy(tmp_path):
     ('chapters/appendix_lean.tex', '/ho{}me/private'),
     ('main.tex', 'verifi{% omitted newline\n}cation/private'),
     ('references.bib', 'Dark{}factory'),
+    ('figures/fig_information_structures.tex', 'Dark{}factory'),
 ])
 def test_gate_rejects_grouped_artifact(manuscript_copy, file, fragment):
     p = manuscript_copy / file
@@ -153,6 +188,7 @@ def test_literal_printed_braces_are_not_empty_groups(manuscript_copy):
     ('chapters/ch4_experiments.tex', r' & 1440 & 840 & 660 ', ' & 1440 & 840 & 661 '),
     ('chapters/ch4_experiments.tex', '2.905827967435', '2.905827967439'),
     ('references.bib', r'\Z', '\n% Run-02'),
+    ('references.bib', r'year = \{2002\}', r'year = 2002}'),
 ])
 def test_gate_rejects_drift(manuscript_copy, file, pattern, substitute):
     p = manuscript_copy / file

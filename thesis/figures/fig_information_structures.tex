@@ -1,0 +1,20 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,box/.style={draw=#1,fill=#1!5,minimum height=8mm,
+  text width=4.3cm,align=center},link/.style={->,semithick,slate}]
+\node[anchor=west] at (0,0) {Класс};
+\node at (5,0) {Что доступно к шагу $t$};
+\node at (10.6,0) {Выбор действия};
+\foreach \y/\col/\policy/\obs/\act in {
+  -1/slate/M0/начальные данные/программа $u_t$,
+  -2.2/navy/ОГУ/{состояния $x_r$ при $r\in R$, $r\le t$}/блок по измерениям,
+  -3.4/teal/ARO/возмущения $w_{1:t-1}$/правило $\pi_t(w_{1:t-1})$,
+  -4.6/crimson/P7/наблюдённый префикс $z$/{аффинно по $(z,\phi_t(z))$}}{
+  \node[anchor=west,text=\col] at (0,\y) {\bfseries\policy};
+  \node[box=\col] (obs) at (5,\y) {\obs};
+  \node[box=\col] (act) at (10.6,\y) {\act};
+  \draw[link] (obs) -- (act);
+}
+\end{tikzpicture}
+\caption[Доступные наблюдения и выбор действия]{Информация до выбора управления. Расписание $R$ фиксирует даты, но не значения измерений. Подъём P7 преобразует уже доступный префикс и не добавляет наблюдений.}\label{fig:information}
+\end{figure}
