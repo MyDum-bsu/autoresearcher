@@ -90,5 +90,17 @@ def test_operator_resume(tmp_path):
     run('--live', ok=False)
     run('--dry-run', '--max-tokens', '1', ok=False)
     assert files[0].read_bytes() == state
+    # The resident worker takes dispatches only from its controller pipe. A
+    # duplicate resume must not mint a new lease, contact a seat or debit again.
+    cmd = [sys.executable, '-B', str(RUNNER), '--offline-smoke', '--serve']
+    frame = dict(run_id='resume-test', sha=checkpoint['sha'], resume=True)
+    result = subprocess.run(cmd, input=(json.dumps(frame)+'\n') * 2, env=env,
+                            capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert [json.loads(line)['exit_code'] for line in result.stdout.splitlines()] == [0, 0]
+    assert files[0].read_bytes() == state
+    result = subprocess.run(cmd, input=json.dumps({**frame, 'cwd': '/unrelated'})+'\n',
+                            env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and files[0].read_bytes() == state
     files[0].write_text('{}')
     run(*args, '--resume', ok=False)
