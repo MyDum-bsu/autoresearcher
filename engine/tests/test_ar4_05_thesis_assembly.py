@@ -46,6 +46,46 @@ def test_thesis_contract():
                          text + bib, re.I)
 
 
+FIGURES = ('information_structures', 'phase_diagram', 'zonotope_geometry',
+           'd200_scaling', 'ccg_and_scale', 'memory_tradeoff')
+
+
+def test_foundation_inventory():
+    bib = (THESIS / 'references.bib').read_text(encoding='ascii')
+    assert len(set(re.findall(r'^@\w+\{([^,]+),', bib, re.M))) >= 42
+    figures = {p.stem for p in (THESIS / 'figures').glob('fig_*.tex')}
+    assert figures == {'fig_' + name for name in FIGURES}
+    for stem in figures:
+        source = (THESIS / 'figures' / (stem + '.tex')).read_text()
+        assert r'\begin{tikzpicture}' in source and r'\end{tikzpicture}' in source
+        assert not re.search(r'includegraphics|matplotlib|\.png|\.pdf', source)
+
+
+def test_plot_regeneration(manuscript_copy):
+    path = manuscript_copy / 'figures/fig_memory_tradeoff.tex'
+    assert path.is_file(), 'Missing rate-distortion figure'
+    expected = path.read_bytes()
+    path.write_bytes(expected.replace(b'(0,1)', b'(0,2)', 1))
+    assert path.read_bytes() != expected
+    assert verify(manuscript_copy).returncode != 0
+    for _ in range(2):
+        subprocess.run([sys.executable, str(manuscript_copy / 'build_thesis.py'), '--figures'],
+                       check=True)
+        assert path.read_bytes() == expected
+    assert verify(manuscript_copy).returncode == 0
+
+
+def test_clean_pdf_build(manuscript_copy):
+    if shutil.which('pdflatex'):
+        subprocess.run([sys.executable, str(manuscript_copy / 'build_thesis.py'), '--build'],
+                       check=True)
+        pdf = manuscript_copy / 'main.pdf'
+        assert pdf.read_bytes().startswith(b'%PDF-')
+        if shutil.which('pdffonts'):
+            fonts = subprocess.check_output(['pdffonts', str(pdf)])
+            assert b'Type 3' not in fonts
+
+
 def test_all_published_ring_costs():
     p = THESIS / 'chapters/ch4_experiments.tex'
     assert p.is_file(), 'Missing certified experiment tables'
@@ -67,7 +107,7 @@ def test_all_published_ring_costs():
 def manuscript_copy(tmp_path):
     target = tmp_path / 'thesis'
     shutil.copytree(THESIS, target, ignore=shutil.ignore_patterns('*.pdf', '__pycache__'))
-    for name in ('verification', 'research'):
+    for name in ('verification', 'research', 'papers'):
         (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
     return target
 
