@@ -111,8 +111,14 @@ def test_operator_resume(tmp_path):
     run(*args, '--resume', ok=False)
 
 
-@pytest.mark.parametrize('fault', ['output_cap', 'repeated', 'local_timeout', 'no_backoff_time'])
-def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch, fault):
+@pytest.mark.parametrize('fault,attempts,backoffs,final_stage,reason', [
+    ('output_cap', 2, 1, 'budget_stopped', 'output byte ceiling'),
+    ('repeated', 4, 4, 'budget_stopped', 'rounds per stage'),
+    ('local_timeout', 0, 0, 'budget_stopped', 'command timeout'),
+    ('no_backoff_time', 1, 0, 'literature_pin', 'hold: provider transport timeout'),
+])
+def test_live_provider_timeout_retries_same_prepaid_stage(
+        tmp_path, monkeypatch, fault, attempts, backoffs, final_stage, reason):
     from engine import workflow_graph as graph
     from engine.live_adapters import AdapterTimeoutError, AdapterOutputLimitError
     from scripts import run_autonomous_discovery as runner
@@ -156,25 +162,23 @@ def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch,
             raise subprocess.TimeoutExpired(argv, kwargs['timeout_sec'])
         monkeypatch.setattr(graph, 'run_bounded_command', local_timeout)
     def now():
-        if fault == 'no_backoff_time':
-            return store.load()['started'] + graph.BudgetSpec().max_total_wall_sec - 4
-        return time.time()
+        return (store.load()['started'] + graph.BudgetSpec().max_total_wall_sec - 4
+                if fault == 'no_backoff_time' else time.time())
     monkeypatch.setattr(runner.SubscriptionNeon, 'invoke', transport)
     monkeypatch.setattr(runner, 'time', SimpleNamespace(time=now, sleep=backoff))
     assert runner.worker(args) == 2
     state = store.load()
-    if fault == 'local_timeout':
-        assert not waits and not calls
-        assert state['stage'] == graph.Stage.STOP and state['history'][-1]['reason'] == 'command timeout'
-        return
-    if fault == 'no_backoff_time':
-        assert not waits and calls == ['literature_novelty_check']
-        assert state['stage'] == graph.Stage.LITERATURE and not state['inflight']
-        return
-    attempts = 4 if fault == 'repeated' else 2
+    expected_rounds = {'intake': 1}
+    if attempts:
+        expected_rounds['literature_pin'] = attempts
     assert calls == ['literature_novelty_check'] * attempts
-    assert waits == [(5, state['started'])] * (4 if fault == 'repeated' else 1)
-    assert state['ledger']['rounds'] == {'intake': 1, 'literature_pin': attempts}
-    assert state['ledger']['calls'] == 1 + attempts and state['ledger']['tokens'] == 2500 * attempts
-    assert state['stage'] == graph.Stage.STOP
-    assert state['history'][-1]['reason'] == ('rounds per stage' if fault == 'repeated' else 'output byte ceiling')
+    assert waits == [(5, state['started'])] * backoffs
+    assert state['ledger']['rounds'] == expected_rounds
+    assert state['ledger']['calls'] == 1 + attempts
+    assert state['ledger']['tokens'] == 2500 * attempts
+    assert state['ledger']['compactions'] == 0
+    assert state['ledger']['cloud_cu'] == 0
+    assert state['sha'] == sha
+    assert not state['inflight']
+    assert state['stage'] == final_stage
+    assert state['history'][-1]['reason'] == reason
