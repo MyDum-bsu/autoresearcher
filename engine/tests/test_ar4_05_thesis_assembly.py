@@ -1,0 +1,88 @@
+"""Offline acceptance and negative controls for the BSU thesis."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+THESIS = ROOT / 'thesis'
+CHAPTERS = ('ch1_survey', 'ch2_bridge_formal', 'ch3_adaptivity_lifting',
+            'ch4_experiments', 'appendix_lean')
+INV = Path('verification/lean/AroProofs/Inventory.lean')
+
+
+def verify(thesis):
+    script = thesis / 'build_thesis.py'
+    assert script.is_file(), 'Missing thesis parity gate'
+    return subprocess.run([sys.executable, '-B', str(script), '--verify'],
+                          capture_output=True, text=True)
+
+
+def test_thesis_contract():
+    for name in ['main.tex', 'references.bib', *(f'chapters/{c}.tex' for c in CHAPTERS)]:
+        p = THESIS / name
+        assert p.is_file() and p.stat().st_size > 600, f'Missing manuscript content: {name}'
+    result = verify(THESIS)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.isascii()
+    parts = [(THESIS / 'main.tex').read_text()] + [
+        (THESIS / 'chapters' / (c + '.tex')).read_text() for c in CHAPTERS]
+    text = '\n'.join(parts)
+    declarations = re.findall(r'^#print axioms (\S+)$', (ROOT / INV).read_text(), re.M)
+    anchors = re.findall(r'\\leanref\{([^{}]+)\}', text)
+    assert declarations and len(set(declarations)) == len(declarations)
+    assert Counter(anchors) == Counter(declarations)
+    bib = (THESIS / 'references.bib').read_text()
+    cited = {k.strip() for group in re.findall(r'\\cite(?:\[[^]]*\])?\{([^}]+)\}', text)
+             for k in group.split(',')}
+    assert cited and cited == set(re.findall(r'@\w+\{([^,]+),', bib))
+    assert not re.search(r'/home/|verification/|research/|Run-02|Graveyard|[0-9a-f]{64}',
+                         text + bib, re.I)
+
+
+def test_all_published_ring_costs():
+    p = THESIS / 'chapters/ch4_experiments.tex'
+    assert p.is_file(), 'Missing certified experiment tables'
+    costs = {}
+    for d, b, schedule, dates, static, affine, lifted in re.findall(
+            r'^(\d+) & (\d+) & \\(optimal|uniform|greedy) & ([\d,]+) & (\d+) & (\d+) & (\d+) ',
+            p.read_text(), re.M):
+        for m, v in zip(('M0', 'ADR', 'P7_lifted'), (static, affine, lifted)):
+            key = int(d), int(b), schedule, tuple(map(int, dates.split(','))), m
+            assert key not in costs
+            costs[key] = (int(v), int(v))
+    records = json.loads((ROOT / 'research/FRONTIER_D200_CERTIFICATES.json').read_text())['records']
+    assert len(costs) == len(records) == 4 * 3 * 3 * 3
+    for r in records:
+        assert costs[r['d'], r['budget'], r['schedule'], tuple(r['dates']), r['method']] == (r['L'], r['U'])
+
+
+@pytest.mark.parametrize(('file', 'pattern', 'substitute'), [
+    ('main.tex', r'\\input\{[^}]+\}', ''),
+    ('chapters/ch2_bridge_formal.tex', r'\\end\{theorem\}', r'\\end{proof}'),
+    ('chapters/ch2_bridge_formal.tex', r'\\label\{th:[^}]+\}', ''),
+    ('chapters/appendix_lean.tex', r'\\leanref\{[^}]+\}', ''),
+    ('chapters/appendix_lean.tex', r'\\leanref\{[^}]+\}', r'\g<0>\g<0>'),
+    ('chapters/ch1_survey.tex', r'\\cite(?:\[[^]]*\])?\{[^}]+\}', r'\\cite{undefined}'),
+    ('chapters/ch4_experiments.tex', r' & 1440 & 840 & 660 ', ' & 1440 & 840 & 661 '),
+    ('chapters/ch4_experiments.tex', '2.905827967435', '2.905827967439'),
+    ('references.bib', r'\Z', '\n% Run-02'),
+])
+def test_gate_rejects_drift(tmp_path, file, pattern, substitute):
+    assert (THESIS / 'build_thesis.py').is_file(), 'Missing thesis parity gate'
+    target = tmp_path / 'thesis'
+    shutil.copytree(THESIS, target, ignore=shutil.ignore_patterns('*.pdf', '__pycache__'))
+    for name in ('verification', 'research'):
+        (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
+    p = target / file
+    changed, n = re.subn(pattern, substitute, p.read_text(), count=1)
+    assert n == 1
+    p.write_text(changed)
+    result = verify(target)
+    assert result.returncode == 1 and result.stderr.isascii(), result
