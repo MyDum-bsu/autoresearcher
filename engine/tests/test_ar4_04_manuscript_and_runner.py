@@ -5,7 +5,12 @@ import re
 import site
 import subprocess
 import sys
+import time
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from engine.anti_toy_gate import evaluate_anti_toy
 from verification.gates.verify_public_hygiene import scan_tree
@@ -104,3 +109,56 @@ def test_operator_resume(tmp_path):
     assert result.returncode != 0 and files[0].read_bytes() == state
     files[0].write_text('{}')
     run(*args, '--resume', ok=False)
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_live_provider_timeout_retries_same_prepaid_stage(tmp_path, monkeypatch, persistent):
+    from engine import workflow_graph as graph
+    from engine.live_adapters import AdapterTimeoutError, AdapterOutputLimitError
+    from scripts import run_autonomous_discovery as runner
+
+    # Exercise the actual live literature handler, Attempt, graph and store. Only
+    # the provider/seat check and the five-second wait are replaced offline.
+    repo = tmp_path / 'repo'
+    for rel in ('domains/ogu_aro/graveyard_witnesses/registry.json', 'research/atlas/atlas.json',
+                'engine/memory/v4_frontier.json'):
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / rel).read_bytes())
+    for cmd in (['init', '-q'], ['add', '.'], ['-c', 'user.name=Test', '-c', 'user.email=test@invalid',
+                                               'commit', '-qm', 'test lease']):
+        subprocess.run(['git', *cmd], cwd=repo, check=True)
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
+    monkeypatch.setattr(graph, 'STATE', tmp_path / 'state')
+    monkeypatch.setattr(runner, 'ROOT', repo)
+    monkeypatch.setattr(runner, 'build_autonomous_discovery', partial(graph.build_autonomous_discovery, repo_root=repo))
+    monkeypatch.setattr(runner, 'verify_seats', lambda *_: None)
+    args = SimpleNamespace(live=True, offline_smoke=False, dry_run=False, sync=False, resume=False,
+                           run_id='transport', claim_key='regional response', model_canon='offline', sha=sha,
+                           max_calls=32, max_compactions=6, max_tokens=32000)
+    store = graph.DurableRunStore(args.run_id)
+    calls, waits = [], []
+
+    def transport(self, request, **kwargs):
+        calls.append(request.role)
+        if persistent or len(calls) == 1:
+            raise AdapterTimeoutError('transport deadline', timeout_sec=request.timeout_sec)
+        raise AdapterOutputLimitError('output cap')
+
+    def backoff(seconds):
+        held = store.load()
+        assert held['stage'] == graph.Stage.LITERATURE and not held['inflight']
+        assert held['sha'] == sha and held['commands'][-1]['status'] == 'timeout'
+        waits.append((seconds, held['started']))
+
+    monkeypatch.setattr(runner.SubscriptionNeon, 'invoke', transport)
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(time=time.time, sleep=backoff))
+    assert runner.worker(args) == 2
+    state = store.load()
+    attempts = 4 if persistent else 2
+    assert calls == ['literature_novelty_check'] * attempts
+    assert waits == [(5, state['started'])] * (4 if persistent else 1)
+    assert state['ledger']['rounds'] == {'intake': 1, 'literature_pin': attempts}
+    assert state['ledger']['calls'] == 1 + attempts and state['ledger']['tokens'] == 2500 * attempts
+    assert state['stage'] == graph.Stage.STOP
+    assert state['history'][-1]['reason'] == ('rounds per stage' if persistent else 'output byte ceiling')
