@@ -1,4 +1,5 @@
 """Offline contract for the public paper and the single-card operator entry point."""
+import hashlib
 import json
 import os
 import re
@@ -111,16 +112,9 @@ def test_operator_resume(tmp_path):
     run(*args, '--resume', ok=False)
 
 
-@pytest.mark.parametrize('fault,attempts,backoffs,final_stage,reason', [
-    ('output_cap', 2, 1, 'budget_stopped', 'output byte ceiling'),
-    ('repeated', 4, 4, 'budget_stopped', 'rounds per stage'),
-    ('local_timeout', 0, 0, 'budget_stopped', 'command timeout'),
-    ('no_backoff_time', 1, 0, 'literature_pin', 'hold: provider transport timeout'),
-])
-def test_live_provider_timeout_retries_same_prepaid_stage(
-        tmp_path, monkeypatch, fault, attempts, backoffs, final_stage, reason):
+@pytest.fixture
+def live_lease(tmp_path, monkeypatch):
     from engine import workflow_graph as graph
-    from engine.live_adapters import AdapterTimeoutError, AdapterOutputLimitError
     from scripts import run_autonomous_discovery as runner
 
     # Exercise the actual live literature handler, Attempt, graph and store. Only
@@ -143,6 +137,67 @@ def test_live_provider_timeout_retries_same_prepaid_stage(
                            run_id='transport', claim_key='regional response', model_canon='offline', sha=sha,
                            max_calls=32, max_compactions=6, max_tokens=32000)
     store = graph.DurableRunStore(args.run_id)
+    return args, store
+
+
+@pytest.mark.parametrize('binary', ['pi', 'agy'])
+def test_hanging_provider_process_is_resumable(live_lease, tmp_path, monkeypatch, binary):
+    from engine import workflow_graph as graph
+    from scripts import run_autonomous_discovery as runner
+
+    args, store = live_lease
+    stage = graph.Stage.FALSIFY if binary == 'pi' else graph.Stage.LITERATURE
+    build = runner.build_autonomous_discovery
+    def short_attempt(*args, **kwargs):
+        kwargs['stage_overrides'] = {stage: graph.StageSpec(stage, 2, calls=1, tokens=2500,
+                                      compactions=int(binary == 'pi'), replay_safe=True)}
+        return build(*args, **kwargs)
+    monkeypatch.setattr(runner, 'build_autonomous_discovery', short_attempt)
+    marker = tmp_path / 'resumed'
+    for name in ('pi', 'agy'):
+        exe = tmp_path / name
+        body = ('test ! -f "$RETRY_MARKER" || exit 13\necho waiting\nexec sleep 30' if name == binary
+                else 'echo NOVELTY_VERDICT: NOVEL')
+        exe.write_text('#!/bin/sh\n' + body + '\n')
+        exe.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
+    monkeypatch.setenv('RETRY_MARKER', str(marker))
+    held = []
+    def backoff(seconds):
+        state = store.load()
+        assert seconds == 5 and not held
+        assert state['stage'] == stage and not state['inflight']
+        assert state['history'][-1]['reason'] == 'hold: provider transport timeout'
+        receipt = state['commands'][-1]
+        assert receipt['status'] == 'timeout' and receipt['round'] == 1
+        assert receipt['stdout_sha256'] == hashlib.sha256(b'waiting\n').hexdigest()
+        held.append(state)
+        marker.touch()
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(time=time.time, sleep=backoff))
+    assert runner.worker(args) == 2
+    final = store.load()
+    assert len(held) == 1
+    assert final['started'] == held[0]['started'] and final['sha'] == held[0]['sha'] == args.sha
+    assert final['stage'] == stage and not final['inflight']
+    assert final['ledger']['calls'] == held[0]['ledger']['calls'] + 1
+    assert final['ledger']['tokens'] == held[0]['ledger']['tokens'] + 2500
+    assert final['commands'][-1]['round'] == 2 and 'exit=13' in final['history'][-1]['reason']
+
+
+@pytest.mark.parametrize('fault,attempts,backoffs,final_stage,reason', [
+    ('output_cap', 2, 1, 'budget_stopped', 'output byte ceiling'),
+    ('repeated', 4, 4, 'budget_stopped', 'rounds per stage'),
+    ('local_timeout', 0, 0, 'budget_stopped', 'command timeout'),
+    ('no_backoff_time', 1, 0, 'literature_pin', 'hold: provider transport timeout'),
+])
+def test_live_provider_timeout_retries_same_prepaid_stage(
+        live_lease, monkeypatch, fault, attempts, backoffs, final_stage, reason):
+    from engine import workflow_graph as graph
+    from engine.live_adapters import AdapterTimeoutError, AdapterOutputLimitError
+    from scripts import run_autonomous_discovery as runner
+
+    args, store = live_lease
+    sha = args.sha
     calls, waits = [], []
 
     def transport(self, request, **kwargs):

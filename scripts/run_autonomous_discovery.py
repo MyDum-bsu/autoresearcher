@@ -5,6 +5,7 @@ import dataclasses
 import hashlib
 import json
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -13,7 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from engine.graveyard_memory import GraveyardMemory
-from engine.live_adapters import AdapterTimeoutError, LiveAdapterBundle, NeonAdapter, PiAstraAdapter, redact_secrets
+from engine.live_adapters import (AdapterTimeoutError, LiveAdapterBundle, NeonAdapter, PiAstraAdapter,
+                                  redact_secrets, run_isolated_subprocess)
 from engine.workflow_graph import (NEXT, BudgetExceeded, BudgetSpec, ConjectureCandidate, Decision,
                                    DurableRunStore, Outcome, Stage, StageSpec, build_autonomous_discovery,
                                    run_bounded_command)
@@ -31,6 +33,18 @@ class SubscriptionNeon(NeonAdapter):
         argv = super().build_agy_argv(request)
         argv[argv.index('--model') + 1] = self.seat
         return [argv[0], '--sandbox', '--mode', 'plan', *argv[1:]]
+
+
+def run_provider_command(argv, *, timeout_sec, **kwargs):
+    """Leave time inside the graph's POSIX wall guard to reap and checkpoint."""
+    wall_left, _ = signal.getitimer(signal.ITIMER_REAL)
+    if wall_left <= 0:
+        raise BudgetExceeded('provider command requires an active stage wall guard')
+    # Sample at launch, after reservation, prompt preparation and any earlier
+    # calls. The alarm already reflects the shorter of stage and lease time.
+    remaining = min(timeout_sec, wall_left)
+    reserve = min(5.0, remaining / 2)
+    return run_isolated_subprocess(argv, timeout_sec=remaining - reserve, **kwargs)
 
 
 def verify_seats(bundle, canon):
@@ -92,7 +106,8 @@ def worker(args):
         raise ValueError('--sync is for offline replay; live synchronization is automatic')
     store = DurableRunStore(args.run_id or 'frontier-smoke')
     bundle = None if args.offline_smoke else LiveAdapterBundle(
-        astra=PiAstraAdapter(reasoning_level='high'), neon=SubscriptionNeon(reasoning_level='high'))
+        astra=PiAstraAdapter(reasoning_level='high', command_runner=run_provider_command),
+        neon=SubscriptionNeon(reasoning_level='high', command_runner=run_provider_command))
     claim = SMOKE_PRIOR if args.offline_smoke else args.claim_key or 'plan preview'
     # The smoke traverses the real intake, literature screen and prior lookup. No
     # synthesis, cloud calls or proof budget are available to an offline worker.
