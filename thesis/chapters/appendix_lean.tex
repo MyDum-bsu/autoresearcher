@@ -1,0 +1,227 @@
+\chapter{Реестр формальных результатов и воспроизводимость}
+\section{Как читать и воспроизводить результат}
+Номер перед именем декларации отсылает к единственной нумерованной теореме основного текста. Строки без номера --- вспомогательные утверждения, частные случаи, границы переноса либо результаты в смежных моделях. Существенно полное имя, включая пространство имён: раскрытие траектории и оценка будущего возмущения относятся к разным утверждениям. Отрицательный результат в реестре означает доказанное существование контрпримера, а не доказательство опровергнутой гипотезы.
+
+Для повторения формальной проверки требуется собрать библиотеку закреплёнными версиями Lean~4 и Mathlib, затем загрузить модуль \texttt{AroProofs.Inventory}. Для каждой декларации команда \texttt{\#print axioms} выводит используемые аксиомы. Требуется отсутствие недоказанных подстановок и аксиом за пределами экстенсиональности высказываний, классического выбора и корректности факторизации. Совпадение имён в указателе не заменяет проверки типов и доказательств ядром. Оно также не удостоверяет перевод естественно-языковой постановки в формальную модель.
+
+В A4 нужно выбрать один набор коэффициентов, восстановить хронологические столбцы импульсных воздействий и проверить ограничения прямого и двойственного свидетелей в рациональной арифметике. Округление производится лишь при выводе таблицы. Для кольца можно повторить проверку по формулам главы~4: для каждой назначенной даты обновить последний измеренный момент, вычислить две постадийные оценки и сложить их раздельно. Ни эта таблица, ни интервалы A4 не являются декларациями Lean.
+
+Из каталога рукописи команда \texttt{python3 build\_thesis.py --verify} сверяет реестр, ссылки и таблицы с источниками данных без доступа к сети. Параметр \texttt{--build} повторяет сверку перед вёрсткой документа и библиографии.
+
+\section{Указатель деклараций}
+
+\subsection*{Скалярная модель запаса: нижние оценки и буфер}
+\leanref{AroProofs.P6.blind_column_lower}
+\leanref{AroProofs.P6.blind_zero_cost_lower}
+\leanref{AroProofs.P6.staticStock_affine}
+\leanref{AroProofs.P6.staticStock_support}
+\leanref{AroProofs.P6.staticStock_feasible}
+\leanref{AroProofs.P6.staticStock_worst}
+\leanref{AroProofs.P6.lag_feasible}
+\leanref{AroProofs.P6.capped_feasible}
+\leanref{AroProofs.P6.lag_worst}
+\leanref{AroProofs.P6.capped_worst}
+\leanref{AroProofs.P6.lag_affine}
+\leanref{AroProofs.P6.lag_support_card}
+\leanref{AroProofs.P6.adaptive_lower}
+\leanref{AroProofs.P6.buffered_zero}
+\leanref{AroProofs.P6.buffered_causal}
+\leanref{AroProofs.P6.buffered_covers}
+\leanref{AroProofs.P6.buffered_inc_before}
+\leanref{AroProofs.P6.buffered_inc_terminal}
+\leanref{AroProofs.P6.buffered_raw_nonneg}
+\leanref{AroProofs.P6.buffered_cost_of_balance}
+\leanref{AroProofs.P6.buffered_cost}
+\leanref{AroProofs.P6.bufferRawAffine_eq}
+\leanref{AroProofs.P6.bufferRawSupport_le}
+\leanref{AroProofs.P6.demand_prefix}
+\leanref{AroProofs.P6.normalized_covers}
+\leanref{AroProofs.P6.raw_cost_of_agreement}
+\leanref{AroProofs.P6.raw_cost_normalized}
+\leanref{AroProofs.P6.affine_causal}
+\leanref{AroProofs.P6.sparse_value_lower}
+\leanref{AroProofs.P6.static_value}
+\leanref{AroProofs.P6.adaptive_value}
+\leanref{AroProofs.P6.sparse_bracket}
+\leanref{AroProofs.P6.terminal_buffer_exact}
+\leanref{AroProofs.P6.refuted_parent_c83f2a6}
+
+\subsection*{Импульсная модель и выбор даты}
+\leanref{AroProofs.P6CoupledAdaptivityGap.one_closure_is_static}
+\leanref{AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq}
+\leanref{AroProofs.P6CoupledAdaptivityGap.coupling_witness}
+\leanref{AroProofs.P6CoupledAdaptivityGap.load_reset}
+\leanref{AroProofs.P6CoupledAdaptivityGap.window_head}
+\leanref{AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok}
+\leanref{AroProofs.P6CoupledAdaptivityGap.adaptive_minimum}
+\leanref{AroProofs.P6CoupledAdaptivityGap.static_minimum}
+\leanref{AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum}
+\theoremnumber{AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap}\leanref{AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap}
+
+\subsection*{Раскрытие динамики и перевод стратегий}
+\leanref{BridgeFormalV2.Proofs.nonempty_blocks}
+\theoremnumber{BridgeFormalV2.Proofs.expansion}\leanref{BridgeFormalV2.Proofs.expansion}
+\leanref{BridgeFormalV2.Proofs.prefix_split}
+\leanref{BridgeFormalV2.Proofs.source_chronology}
+\leanref{BridgeFormalV2.Proofs.suffix_expansion}
+\leanref{BridgeFormalV2.Proofs.exogenous_image}
+\leanref{BridgeFormalV2.Proofs.observation_fibre}
+\leanref{BridgeFormalV2.Proofs.forward_policy}
+\leanref{BridgeFormalV2.Proofs.reverse_policy}
+\theoremnumber{BridgeFormalV2.Proofs.epigraph_equality}\leanref{BridgeFormalV2.Proofs.epigraph_equality}
+
+\subsection*{Элементарные тождества и монотонность}
+\leanref{AroProofs.Aroform.info_value_monotone}
+\leanref{AroProofs.Aroform.l1_eq_max_sum_diff}
+\leanref{AroProofs.Aroform.one_d_exactness}
+\leanref{AroProofs.Aroform.l2a_diff_two_path}
+\leanref{AroProofs.Aroform.l2a_sum_two_path}
+
+\subsection*{Опора будущего возмущения}
+\leanref{BridgeFormalV3.Proofs.future_expansion}
+\leanref{BridgeFormalV3.Proofs.attained_support}
+\leanref{BridgeFormalV3.Proofs.robust_row}
+\theoremnumber{BridgeFormalV3.Proofs.exact_tightening}\leanref{BridgeFormalV3.Proofs.exact_tightening}
+
+\subsection*{Измеримый выбор и вершинная программа}
+\leanref{AroProofs.BridgeF4VertexLP.borel_right_inverse_exists}
+\leanref{AroProofs.BridgeF4VertexLP.vertex_lp_to_aro}
+\leanref{AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_aro}
+\theoremnumber{AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source}\leanref{AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source}
+\leanref{AroProofs.BridgeF4VertexLP.zonotopeVertices_finite}
+\leanref{AroProofs.BridgeF4VertexLP.extreme_vertex_lp_to_aro}
+\leanref{AroProofs.BridgeF4VertexLP.extreme_vertex_lp_epigraph_eq_aro}
+\leanref{AroProofs.BridgeF4VertexLP.extreme_vertex_lp_epigraph_eq_source}
+\leanref{AroProofs.BridgeF4VertexLP.extreme_vertex_lp_eq_corner_lp}
+
+\subsection*{Проекция строк и опорная огибающая}
+\leanref{AroProofs.BridgeZonotopeEnvelope.Row.value_cons}
+\leanref{AroProofs.BridgeZonotopeEnvelope.Row.pair_value}
+\leanref{AroProofs.BridgeZonotopeEnvelope.step_exact}
+\leanref{AroProofs.BridgeZonotopeEnvelope.project_exact}
+\leanref{AroProofs.BridgeZonotopeEnvelope.project_level_nonpos}
+\leanref{AroProofs.BridgeZonotopeEnvelope.frozen_level_nonpos}
+\leanref{AroProofs.BridgeZonotopeEnvelope.frozen_project_exact}
+\leanref{AroProofs.BridgeZonotopeEnvelope.prefix_support_attained}
+\leanref{AroProofs.BridgeZonotopeEnvelope.envelopeAt_iff_vertex}
+\leanref{AroProofs.BridgeZonotopeEnvelope.envelopeAt_iff_policy}
+\leanref{AroProofs.BridgeZonotopeEnvelope.envelope_eq_vertex}
+\leanref{AroProofs.BridgeZonotopeEnvelope.envelope_eq_aro}
+\leanref{AroProofs.BridgeZonotopeEnvelope.envelope_eq_source}
+\leanref{AroProofs.BridgeZonotopeEnvelope.nominalFloor_le}
+\leanref{AroProofs.BridgeZonotopeEnvelope.two_sided_certificate}
+
+\subsection*{Компактные множества и конические опоры}
+\leanref{AroProofs.BridgeG2ConicSupport.general_attained_support}
+\leanref{AroProofs.BridgeG2ConicSupport.general_robust_row}
+\leanref{AroProofs.BridgeG2ConicSupport.general_exact_tightening}
+\leanref{AroProofs.BridgeG2ConicSupport.box_support_eq_f3}
+\leanref{AroProofs.BridgeG2ConicSupport.l1_cross_polytope_support}
+\leanref{AroProofs.BridgeG2ConicSupport.l2_soc_ball_support}
+\leanref{AroProofs.BridgeG2ConicSupport.l2_ball_not_finset_conv_2d}
+
+\subsection*{Ценность одного наблюдения}
+\leanref{AroProofs.BridgeO4ClosureValue.openLoop_subset_aro}
+\leanref{AroProofs.BridgeO4ClosureValue.openLoop_subset_source}
+\leanref{AroProofs.BridgeO4ClosureValue.zero_gain_of_unconstrained_terminal}
+\leanref{AroProofs.BridgeO4ClosureValue.zero_gain_of_prefix_in_terminal_kernel}
+\leanref{AroProofs.BridgeO4ClosureValue.openLoop_eq_shared_corner_lp}
+\theoremnumber{AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation}\leanref{AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation}
+\leanref{AroProofs.BridgeO4ClosureValue.exists_strict_value_of_measurement_gap}
+
+\subsection*{История нескольких замыканий}
+\leanref{AroProofs.BridgeG1Multistage.multistage_stage_split}
+\leanref{AroProofs.BridgeG1Multistage.multistage_forward_policy}
+\leanref{AroProofs.BridgeG1Multistage.multistage_reverse_policy}
+\leanref{AroProofs.BridgeG1Multistage.multistage_history_epigraph_eq_aro}
+\leanref{AroProofs.BridgeG1Multistage.multistage_markov_subset_history}
+\leanref{AroProofs.BridgeG1Multistage.exists_markov_strictly_weaker_than_history_k2}
+
+\subsection*{Симплекс и аффинные зависимости}
+\leanref{AroProofs.BridgeO1ADRExactness.static_subset_adr_subset_aro}
+\leanref{AroProofs.BridgeO1ADRExactness.adr_exact_on_simplex}
+\leanref{AroProofs.BridgeO1ADRExactness.barycentric_syzygy_adr_coupling}
+\leanref{AroProofs.BridgeO1ADRExactness.chen_zhang_t3_adr_gap}
+\leanref{AroProofs.BridgeO1ADRExactness.bridge_adr_subset_aro_and_source}
+\leanref{AroProofs.BridgeO1ADRExactness.bridge_adr_exact_1d}
+\leanref{AroProofs.BridgeO1ADRExactness.exists_bridge_2d_strict_adr_gap}
+
+\subsection*{Релаксации порядка кванторов}
+\leanref{AroProofs.BridgeO8QuantifierGap.aro_subset_prefixMaximin}
+\leanref{AroProofs.BridgeO8QuantifierGap.source_subset_prefixMaximin}
+\leanref{AroProofs.BridgeO8QuantifierGap.prefixMaximin_subset_fullMaximin}
+\leanref{AroProofs.BridgeO8QuantifierGap.prefixMaximin_iff_tightened}
+\leanref{AroProofs.BridgeO8QuantifierGap.zero_gap_hierarchy_of_unconstrained_terminal}
+\leanref{AroProofs.BridgeO8QuantifierGap.exists_strict_quantifier_gap_witness}
+\leanref{AroProofs.BridgeO8QuantifierGap.exists_prefix_zero_full_strict_gap_witness}
+
+\subsection*{Частичный порядок расписаний}
+\leanref{AroProofs.BridgeO4Scheduling.schedEmpty_subset_schedR1}
+\leanref{AroProofs.BridgeO4Scheduling.schedEmpty_subset_schedR2}
+\leanref{AroProofs.BridgeO4Scheduling.schedR1_subset_schedR12}
+\leanref{AroProofs.BridgeO4Scheduling.schedR2_subset_schedR12}
+\leanref{AroProofs.BridgeO4Scheduling.sched_collapse_of_unconstrained_terminal}
+\leanref{AroProofs.BridgeO4Scheduling.exists_strict_supermodular_synergy}
+\leanref{AroProofs.BridgeO4Scheduling.exists_strict_submodular_and_early_dominance}
+\leanref{AroProofs.BridgeO4Scheduling.exists_strict_late_dominance}
+
+\subsection*{Диагональный и невырожденный рекурс}
+\leanref{AroProofs.BridgeO1FullRankRecourse.futureRowSupport_nonneg}
+\leanref{AroProofs.BridgeO1FullRankRecourse.futureRowSupport_neg}
+\leanref{AroProofs.BridgeO1FullRankRecourse.futureRowSupport_add_le}
+\leanref{AroProofs.BridgeO1FullRankRecourse.bridge_adr_exact_of_unconstrained_terminal}
+\leanref{AroProofs.BridgeO1FullRankRecourse.bridge_adr_exact_diagonal}
+\leanref{AroProofs.BridgeO1FullRankRecourse.shearRecourse_bijective}
+\leanref{AroProofs.BridgeO1FullRankRecourse.exists_bridge_2d_fullrank_invertible_strict_adr_gap}
+\leanref{AroProofs.BridgeO1FullRankRecourse.exists_bridge_linear_adr_gap_scaling}
+
+\subsection*{Разделимые правила и совместные признаки}
+\leanref{AroProofs.BridgeO2LiftedADR.lifted_adr_hierarchy_and_affine_collapse}
+\leanref{AroProofs.BridgeO2LiftedADR.lifted_barycentric_syzygy_coupling}
+\leanref{AroProofs.BridgeO2LiftedADR.l1_cross_polytope_adr_ratio_linear}
+\leanref{AroProofs.BridgeO2LiftedADR.segregated_ladr_exact_on_l1_cross_polytope}
+\leanref{AroProofs.BridgeO2LiftedADR.separable_rule_square_syzygy}
+\leanref{AroProofs.BridgeO2LiftedADR.exists_bridge_2d_separable_strict_gap}
+\leanref{AroProofs.BridgeO2LiftedADR.diagonal_lifted_adr_exact_on_box2d}
+\leanref{AroProofs.BridgeO2LiftedADR.bridge_diagonal_lifted_adr_exact_2d_box}
+
+\subsection*{Достаточность информационного состояния}
+\leanref{AroProofs.BridgeG1MarkovSufficiency.multistage_markov_eq_history_of_injective}
+\leanref{AroProofs.BridgeG1MarkovSufficiency.info_state_sufficiency_eq_history}
+\leanref{AroProofs.BridgeG1MarkovSufficiency.merged_targets_force_loss}
+
+\subsection*{Аддитивность и убывающая отдача}
+\leanref{AroProofs.BridgeO4SubmodularSubclass.separable_epigraph}
+\leanref{AroProofs.BridgeO4SubmodularSubclass.separable_gain_modular}
+\leanref{AroProofs.BridgeO4SubmodularSubclass.diminishing_returns_of_nested_revelation}
+\leanref{AroProofs.BridgeO4SubmodularSubclass.nested_gain_submodular}
+\leanref{AroProofs.BridgeO4SubmodularSubclass.single_closure_quasiconvex}
+
+\subsection*{Локальная аффинность при причинности}
+\leanref{AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_product_or_simplex_projection}
+\leanref{AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_on_simplex_product}
+\leanref{AroProofs.BridgeP5CausalLocalAffine.causal_local_affine_feasible_of_fiber_retraction}
+\leanref{AroProofs.BridgeP5CausalLocalAffine.exists_simple_support_causal_local_affine_gap}
+
+\subsection*{Согласование генераторов и исправление остатка}
+\leanref{AroProofs.P5ZonotopeExactness.transport_level}
+\leanref{AroProofs.P5ZonotopeExactness.corner_defect_zero}
+\theoremnumber{AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment}\leanref{AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment}
+\leanref{AroProofs.P5ZonotopeExactness.adr_additive_gap}
+\leanref{AroProofs.P5ZonotopeExactness.adr_relative_gap}
+\leanref{AroProofs.P5ZonotopeExactness.corner_markov_selection}
+
+\subsection*{Префиксное предвидение и сеточные подъёмы}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.parametric_1d_quantifier_gap_formula}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_of_suffix_coverage}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.prefix_quantifier_gap_zero_nd_integrator}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.nested_lifted_adr_hierarchy_monotone}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence}
+\leanref{AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd}
+
+\subsection*{Размер и вложенность причинного словаря}
+\leanref{AroProofs.P7GeneratorHierarchy.feature_dimension_bound}
+\leanref{AroProofs.P7GeneratorHierarchy.lifted_policy_causal}
+\leanref{AroProofs.P7GeneratorHierarchy.policy_embedding}
+\theoremnumber{AroProofs.P7GeneratorHierarchy.worst_case_monotone}\leanref{AroProofs.P7GeneratorHierarchy.worst_case_monotone}
