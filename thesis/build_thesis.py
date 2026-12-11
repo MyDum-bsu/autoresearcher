@@ -166,8 +166,8 @@ def table(text, env, marker, rows):
 
 FIGURES = HERE / 'figures'
 DOSSIERS = ROOT / 'papers/dossiers'
-FIGURE_ORDER = ('information_structures', 'zonotope_geometry', 'memory_tradeoff',
-                'phase_diagram', 'd200_scaling', 'ccg_and_scale')
+FIGURE_ORDER = ('information_structures', 'zonotope_geometry', 'phase_diagram',
+                'memory_tradeoff', 'd200_scaling', 'ccg_and_scale')
 COLORS = ('navy', 'teal', 'crimson', 'slate')
 MARKS = ('*', 'square*', 'triangle*', 'diamond*')
 
@@ -359,9 +359,8 @@ def count_bib_entries():
 
 def verify():
     main = manuscript(HERE / 'main.tex')
-    figure_inputs = tuple('figures/fig_' + name for name in FIGURE_ORDER)
-    expected = (INPUTS[0], figure_inputs[0], *INPUTS[1:3], *figure_inputs[1:3],
-                INPUTS[3], *figure_inputs[3:], INPUTS[-1])
+    info, geometry, phase, memory, scaling, ccg = ('figures/fig_' + n for n in FIGURE_ORDER)
+    expected = (INPUTS[0], info, *INPUTS[1:3], memory, INPUTS[3], scaling, ccg, INPUTS[-1])
     require(tuple(arguments(main, 'input')) == expected, 'Chapter or figure input list mismatch')
     require(main.count(r'\begin{document}') == main.count(r'\end{document}') == 1 and
             main.rstrip().endswith(r'\end{document}'), 'Invalid document boundary')
@@ -373,7 +372,8 @@ def verify():
     chapters = []
     for name in INPUTS:
         chapter = manuscript(HERE / (name + '.tex'))
-        require(not arguments(chapter, 'input') and len(arguments(chapter, 'chapter')) == 1,
+        embedded = (geometry, phase) if name == INPUTS[1] else ()
+        require(tuple(arguments(chapter, 'input')) == embedded and len(arguments(chapter, 'chapter')) == 1,
                 'Invalid chapter structure: ' + name)
         environments(chapter, name)
         chapters.append(chapter)

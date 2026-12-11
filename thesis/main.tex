@@ -30,11 +30,12 @@
 \setlength{\emergencystretch}{2em}
 \raggedbottom
 \newtheorem{theorem}{Теорема}[chapter]
-\newtheorem{lemma}[theorem]{Лемма}
+\newtheorem{lemma}{Лемма}[chapter]
 \newtheorem{proposition}[theorem]{Утверждение}
-\newtheorem{corollary}[theorem]{Следствие}
+\newtheorem{corollary}{Следствие}[chapter]
 \theoremstyle{definition}
-\newtheorem{definition}[theorem]{Определение}
+\newtheorem{definition}{Определение}[chapter]
+\newtheorem{counterexample}{Контрпример}[chapter]
 \newtheorem{assumption}[theorem]{Предположение}
 \newtheorem{example}[theorem]{Пример}
 \theoremstyle{remark}
@@ -88,7 +89,7 @@
 \begin{enumerate}
 \item Построить взаимный перевод стратегий при одном измерении, сохраняющий эпиграф (глава~2, теорема~\ref{th:BridgeFormalV2.Proofs.epigraph_equality}).
 \item Исключить неизвестное будущее и восстановить измеримое управление по конечной таблице продолжений (глава~2, теоремы~\ref{th:BridgeFormalV3.Proofs.exact_tightening} и~\ref{th:AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source}).
-\item Установить достаточное условие аффинной точности на префиксном зонатопе и выявить препятствие для покоординатных правил (глава~3, теорема~\ref{th:AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment} и результат о четырёх углах в приложении).
+\item Установить достаточное условие аффинной точности на префиксном зонатопе и выявить препятствие для покоординатных правил (глава~2, теорема~\ref{th:AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment} и результат о четырёх углах в приложении).
 \item Отделить эффект условного выбора даты от эффекта нелинейности управления при тех же датах (глава~3, теорема~\ref{th:AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap}).
 \item Построить вложенные причинные классы правил и сопоставить их при помощи двусторонних оценок (теорема~\ref{th:AroProofs.P7GeneratorHierarchy.worst_case_monotone} главы~3; расчёты главы~4).
 \end{enumerate}
@@ -120,10 +121,8 @@ $V$, $[L,U]$ & Оптимальное значение и удостоверяю
 \illustratedsurvey{\input{chapters/ch1_survey}}{\input{figures/fig_information_structures}}
 \input{chapters/ch2_bridge_formal}
 \input{chapters/ch3_adaptivity_lifting}
-\input{figures/fig_zonotope_geometry}
 \input{figures/fig_memory_tradeoff}
 \input{chapters/ch4_experiments}
-\input{figures/fig_phase_diagram}
 \input{figures/fig_d200_scaling}
 \input{figures/fig_ccg_and_scale}
 \frontchapter{Заключение}

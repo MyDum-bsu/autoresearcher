@@ -86,13 +86,20 @@ def test_bridge_depth_and_structure():
                'AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source',
                'AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment')
     assert re.findall(r'\\label\{th:([^}]+)\}', chapter) == list(targets)
-    assert len(re.findall(r'\\end\{theorem\}\s*\\begin\{proof\}.+?\\end\{proof\}', chapter, re.S)) == 5
+    for kind in ('theorem', 'lemma', 'corollary'):
+        endings = re.findall(r'\\end\{' + kind + r'\}', chapter)
+        proved = re.findall(r'\\end\{' + kind + r'\}\s*\\begin\{proof\}.+?\\end\{proof\}', chapter, re.S)
+        assert endings and len(proved) == len(endings)
     assert set(re.findall(r'\\input\{figures/fig_([^}]+)\}', sections[3])) == {
         'phase_diagram', 'zonotope_geometry'}
     matrix = re.search(r'\\begin\{longtable\}(.+?)\\end\{longtable\}', sections[3], re.S)
-    records = json.loads((ROOT / 'papers/dossiers/tier1-ogu-aro-bridge/02_assumption_necessity.json').read_text())
-    assert matrix and len(re.findall(r'^.* & .* & .* \\\\$', matrix[1], re.M)) >= len(records)
-    assert all(r['witness_id'] in matrix[1] for r in records if 'witness_id' in r)
+    dossier = ROOT / 'papers/dossiers/tier1-ogu-aro-bridge/02_assumption_necessity.json'
+    records = json.loads(dossier.read_text())
+    assert matrix and r'\label{tab:bridge-necessity}' in matrix[1]
+    rows = re.findall(r'^.* & .* & (.*) \\\\$', matrix[1], re.M)
+    assert len(rows) >= len(records)
+    for witness, count in Counter(r['witness_id'] for r in records if 'witness_id' in r).items():
+        assert sum(witness in evidence for evidence in rows) >= count
     result = verify(THESIS)
     assert result.returncode == 0, result.stderr
 
