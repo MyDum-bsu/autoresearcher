@@ -72,6 +72,31 @@ FIGURES = ('information_structures', 'phase_diagram', 'zonotope_geometry',
            'd200_scaling', 'ccg_and_scale', 'memory_tradeoff')
 
 
+def test_bridge_depth_and_structure():
+    source = (THESIS / 'chapters/ch2_bridge_formal.tex').read_text(encoding='utf-8')
+    chapter = re.sub(r'(?<!\\)%[^\n]*', '', source)
+    prose = re.sub(r'\\begin\{(longtable|tabular)\}.*?\\end\{\1\}|\$[^$]*\$|\\\[.*?\\\]',
+                   ' ', chapter, flags=re.S)
+    words = re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose)
+    assert len(words) >= 3500, f'Chapter 2 has only {len(words)} Russian prose words'
+    sections = re.split(r'\\section\{', chapter)[1:]
+    assert len(sections) == 5
+    targets = ('BridgeFormalV2.Proofs.expansion', 'BridgeFormalV2.Proofs.epigraph_equality',
+               'BridgeFormalV3.Proofs.exact_tightening',
+               'AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source',
+               'AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment')
+    assert re.findall(r'\\label\{th:([^}]+)\}', chapter) == list(targets)
+    assert len(re.findall(r'\\end\{theorem\}\s*\\begin\{proof\}.+?\\end\{proof\}', chapter, re.S)) == 5
+    assert set(re.findall(r'\\input\{figures/fig_([^}]+)\}', sections[3])) == {
+        'phase_diagram', 'zonotope_geometry'}
+    matrix = re.search(r'\\begin\{longtable\}(.+?)\\end\{longtable\}', sections[3], re.S)
+    records = json.loads((ROOT / 'papers/dossiers/tier1-ogu-aro-bridge/02_assumption_necessity.json').read_text())
+    assert matrix and len(re.findall(r'^.* & .* & .* \\\\$', matrix[1], re.M)) >= len(records)
+    assert all(r['witness_id'] in matrix[1] for r in records if 'witness_id' in r)
+    result = verify(THESIS)
+    assert result.returncode == 0, result.stderr
+
+
 def test_foundation_inventory():
     bib = (THESIS / 'references.bib').read_text(encoding='ascii')
     assert len(set(re.findall(r'^@\w+\{([^,]+),', bib, re.M))) >= 42
@@ -200,6 +225,8 @@ def test_literal_printed_braces_are_not_empty_groups(manuscript_copy):
 
 @pytest.mark.parametrize(('file', 'pattern', 'substitute'), [
     ('main.tex', r'\\input\{[^}]+\}', ''),
+    ('chapters/ch2_bridge_formal.tex', r'\\input\{figures/fig_phase_diagram\}', ''),
+    ('chapters/ch2_bridge_formal.tex', r'\\input\{figures/fig_zonotope_geometry\}', r'\g<0>\g<0>'),
     ('chapters/ch2_bridge_formal.tex', r'\\end\{theorem\}', r'\\end{proof}'),
     ('chapters/ch2_bridge_formal.tex', r'\\label\{th:[^}]+\}', ''),
     ('chapters/appendix_lean.tex', r'\\leanref\{[^}]+\}', ''),
