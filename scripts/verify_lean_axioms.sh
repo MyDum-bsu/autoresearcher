@@ -17,7 +17,7 @@ verify_lean_axioms() (
     else
         [[ $? == 1 ]] || exit 1  # grep error, not a clean scan
     fi
-    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.P5ZonotopeExactness AroProofs.Inventory >"$log" 2>&1; then
+    if ! lake build AroProofs.BridgeZonotopeEnvelope AroProofs.P6SupportFrontier AroProofs.P6CoupledAdaptivityGap AroProofs.P5ZonotopeExactness AroProofs.Inventory >"$log" 2>&1; then
         tail -40 "$log" >&2; exit 1
     fi
     if grep -nEw 'sorryAx|sorry' "$log"; then
@@ -57,14 +57,27 @@ run_cmd do
     "adr_additive_gap", "adr_relative_gap", "corner_markov_selection"].map fun x =>
     ("AroProofs.P5ZonotopeExactness." ++ x).toName
   unless p5.eraseDups.length == 6 do throwError "bad P5 manifest"
-  for n in names ++ p5 do
+  let timing := [``AroProofs.P6CoupledAdaptivityGap.one_closure_is_static,
+    ``AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq,
+    ``AroProofs.P6CoupledAdaptivityGap.coupling_witness,
+    ``AroProofs.P6CoupledAdaptivityGap.load_reset,
+    ``AroProofs.P6CoupledAdaptivityGap.window_head,
+    ``AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok,
+    ``AroProofs.P6CoupledAdaptivityGap.adaptive_minimum,
+    ``AroProofs.P6CoupledAdaptivityGap.static_minimum,
+    ``AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum,
+    ``AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap]
+  unless timing.eraseDups.length == 10 do throwError "bad timing manifest"
+  for n in names ++ p5 ++ timing do
     let some (.thmInfo _) := env.find? n | throwError m!"missing theorem: {n}"
     let axioms ← collectAxioms n
     unless axioms.all (#[`propext, `Classical.choice, `Quot.sound].contains ·) do
       throwError m!"nonstandard axiom dependency: {n}: {axioms}"
+  logInfo "10/10 coupled timing theorems: standard axioms only."
   logInfo "6/6 named P5 theorems: standard axioms only."
   logInfo "55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only."
 LEAN
+    grep -Fxq '10/10 coupled timing theorems: standard axioms only.' "$log"
     grep -Fxq '6/6 named P5 theorems: standard axioms only.' "$log"
     grep -Fxq '55/55 named theorems: 15 public + 6 private envelope, 34 public P6; standard axioms only.' "$log"
 )

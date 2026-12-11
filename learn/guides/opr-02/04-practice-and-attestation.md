@@ -26,7 +26,7 @@ timeout 120s python -B -m pytest -q -p no:cacheprovider --basetemp="$TMPDIR/opr0
 - `research/ASTRA_S1_P6_AXIOMS.txt`: `357cf71db3fb2b2f13bac3fc125624bc657267d658ff5c0970502d87cbfdad92`
 - `research/ASTRA_S1_WAVE2_REPORT.md`: `24029eddf992f75e030e8649f22730630f426624c2e2036ba78f8435a1cd2510`
 - `verification/lean/AroProofs/BridgeZonotopeEnvelope.lean`: `de07154ff38ad7d5156cd24c738473ec76f1598b9fd5e35c2d9337a4e15d8938`
-- `verification/lean/AroProofs/Inventory.lean`: `e1c747787798cebbbf17c9912b9848241709179365e8bba5b22c267fb9b5f139`
+- `verification/lean/AroProofs/Inventory.lean`: `5b456963473072ad0d2f9372ccf6242b94b32ea8776b46f96caaa8f33ddceac7`
 - `verification/lean/AroProofs/P6SupportFrontier.lean`: `c2c3577217a915edb6dec78f5663cb257bdb394bf56485168983c4f34ecc2402`
 
 Local study material. Export does not verify a proof, record a review, or attest a result.
