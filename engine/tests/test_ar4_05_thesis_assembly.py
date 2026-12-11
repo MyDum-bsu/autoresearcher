@@ -48,6 +48,26 @@ def test_thesis_contract():
                          text + bib, re.I)
 
 
+def test_survey_depth_and_structure():
+    source = (THESIS / 'chapters/ch1_survey.tex').read_text(encoding='utf-8')
+    chapter = re.sub(r'(?<!\\)%[^\n]*', '', source)
+    prose = re.sub(r'\\begin\{(longtable|tabular)\}.*?\\end\{\1\}|\$[^$]*\$|\\\[.*?\\\]',
+                   ' ', chapter, flags=re.S)
+    words = re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose)
+    assert len(words) >= 3200, f'Chapter 1 has only {len(words)} Russian prose words'
+    cited = {key.strip() for group in re.findall(r'\\cite(?:\[[^]]*\])?\{([^}]+)\}', chapter)
+             for key in group.split(',')}
+    bib = (THESIS / 'references.bib').read_text(encoding='ascii')
+    assert len(cited) >= 25 and cited <= set(re.findall(r'^@\w+\{([^,]+),', bib, re.M))
+    sections = re.split(r'\\section\{', chapter)[1:]
+    assert len(sections) == 5 and 'fig_information_structures' in sections[3]
+    matrix = re.search(r'\\begin\{(tabular|longtable)\}(.*?)\\end\{\1\}', sections[3], re.S)
+    assert matrix and sum(row.count('&') >= 4 for row in matrix[2].split(r'\\')) >= 9
+    # The assembly gate also checks balanced environments and both raw and printed artifact text.
+    result = verify(THESIS)
+    assert result.returncode == 0, result.stderr
+
+
 FIGURES = ('information_structures', 'phase_diagram', 'zonotope_geometry',
            'd200_scaling', 'ccg_and_scale', 'memory_tradeoff')
 
