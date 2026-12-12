@@ -55,7 +55,7 @@ def main():
                 flags, "research.opr14.falsify_opr14", "--scipy", "--output", results, "--csv", csv
             )
             data = {p.name: p.read_bytes() for p in (results, csv)}
-            for label in ("boundaries", "policy_gap", "scaling"):
+            for label in ("boundaries", "policy_gap", "scaling", "sharpness"):
                 data[label + ".json"] = execute(flags, f"research.opr14.{label}")
             for label in ("widths", "relaxation", "polytopes"):
                 data[label + ".json"] = execute(flags, f"research.opr14.check_{label}")
