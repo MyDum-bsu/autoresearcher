@@ -118,9 +118,11 @@ def manuscript() -> str:
     body = re.sub(r"\\begin\{longtable\}.*?\\end\{longtable\}", tab, body, flags=re.DOTALL)
     if next(tables, None) is not None:
         raise ValueError("A table is missing")
+    for marker in (r"\section{Appendix A.", r"\subsection{A.2.", r"\subsection{A.3."):
+        body = body.replace(marker, r"\clearpage" + marker)
     body = body.replace(r"\section{Source ledger}", r"\clearpage\section{Source ledger}\small")
     body = re.sub(r"\\\\\s*\\texttt\{([a-f0-9]{64})\}", lambda m: r"\hashline{" + m[1] + "}", body)
-    if body.count(r"\hashline{") != 10:
+    if body.count(r"\hashline{") != 12:
         raise ValueError("Unexpected source digest count")
     tex = (HERE / "template.tex").read_text().replace("% BODY", body.strip())
     return "\n".join(line.rstrip() for line in tex.splitlines()) + "\n"

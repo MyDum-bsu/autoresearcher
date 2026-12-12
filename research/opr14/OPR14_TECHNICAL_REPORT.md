@@ -19,8 +19,9 @@ and gives a fully polynomial approximation scheme (FPTAS) for binary
 adaptive policies. We prove that the worst possible ratio between the
 binary optimum and the fractional first-stage LP at size $n$ equals
 $1/[1-(1-1/n)^n]$. The LP supplies a single scale for an FPTAS using
-$O(n^2/\epsilon^2)$ arithmetic operations. Two families of integer instances
-exhibit superpolynomially small gaps, including a gap between distinct
+$O(n^2/\epsilon^2)$ arithmetic operations. We derive sharp worst-case ratios for both
+implemented schemes as functions of the tolerance. Two families of integer
+instances exhibit superpolynomially small gaps, including a gap between distinct
 first decisions. The mathematical results include Lean 4 proofs of the
 reduction equivalence, finite search, sharp LP gap and approximation
 inequalities. The complexity analysis and the correspondence with
@@ -1469,6 +1470,14 @@ forward searches yielded 13 and 11 records. This was a metadata
 screen. In particular the chapter [Robust Selection Problems](https://doi.org/10.1007/978-3-031-61261-9_6)
 was not verified theorem by theorem.
 
+Two earlier conference abstracts also matter. The
+[OR 2024 abstract, p. 58](https://or2024.de/wp-content/uploads/2024/08/OR2024-Scientific-Program.pdf#page=58)
+describes a polynomial algorithm for representative selection. The
+[SIGOPT 2025 abstract, p. 32](https://sigopt2025.uni-siegen.de/Ablaufplan_Programm_SIGOPT2025.pdf#page=32)
+also announces hardness results without specifying a fixed budget or
+strong hardness. Neither abstract states H, P for general bounded
+quotas, or A. The talks may have contained additional results.
+
 Reprocessing the supplied arXiv OAI snapshot for mathematics,
 computer science, statistics, economics and electrical engineering/systems
 science yielded 20,804 distinct identifiers in the 2–12 December window,
@@ -1535,6 +1544,195 @@ The present conclusion is restricted to the specified finite selection
 game, with known nonnegative costs, a single continuous relative budget,
 complete observation of prices and irreversible binary purchases.
 
+## Appendix A. Worst-case costs of the returned policies
+
+The maxima in Table 2 depend on a sample. We now compute the two
+worst-case ratios analytically. The result concerns the particular
+algorithms and tie rules of §§5.2–5.5. It gives no lower bound on what
+a different algorithm could achieve.
+
+**Proposition 10 (policy ratios).** Fix rational $0<\epsilon\le1$. Over
+inputs of arbitrary size with $V>0$, write $S_b,S_f$ for the policies
+returned by `fptas` and `fast_fptas`. Then
+$$
+ \sup\frac{J(S_b)}{V}=1+\epsilon,\qquad
+ \sup\frac{J(S_f)}{V}=\min\!\left(1+\epsilon,\frac{e}{e-1}\right).
+                                                                    \tag{20}
+$$
+The same suprema hold for the respective charged bounds. For both
+lower bounds one can require integer costs, strictly positive widths
+and budget one. The second lower bound uses only unit quotas.
+
+*Upper bounds.* Apply (2) to both schemes. In the accelerated scheme
+the threshold sweep of Theorem R also gives a feasible incumbent
+costing at most $L_*/a_n\le V/a_n$. The subsequent search keeps or
+improves its bound. Since $1/a_n\le e/(e-1)$ this proves both upper
+bounds, even for the charged amounts.
+
+### A.1. Basic scheme and the last admissible bucket
+
+Take $n\ge6$ with $R=(n+1)/\epsilon$ integral. There are arbitrarily
+large such $n$. Put $m=n-2$, $H=R+2$ and $D=mH$. Use one full group
+with items in $(C,c,D_i)$ order
+$$
+          (m(H-6),0,D),\quad(2D,0,D),\quad
+          m\text{ copies of }(m,1,1).
+$$
+Spending one on the second item forces $D+m$ even if both decisions
+could see this attack. Deferring everything costs exactly that much.
+The static bound is $2mR$ and the bucket sizes are $2m,m,m/2,\ldots$
+with cap $K=2R+n+1$.
+
+Full quota forces mass one on every item. At any price the two large
+items including the shared charge cost at least $D$. Buying either
+early costs strictly more in total, as seen by attacking the remaining
+large item or paying both first prices. When both are late their charge
+is $\theta+2[D-\theta]_+=D+|D-\theta|$. Each small item needs at least
+one bucket even at high prices.
+
+At size $m$ pay $H$ buckets on the shared charge and one on each small
+item. This attains the lower bound $D+m^2$ on that grid. Equality forces
+$\theta=D$ and both large items late. By (10) the small items are bought
+early since each first price fits its single bucket. The coarser grid
+costs at least $D+2m^2$. The finer grid needs at least $2H+m=K+1$
+buckets and every smaller grid fails too. Since $H>m+4$, the winning
+charge is strictly below $2mR$. The actual worst cost equals the charge.
+Hence
+$$
+ \frac{J(S_b)}{V}=\frac{H+m}{H+1}
+   =1+\frac{\epsilon(n-3)}{n+1+3\epsilon}\ \longrightarrow\ 1+\epsilon .
+                                                                    \tag{21}
+$$
+
+**Six-item calculation.** At $n=6$ and $\epsilon=1$, $H=9$,
+$D=36$ and $K=21$. Waiting costs $40$. The static choice costs
+$56$. At bucket size four the winning split spends nine on price
+and four on the small purchases. The payment is $4(9+4)=52$,
+and an attack on the second item realizes it. At bucket size two
+the large pair alone needs eighteen, leaving three for four small
+items. This instance uses the very last exclusion at the cap.
+
+### A.2. Accelerated scheme and the stopping inequality
+
+For an integer $k\ge2$, use the geometric prices of (17) with $k$
+in place of $n$. Write $t=D_1$, $B=D_k$ and $L=a_kB$.
+Make $k$ groups of quota one. The first group consists of $(t,0,t)$.
+In every other group place its primary item $(C_i,0,D_i)$ first and
+an alternative $(2B,C_i,t)$ second. Here $C_i=D_i/k$ for $i>1$.
+There are $2k-1$ items.
+
+At deviation $1/k$ on every primary, including the singleton, and zero
+on alternatives, even a buyer who knows prices in advance pays at least
+$$
+                 t/k+\sum_{i=2}^k C_i=L .
+$$
+This bound also applies to (14). Wait on every group. At price $t$ use
+late mass one on the singleton and $t/D_i$ on each later primary,
+placing the remainder on its alternative. No excess is charged. The
+total is $t+\sum_{i>1} C_i(1-t/D_i)=L$. Thus $V=L_*=L$.
+
+To trace the code, the clipped segments in group $i>1$ have an initial
+unit price of zero and a remaining marginal price $C_i$, with the
+primary preceding the alternative at equality. The fixed-price
+relaxation therefore costs
+$$
+       \theta+[t-\theta]_+
+            +\sum_{i=2}^k C_i[1-\theta/D_i]_+ .
+$$
+It decreases strictly up to $t$ and increases strictly afterwards,
+since $\sum_{i>1}C_i/D_i=(k-1)/k$. At $t$ the ordered fill puts all
+mass on each primary. Decoding and refilling give late masses $t/D_i$
+and early masses $1-t/D_i$ on the primaries, zero on alternatives.
+The singleton is entirely late by the equality rule in `relax`.
+
+The thresholds are $1-t/D_j$ for $1\le j\le k$. At the $j$th threshold
+all later primaries are bought early. All primaries through $j$ have
+scaled late capacity one, with price $D_j$. The certificate costs
+$D_j+\sum_{i>j}C_i=B$. The static candidate buys all primaries early
+and costs $B$ as well. The code considers it first and keeps it at a
+tie. Its actual worst cost is $B$.
+
+To place the stopping boundary at a prescribed tolerance, add to both
+stage prices of the singleton the nonnegative amount
+$$
+                 z=\max\{0,(B-L)/\epsilon-L\}.                     \tag{22}
+$$
+Its width is unchanged. This adds $z$ to every policy and certificate
+above, leaving all choices unchanged. The test $B+z\le(1+\epsilon)(L+z)$
+passes, and the returned ratio is exactly
+$\min(1+\epsilon,1/a_k)$. Clear the denominator of $z$ by scaling all
+prices and widths together. This multiplies every trial price and
+cost by the same factor and preserves all comparisons. Letting $k$
+increase proves (20). In particular a finite member attains $1+\epsilon$
+whenever this is strictly below $e/(e-1)$. $\square$
+
+**Three-item calculation.** Set $k=2$ and $\epsilon=1/3$. The
+singleton is $(1,0,1)$ and the pair is $(1,0,2),(4,1,1)$. The uniform
+primary attack gives $1/2+1=3/2$. Waiting attains this bound with
+late masses one and $(1/2,1/2)$ at price one. In the computed LP
+optimum the pair instead has early and late masses of one half on
+the primary alone. At threshold zero the certificate buys the second
+primary early and pays one for price. At threshold one half it waits
+and pays two for price. Both certificates cost two. The static
+policy also costs two and is returned. Thus $J/V=4/3$ at three items,
+even though the LP optimum is identical to the binary optimum.
+This illustrates why the gap in Theorem R and the algorithm's
+approximation loss are distinct quantities.
+
+### A.3. Sensitivity checks
+
+**Moving the cap.** In §A.1 take $H=R+1$ and first price $m(H-4)$
+on the first large item. This keeps $U=2mR$. Now $2H+m=K-1$, so the
+grid of size $m/2$ fits. It attains $D+m^2/2$ by using one bucket for
+each small item at $\theta=D$. The full-quota lower bound shows this
+beats all coarser grids, and $4H+m>K$ excludes finer grids. Each
+small item must be late because $m/2<m$. The actual cost is optimal.
+
+**Changing the segment order.** Reversing each pair in §A.2 gives
+the alternative priority at cost $C_i$. The ordered fill then recovers
+the waiting certificate at $L+z$ directly. To give the primary strict
+priority even in this reversed list, increase each alternative nominal
+price by $\eta$, where $0<\eta\le1/(2k)$. The clipped fill, static choice
+and stopping test of §A.2 are restored. The exact binary optimum is now
+$$
+              V=L+z+\eta\sum_{i=2}^k(1-t/D_i).                     \tag{23}
+$$
+The waiting certificate proves the upper bound. Against waiting put
+$(C_i+\eta)/D_i$ on each later primary, the remaining budget on the
+singleton and zero on alternatives. The remaining budget is nonnegative
+since $\sum_{i>1}\eta/D_i\le(k-1)/(2kt)\le1/k$. Each group pays its
+cheapest observed price and the total equals (23).
+
+For an early purchase in group one, the uniform primary attack already
+forces $L+z+t(1-1/k)$. For an early purchase in group $i>1$, move that
+group's $1/k$ to the singleton, which can take $2/k\le1$. Group $i$
+still costs at least $C_i$, and the total is at least $L+z+t/k$.
+Both bounds dominate (23) since $(k-1)\eta\le t/k$. Thus one needs
+to consider the early decision when proving the lower bound. At
+$k=2,z=0,\eta=1/4$, multiplying costs by four gives a waiting cost
+$13/2$ yet an early policy costs only $11/2$ against the waiting attack
+alone. The six worst policy costs appear in O14-C11. Taking rational
+$\eta$ down to zero and clearing denominators preserves the supremum
+with strict ordering of the critical pair of segments.
+
+**Follow-up experiments.** After the main study we registered the two
+families in `SHARPNESS.md`. The driver `sharpness.py` uses exact
+arithmetic and both public solvers on §A.1. Its 48 original and 35
+adjacent-cap trials matched (21) and the control, respectively. For
+$n=47$ and $\epsilon=1$ the basic policy cost $95/51$ times optimum.
+The accelerated method was exact throughout this family.
+
+For §A.2 we checked 70 primary-first trials through $k=64$. In 56
+trials the policy consumed the entire tolerance, including examples
+with $\epsilon=1/7777$. All 70 reversed ties gave optimal policies.
+We also ran 11 positive premiums and checked (23). Together these
+trials evaluated 1,272 threshold certificates. In ten more unshifted
+instances we set $\epsilon=1/a_k-1-1/10000$. The DP then improved
+the incumbent in every case and the resulting policies were optimal.
+The additional results in `receipts/sharpness.json` are separate
+from the 613 cases of §7. These implementation-specific proofs and
+tests are outside the Lean claims of §8.
+
 ## Source ledger
 
 Each linked title identifies the PDF used. Pages are physical PDF pages.
@@ -1570,3 +1768,9 @@ The referenced PDFs are external to the repository.
 
 **HET.** M. L. Hetland. [A brief note on FPTAS and strong NP-hardness](https://folk.idi.ntnu.no/mlh/algkon/complexity.pdf). 30 March 2012, p. 1.\
 `8c7602f7b33c5a3b87c284070743ffda399495c69e082a218e39fbc04112d15b`
+
+**OR24.** M. Goerigk, D. Henke and L. Wulf. [On Two-Stage Robust Representative Selection Problems with Budgeted Uncertainty](https://or2024.de/wp-content/uploads/2024/08/OR2024-Scientific-Program.pdf). OR 2024 scientific program, abstract, p. 58.\
+`26e0c3b34e75930ae9e901f489ac5f15ef2f414335dfc585ff49be389e77176d`
+
+**SIG25.** D. Henke, M. Goerigk and L. Wulf. [On Two-Stage Robust Selection Problems with Budgeted Uncertainty](https://sigopt2025.uni-siegen.de/Ablaufplan_Programm_SIGOPT2025.pdf). SIGOPT 2025 scientific program, abstract, p. 32.\
+`90078db6255e4559e2261049e650e470ecb64405743c7dfe9e87ff050cd6b44f`

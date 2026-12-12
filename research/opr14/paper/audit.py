@@ -1,7 +1,7 @@
 """Local cross-check of the rendered manuscript against the evidence in this tree.
 
 The inventory is taken from the PDF and its annotations. Read-only by default.
-Use --write to refresh it, --sources DIR to rehash the ten external PDFs.
+Use --write to refresh it, --sources DIR to rehash the twelve external PDFs.
 An anchor checks presence, identity and provenance. It does not certify a proof.
 """
 
@@ -95,6 +95,7 @@ class Ledger:
             *ROOT.glob("*.py"),
             ROOT / "PROBLEM_SPEC.md",
             ROOT / "GRAVEYARD.md",
+            ROOT / "SHARPNESS.md",
         ]
         files["sha256.txt"] = "".join(
             f"{digest(p)}  {p.relative_to(ROOT)}\n" for p in sorted(paths)
@@ -144,6 +145,7 @@ STATEMENTS = {
     "6": ("Buckets.dp_attained Buckets.dp_dominates Buckets.Packed.trim", "§5.2"),
     "7": ("", "§5.3 and test_opr14.py/test_fast_transition_against_definition"),
     "8": ("Gap.no_instance Gap.yes_instance", "§6 for prime choice and asymptotics"),
+    "10": ("", "Appendix A, sharpness.py and receipts/sharpness.json"),
     "9": ("", "§7.1, oracle.py and receipts/falsification.json"),
 }
 EQUATIONS = [
@@ -166,6 +168,10 @@ EQUATIONS = [
     "Relax.sharp",
     "Fast.witness",
     "paper §7.1, oracle.py",
+    "paper Appendix A, algorithms.py and relaxation.py",
+    "paper §A.1, sharpness.py/basic",
+    "paper §A.2, sharpness.py/paired",
+    "paper §A.3, sharpness.py/paired",
 ]
 
 
@@ -393,6 +399,93 @@ def experiments(book):
     book.number("hulls", "240 seeded convex hulls", "check_polytopes.py, instances")
 
 
+def sharpness(book):
+    rows = receipt("sharpness")
+    source = "receipts/sharpness.json"
+    for series in rows.values():
+        for row in series:
+            v, j, u, eps, tol = map(Q, (row[k] for k in ("L", "J", "U", "epsilon", "tolerance")))
+            require(0 < v <= j <= u <= v + tol and tol == eps * v, "approximation band", row)
+            require(Q(row["U-L"]) == u - v and Q(row["J/V"]) == j / v, row)
+    basic = rows["basic"]
+    require(Counter(r["shift"] for r in basic) == {2: 48, 1: 35}, "S1")
+    for row in basic:
+        n, eps, shift = row["n"], Q(row["epsilon"]), row["shift"]
+        expected = 1 + eps * (n - 3) / (n + 1 + 3 * eps) if shift == 2 else 1
+        require(Q(row["J/V"]) == expected and row["cap_residual"] == 3 - 2 * shift, row)
+        require(row["fast_J"] == row["L"] and Q(row["J-L"]) == Q(row["J"]) - Q(row["L"]), row)
+    require(
+        any(r["n"] == 47 and r["epsilon"] == "1" and r["J/V"] == "95/51" for r in basic),
+        "S1 example",
+    )
+    require(
+        any(
+            r["n"] == 6
+            and r["epsilon"] == "1"
+            and r["L"] == "40"
+            and r["J"] == "52"
+            and r["cap_residual"] == -1
+            for r in basic
+        ),
+        "price example",
+    )
+    book.number("sharp-six", "Six-item calculation", source + " basic n=6")
+    require(
+        any(
+            r["k"] == 2
+            and r["epsilon"] == "1/3"
+            and r["L"] == "3/2"
+            and r["J"] == "2"
+            and r["J/V"] == "4/3"
+            for r in rows["paired"]
+        ),
+        "pair example",
+    )
+    book.number("sharp-three", "Three-item calculation", source + " paired k=2")
+    variants = Counter()
+    exact_band = 0
+    for row in rows["paired"]:
+        k, eps, premium = row["k"], Q(row["epsilon"]), Q(row["premium"])
+        rho = 1 / (1 - Q(k - 1, k) ** k)
+        if premium:
+            variants["premium"] += 1
+            increment = premium * row["scale"] * sum(1 - Q(k - 1, k) ** i for i in range(1, k))
+            require(Q(row["L"]) == Q(row["LP"]) + increment, row)
+        elif row["reverse"]:
+            variants["flipped"] += 1
+            require(row["J/V"] == "1", row)
+        else:
+            variants["original"] += 1
+            require(Q(row["J/V"]) == min(1 + eps, rho), row)
+            exact_band += Q(row["J/V"]) == 1 + eps
+    require(
+        variants == {"flipped": 70, "premium": 11, "original": 70} and exact_band == 56, variants
+    )
+    require(sum(r["thresholds"] for r in rows["paired"]) == 1272, "S2 thresholds")
+    require(
+        any(r["epsilon"] == "1/7777" and r["J/V"] == "7778/7777" for r in rows["paired"]),
+        "tight small epsilon",
+    )
+    require(len(rows["below"]) == 10 and max(r["k"] for r in rows["below"]) == 64, "S2 sizes")
+    for row in rows["below"]:
+        k = row["k"]
+        require(row["J/V"] == "1" and Q(row["U"]) < k ** (k - 1), row)
+        require(Q(row["epsilon"]) == 1 / (1 - Q(k - 1, k) ** k) - 1 - Q(1, 10000), row)
+    for key, needle in (
+        ("basic", "48 original and 35"),
+        ("ratio", "95/51"),
+        ("paired", "70 primary-first trials"),
+        ("attained", "56 trials"),
+        ("small", "1/7777"),
+        ("flipped", "70 reversed ties"),
+        ("premium", "11 positive premiums"),
+        ("count", "1,272 threshold certificates"),
+        ("below", "ten more unshifted"),
+    ):
+        book.number("sharp-" + key, needle, source)
+    book.number("c11", "O14-C11", "GRAVEYARD.md and test_sharpness.py/test_single_attack_control")
+
+
 def figures(book):
     with (PAPER / "phase.csv").open(encoding="utf8", newline="") as data:
         rows = list(csv.DictReader(data))
@@ -433,6 +526,8 @@ SOURCES = [
     ("W", "rats", "5, 8–11"),
     ("X3C", "x3c", "4"),
     ("HET", "note", "1"),
+    ("OR24", "or24-public", "58"),
+    ("SIG25", "sigopt-public", "32"),
 ]
 
 
@@ -504,6 +599,7 @@ def main():
     proofs(book)
     tables(book)
     experiments(book)
+    sharpness(book)
     figures(book)
     citations(book, args.sources)
     book.export(args.write)

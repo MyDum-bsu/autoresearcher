@@ -1,9 +1,9 @@
 # Author's layout check · 12 December 2026
 
-I inspected Poppler renders of all 22 physical pages of
+I inspected Poppler renders of all 25 physical pages of
 [the local paper](../main.pdf) and of both separate figures. The paper
 SHA-256 was
-`8474ea8f25f0afb246ca1f659f5b55c1538f5b1e0fd9361418cf7e18a69a82e5`.
+`73181796e30d8c2ef3379cccba9ae0ad13ee922c6eec13bdf0cf808a4a66be9c`.
 I checked page boundaries, mathematical symbols, column alignment,
 legends and the placement of citations. The final typesetting logs have
 no overfull or underfull boxes, missing glyphs or unresolved references.
@@ -30,9 +30,12 @@ The standalone figure builds report that shell escape is disabled.
 | 17 | The experimental counts precede the formal scope. Long Lean names break at separators inside the text width. |
 | 18 | The declaration map separates P, A, R and the gap construction. The three allowed axiom names and five control descriptions fit. |
 | 19 | The formal limitations precede the priority assessment. The four operators in the commitment model appear in order. |
-| 20 | The two absolute budget conventions have distinct subscripts. The LP comparison, links and search limitations remain in the text block. |
+| 20 | The two absolute budget conventions have distinct subscripts. The two conference references and the limitations of the literature screen fit on the same page. |
 | 21 | Table 4 has three readable columns. The negative-cost example and the three numbered research directions are separate. |
-| 22 | All ten entries have a linked title, page locator and one unbroken line of hexadecimal digits. |
+| 22 | The two suprema in (20) fit side by side. The limit in (21) and the six-item calculation are readable together. |
+| 23 | The sum over the later groups, the shift in (22) and the three-item equality example are visible without a page break. |
+| 24 | The fraction inside (23), both conditional attacks, and the counts for the new trial series appear before the footer. |
+| 25 | All twelve entries have a linked title, page locator and one unbroken line of hexadecimal digits. |
 
 ## Separate vector figures
 

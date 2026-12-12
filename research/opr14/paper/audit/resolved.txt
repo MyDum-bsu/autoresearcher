@@ -38,6 +38,10 @@ cite-42
 cite-43
 cite-44
 cite-45
+cite-46
+cite-47
+cite-48
+cite-49
 cite-5
 cite-6
 cite-7
@@ -55,6 +59,10 @@ eq-17
 eq-18
 eq-19
 eq-2
+eq-20
+eq-21
+eq-22
+eq-23
 eq-3
 eq-4
 eq-5
@@ -70,6 +78,7 @@ num-adversary
 num-bought_anchor
 num-bought_forced
 num-branches
+num-c11
 num-common
 num-controls
 num-covers
@@ -144,6 +153,17 @@ num-share-A-bound
 num-share-A-policy
 num-share-fast-bound
 num-share-fast-policy
+num-sharp-attained
+num-sharp-basic
+num-sharp-below
+num-sharp-count
+num-sharp-flipped
+num-sharp-paired
+num-sharp-premium
+num-sharp-ratio
+num-sharp-six
+num-sharp-small
+num-sharp-three
 num-slack
 num-slope
 num-strict
@@ -199,6 +219,7 @@ point-7
 point-8
 point-9
 result-1
+result-10
 result-2
 result-3
 result-4
