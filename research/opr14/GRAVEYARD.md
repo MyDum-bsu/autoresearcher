@@ -137,3 +137,32 @@ budgets, and the geometric family through at least $n=32$. Test the
 continuous threshold argument on feasible fractional vectors with
 nonintegral early totals. Any exact disagreement blocks the affected
 claim. Treat the finite search and the claim about all $n$ separately.
+
+### Results of the relaxation checks
+
+**O14-C8.** Without refilling early masses, thresholding can violate the
+quota even on an optimal relaxed solution. Take two copies of $(1,2,0)$,
+quota and budget one. The relaxed optimum one is attained at early
+masses $(1/2,1/2)$ and late masses zero. With strict threshold $r=1/2$
+both items are omitted. At $r<1/2$ both are bought. Under one item,
+$x+y=1$ makes the threshold rule safe. With refill the example buys a
+single item.
+
+**O14-C9.** The lower example $4/3$ in GKZ Theorem 14 is not an upper
+bound. At quota three and budget one take $(4,0,4),(2,0,6),(3,0,9)$.
+If any item remains, the largest remaining width plus all first costs
+of the larger items is nine. Buying all early also costs nine. The
+uniform attack forces at least $19/3$ even if the buyer sees it before
+choosing the stage. At price four, late masses $(1,2/3,4/9)$ and
+complementary early masses attain this relaxed value. Thus $V/L_*=27/19$.
+The bound for $n\le2$ in the report proves minimality in item count.
+
+**O14-C10.** A single item $(1,0,2)$ at quota one and budget one half
+has relaxed optimum one. Replacing its width by one, the difference
+of the clipped prices, gives one half. The corrected scan clips only
+the two marginal prices.
+
+All three controls are in the function controls in check_relaxation.py.
+The repaired predictions survived the recorded checks in
+[relaxation.json](receipts/relaxation.json), including the forced DP
+path even when the rounded incumbent already meets the target.

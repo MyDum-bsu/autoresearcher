@@ -5,6 +5,7 @@ Use game.complete to respond to observed prices. No floating arithmetic.
 """
 
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction as Q
 from itertools import combinations
@@ -201,11 +202,16 @@ def fptas(x: Instance, epsilon: Number) -> Plan:
         return safe
     n = x.n
     cap = ceil(2 * (n + 1) / eps) + n + 1
+    scales = (eps * safe.upper / ((1 << j) * (n + 1)) for j in range((n - 1).bit_length() + 1))
+    return _search(x, safe, cap, scales, 1)
+
+
+def _search(x: Instance, safe: Plan, cap: int, scales: Iterable[Q], stride: int) -> Plan:
+    """Price scan shared by A and its single-scale variant. Keep a strict improvement only."""
     best = safe.upper
     winner = None
-    for j in range((n - 1).bit_length() + 1):
-        tau = eps * safe.upper / ((1 << j) * (n + 1))
-        for k in range(cap + 1):
+    for tau in scales:
+        for k in range(0, cap + 1, stride):
             limit = min(cap, ceil(best / tau) - 1)
             if k > limit:
                 break
