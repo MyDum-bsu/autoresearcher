@@ -1,0 +1,40 @@
+\documentclass[tikz,border=0pt]{standalone}
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=15
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,mathptmx}
+\usepackage[scaled=.92]{helvet}
+\definecolor{navy}{HTML}{152C46}
+\definecolor{teal}{HTML}{006A65}
+\definecolor{red}{HTML}{983C2A}
+\definecolor{blue}{HTML}{265899}
+\definecolor{line}{HTML}{D6DFE5}
+\input{phase-data.tex}
+\begin{document}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={anchor=west,inner sep=0pt,text=navy,font=\sffamily\fontsize{9}{10}\selectfont}]
+  \path[use as bounding box] (0,0) rectangle (162,66);
+  \fill[navy] (0,56) rectangle (162,66);
+  \foreach \x/\label in {3/Buyer chooses $S$,56/Nature sets all prices,112/Buyer completes quotas}{
+    \node[white,font=\sffamily\bfseries\fontsize{9.5}{11}\selectfont] at (\x,61) {\label};
+  }
+  \foreach \x in {45,100} {
+    \draw[white,line width=.45pt] (\x,61) -- ++(6,0) ++(-1.6,1.1) -- ++(1.6,-1.1) -- ++(-1.6,-1.1);
+  }
+  \foreach \x/\label in {3/REGIME,64/COMPUTATION,125/GUARANTEE}
+    \node[font=\sffamily\bfseries\fontsize{7.7}{9}\selectfont,text=navy!80] at (\x,52.1) {\label};
+  \foreach \id/\row/\tone in {E/4/teal,P/3/teal,W/2/teal,H/1/red,A/0/blue}{
+    \begin{scope}[shift={(0,9.6*\row+.25)}]
+    \fill[\tone!5] (0,0) rectangle (162,9.55);
+    \fill[\tone] (0,0) rectangle (.95,9.55);
+    \node[text=\tone,font=\sffamily\bfseries\fontsize{9.2}{10}\selectfont]
+        at (3,6.4) {\csname label\id\endcsname};
+    \node[font=\sffamily\fontsize{8.3}{9.5}\selectfont] at (3,2.8) {\csname condition\id\endcsname};
+    \node[font=\sffamily\fontsize{8.6}{10}\selectfont] at (64,4.8) {\csname method\id\endcsname};
+    \node[text=\tone,font=\sffamily\bfseries\fontsize{8.65}{10}\selectfont]
+        at (125,4.8) {\csname guarantee\id\endcsname};
+    \draw[line] (0,0) -- (162,0);
+    \end{scope}
+  }
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,72 @@
+\documentclass[11pt,a4paper]{article}
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=15
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=25mm,top=24mm,bottom=24mm,headheight=23pt,headsep=8mm,footskip=12mm]{geometry}
+\usepackage{amsmath,amsthm,amssymb,mathptmx}
+\usepackage[scaled=.92]{helvet}
+\usepackage[scaled=.94]{inconsolata}
+\usepackage{microtype}
+\usepackage{graphicx,booktabs,longtable,array,calc}
+\usepackage[table]{xcolor}
+\usepackage{enumitem,titlesec,fancyhdr,caption,needspace}
+\usepackage{xurl}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{152C46}
+\definecolor{teal}{HTML}{006A65}
+\definecolor{ink}{HTML}{182536}
+\definecolor{muted}{HTML}{455C6C}
+\definecolor{line}{HTML}{C6D3D9}
+\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal,citecolor=teal,
+  pdfauthor={OPR-14},pdftitle={Two-stage selection under a continuous relative budget},
+  pdfsubject={Complexity, approximation and binary recourse}}
+\urlstyle{same}
+\setcounter{secnumdepth}{0}
+\setcounter{tocdepth}{2}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\small\color{navy}\bfseries OPR-14\quad\textcolor{muted}{\mdseries Continuous two-stage selection}}
+\fancyhead[R]{\sffamily\small\color{muted}12 December 2026}
+\fancyfoot[L]{\sffamily\footnotesize\color{muted}Optimization\enspace /\enspace Local research draft}
+\fancyfoot[R]{\sffamily\color{navy}\bfseries\thepage}
+\renewcommand{\headrulewidth}{0.45pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{line}\leaders\hrule height \headrulewidth\hfill}}
+\fancypagestyle{first}{\fancyhead{}\renewcommand{\headrulewidth}{0pt}}
+\titleformat{\section}{\sffamily\bfseries\color{navy}\fontsize{16}{18.5}\selectfont}{}{0pt}{}
+\titleformat{\subsection}{\sffamily\bfseries\color{teal}\fontsize{12}{14.5}\selectfont}{}{0pt}{}
+\titlespacing*{\section}{0pt}{14pt plus 2pt minus 2pt}{6pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{10pt plus 1pt minus 1pt}{4pt}
+\setlength{\parskip}{4.2pt plus 1.2pt minus .5pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+\setlength{\tabcolsep}{4pt}
+\setlength{\LTpre}{4pt}
+\setlength{\LTpost}{3pt}
+\setlist{leftmargin=1.6em,topsep=3pt,itemsep=3pt,parsep=2pt}
+\providecommand{\tightlist}{\setlength{\itemsep}{2pt}\setlength{\parskip}{1pt}}
+\captionsetup{font=small,labelfont={bf,sf,color=teal},labelsep=period,justification=raggedright,singlelinecheck=false}
+\newcommand{\hashline}[1]{\par\nobreak\vspace{-2pt}{\color{muted}\footnotesize\ttfamily #1}}
+\renewcommand{\arraystretch}{1.16}
+\renewcommand{\textfraction}{.09}
+\renewcommand{\topfraction}{.92}
+\renewcommand{\bottomfraction}{.88}
+\raggedbottom
+\clubpenalty=9999
+\widowpenalty=9999
+\displaywidowpenalty=10000
+\brokenpenalty=1000
+\DeclareUnicodeCharacter{2032}{\ensuremath{^{\prime}}}
+\begin{document}
+\thispagestyle{first}
+\color{ink}
+{\sffamily\bfseries\small\color{teal}OPR-14\quad/\quad TECHNICAL NOTE\hfill 12 DECEMBER 2026}\par
+\vspace{2pt}{\color{teal}\hrule height 1pt}
+\vspace{11pt}
+{\sffamily\bfseries\fontsize{25}{28}\selectfont\color{navy}Two-stage selection under a\\ continuous relative budget\par}
+\vspace{3pt}
+{\sffamily\fontsize{12.5}{15}\selectfont\color{muted}Fixed-budget hardness, exact optimization for bounded quotas\\and a fully polynomial approximation scheme\par}
+\vspace{7pt}
+% BODY
+\end{document}

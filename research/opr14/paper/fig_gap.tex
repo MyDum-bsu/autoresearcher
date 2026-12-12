@@ -1,0 +1,53 @@
+\documentclass[tikz,border=0pt]{standalone}
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\pdfsuppressptexinfo=15
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,mathptmx}
+\usepackage[scaled=.92]{helvet}
+\definecolor{navy}{HTML}{152C46}
+\definecolor{teal}{HTML}{006A65}
+\definecolor{red}{HTML}{983C2A}
+\definecolor{blue}{HTML}{265899}
+\definecolor{line}{HTML}{D6DFE5}
+\input{gap-data.tex}
+\begin{document}
+\begin{tikzpicture}[x=1mm,y=1mm,every node/.style={inner sep=0pt,text=navy,font=\sffamily\fontsize{9}{10}\selectfont}]
+  \path[use as bounding box] (0,0) rectangle (162,61);
+  \node[anchor=west,font=\sffamily\bfseries\fontsize{10}{11}\selectfont] at (1,57) {Sharp ratio $V/L_*$};
+  \draw[teal,line width=.65pt,dashed] (52,57) -- (59,57);
+  \node[text=teal,anchor=west] at (60.7,57) {Limit $e/(e-1)\approx 1.582$};
+  \begin{scope}[shift={(10,11)},x=18mm,y=64mm]
+    \foreach \v/\tag in {0/1.0,.2/1.2,.4/1.4,.6/1.6}{
+      \draw[line,line width=.4pt] (0,\v)--(5.08,\v);
+      \node[anchor=east,xshift=-2mm] at (0,\v) {\tag};
+    }
+    \draw[navy,line width=.5pt] (0,.63)--(0,0)--(5.08,0);
+    \foreach \x/\tick in {0/1,1/2,2/4,3/8,4/16,5/32}{
+      \draw[navy,line width=.45pt] (\x,0)--++(0,-.014);
+      \node[anchor=north,yshift=-1.8mm] at (\x,0) {\tick};
+    }
+    \draw[teal,dashed,line width=.65pt] (0,\gaplimit)--(5.08,\gaplimit);
+    \foreach \x/\y in \gappoints {\fill[blue] (\x,\y) circle[radius=.89mm];}
+    \fill[red] (\gapthree) circle[radius=1.15mm];
+    \draw[red,line width=.5pt] (\gapthree)--++(.33,-.101)--++(.14,0);
+    \node[anchor=west,text=red] at (2.12,.320) {$n=3$};
+  \end{scope}
+  \node at (55,2.1) {Items $n$ (log scale)};
+  \fill[navy!4] (107,0) rectangle (162,61);
+  \fill[red] (107,60) rectangle (162,61);
+  \node[text=red,font=\sffamily\bfseries\fontsize{10}{11}\selectfont] at (134.5,54.5) {Three items};
+  \node at (134.5,48.3) {$p=3,\quad\Gamma=1,\quad c_i=0$};
+  \foreach \x/\it/\a/\d in {129/1/4/4,140/2/2/6,151/3/3/9}{
+    \node at (\x,41.2) {$\it$};
+    \node at (\x,34.8) {$\a$};
+    \node at (\x,29.7) {$\d$};
+  }
+  \node at (117,41.2) {$i$};
+  \node at (117,34.8) {$C_i$};
+  \node at (117,29.7) {$D_i$};
+  \draw[navy!28] (111,38.1)--(158,38.1) (111,26.3)--(158,26.3);
+  \node at (134.5,21) {$V=9,\quad L_*=19/3$};
+  \node[text=red,font=\fontsize{12}{14}\selectfont] at (134.5,10.5) {$\displaystyle\frac{V}{L_*}=\frac{27}{19}>\frac{4}{3}$};
+\end{tikzpicture}
+\end{document}

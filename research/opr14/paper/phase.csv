@@ -1,0 +1,6 @@
+id,label,condition,method,guarantee
+E,Endpoint budgets,$\Gamma=0$ or $\Gamma\ge n$,Sort the cheaper stage costs,$O(n\log n)$
+P,Bounded quotas,$P=\max_j p_j$ fixed,Scan local prefix crossings,$n^{O(P)}$
+W,Local quota or width bound,"$\rho=\max_j\min(p_j,d_j)$ fixed",Choose a search in each group,$n^{O(1+\rho)}$
+H,Fixed positive budget,$g>0$ rational with common $C$,Threshold decision in one group,Strongly NP-complete
+A,Unrestricted quotas,$0<\epsilon\le 1$,One LP scale and exact mass,$O(n^2/\epsilon^2)$
