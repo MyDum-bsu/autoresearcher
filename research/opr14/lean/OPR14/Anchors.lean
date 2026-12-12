@@ -21,24 +21,19 @@ structure AnchorData (O : Finset ι) (A : Finset κ) (h d r : ι → ℝ) (g M L
 
 /-- Evaluate an equal-price attack in the original relative coordinates.
 The total budget is shared with all anchors, including those omitted in recourse. -/
-theorem signed_attack (data : AnchorData O A h d r g M L)
+theorem attack_bound {Δ : ℝ} (data : AnchorData O A h d r g M L)
     (hs : S ⊆ O) (hq : Q ⊆ A)
-    (win : First O S A Q g (L-1) (M*g+L*P-∑ i ∈ O, h i) (P+A.card)
+    (win : First O S A Q g (L-1) (M*g+L*P-(∑ i ∈ O, h i)+Δ) (P+A.card)
       (fun i => L-h i*d i) (fun i => M*d i) (fun _ => 0) (fun _ => M))
-    (e : ℝ) (he : -1 ≤ e ∧ e ≤ 1) :
+    (e : ℝ) (level : M ≤ L+e)
+    (bounds : ∀ i ∈ O \ S, 0 ≤ h i + e*r i ∧ h i + e*r i ≤ 3) :
     e * ((P : ℝ) - S.card - ∑ i ∈ O \ S, r i) +
-      (∑ i ∈ S, (h i-1)) + Q.card * (L-1-M) ≤ 0 := by
+      (∑ i ∈ S, (h i-1)) + Q.card * (L-1-M) ≤ Δ := by
   let R := O \ S
   let w := fun i => h i + e*r i
   have hM : 0 < M := by linarith [data.scale]
   have sub : R ⊆ O := sdiff_subset
-  have hw (i) (hi : i ∈ R) : 0 ≤ w i ∧ w i ≤ 3 := by
-    have hr := data.reciprocals i (sub hi)
-    have hh := data.flags i (sub hi)
-    dsimp [w]
-    constructor
-    · nlinarith [mul_nonneg (show 0 ≤ e+1 by linarith) hr.1]
-    · nlinarith [mul_nonneg (show 0 ≤ 1-e by linarith) hr.1]
+  have hw (i) (hi : i ∈ R) : 0 ≤ w i ∧ w i ≤ 3 := bounds i hi
   have hsum : (∑ i ∈ R, w i) ≤ M*g := by
     calc
       _ ≤ ∑ _i ∈ R, (3 : ℝ) := sum_le_sum fun i hi => (hw i hi).2
@@ -100,7 +95,7 @@ theorem signed_attack (data : AnchorData O A h d r g M L)
     rw [card_sdiff_of_subset hq] at h1
     have h2 := card_le_card hq
     exact_mod_cast (show U.card + Q.card ≤ A.card by omega)
-  have missing := mul_nonneg (sub_nonneg.mpr hv') (show 0 ≤ L+e-u by linarith [data.level])
+  have missing := mul_nonneg (sub_nonneg.mpr hv') (sub_nonneg.mpr (hum.trans level))
   have cheap := mul_nonneg (Nat.cast_nonneg (α:=ℝ) Q.card) (sub_nonneg.mpr hum)
   have splitH : (∑ i ∈ R, h i) + (∑ i ∈ S, h i) = ∑ i ∈ O, h i := sum_sdiff hs
   have expw : (∑ i ∈ R, w i) = (∑ i ∈ R, h i) + e * ∑ i ∈ R, r i := by
@@ -109,8 +104,24 @@ theorem signed_attack (data : AnchorData O A h d r g M L)
   rw [expw] at sumid
   rw [sum_sub_distrib,sum_const,nsmul_eq_mul,mul_one]
   change e * ((P : ℝ) - S.card - ∑ i ∈ R, r i) +
-    ((∑ i ∈ S, h i) - S.card) + Q.card*(L-1-M) ≤ 0
+    ((∑ i ∈ S, h i) - S.card) + Q.card*(L-1-M) ≤ Δ
   linear_combination hprice + missing + cheap - (L+e)*hc - sumid + splitH
+
+/-- The two signs used for the threshold equivalence. -/
+theorem signed_attack (data : AnchorData O A h d r g M L)
+    (hs : S ⊆ O) (hq : Q ⊆ A)
+    (win : First O S A Q g (L-1) (M*g+L*P-∑ i ∈ O, h i) (P+A.card)
+      (fun i => L-h i*d i) (fun i => M*d i) (fun _ => 0) (fun _ => M))
+    (e : ℝ) (he : -1 ≤ e ∧ e ≤ 1) :
+    e * ((P : ℝ) - S.card - ∑ i ∈ O \ S, r i) +
+      (∑ i ∈ S, (h i-1)) + Q.card * (L-1-M) ≤ 0 := by
+  refine attack_bound (Δ:=0) data hs hq (by rwa [add_zero]) e (by linarith [data.level]) ?_
+  intro i hi
+  have hr := data.reciprocals i (mem_sdiff.mp hi).1
+  have hh := data.flags i (mem_sdiff.mp hi).1
+  constructor
+  · nlinarith [mul_nonneg (show 0 ≤ e+1 by linarith) hr.1]
+  · nlinarith [mul_nonneg (show 0 ≤ 1-e by linarith) hr.1]
 
 /-- Characterization of every successful first move, with uncapped initial
 ordinary surplus or deficit. The backward direction constructs binary recourse. -/
