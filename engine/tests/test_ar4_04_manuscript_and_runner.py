@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import site
 import subprocess
 import sys
@@ -67,6 +68,44 @@ def test_clean_build_without_tex(tmp_path):
                 assert (out / p).read_bytes() == (PAPER / p).read_bytes()
     table = '\n'.join(p.read_text() for p in (out/'tables').glob('*.tex'))
     assert all(str(x) in table for x in (290, 650, 1250, 2450))
+
+
+def test_journal_depth():
+    tex = (PAPER / 'main.tex').read_text().split(r'\begin{document}', 1)[1]
+    tex = re.sub(r'(?<!\\)%[^\n]*', '', tex)
+    prose = re.sub(r'\$[^$]*\$|\\\[.*?\\\]|\\(?:cite|label|ref|input|parity)(?:\[[^]]*\])?\{[^}]*\}|\\[A-Za-z]+', ' ', tex, flags=re.S)
+    assert len(re.findall(r"\b[A-Za-z]+(?:[-'][A-Za-z]+)*\b", prose)) >= 7000
+    cited = {k.strip() for group in re.findall(r'\\cite(?:\[[^]]*\])?\{([^}]+)\}', tex) for k in group.split(',')}
+    entries = (PAPER / 'references.bib').read_text()
+    assert len(cited) >= 35 and cited <= set(re.findall(r'@\w+\{([^,]+),', entries))
+    assert tex.count(r'\begin{proof}') == tex.count(r'\end{proof}') >= 8
+    assert tex.count(r'\begin{algorithm}') == tex.count(r'\begin{algorithmic}') >= 2
+    figures = re.findall(r'\\begin\{figure\}.*?\\end\{figure\}', tex, re.S)
+    plots = {p for fig in figures for p in re.findall(r'\\input\{(figures/[\w-]+\.tex)\}', fig)}
+    assert len(plots) >= 5
+    for p in plots:
+        src = (PAPER / p).read_text()
+        assert r'\begin{tikzpicture}' in src and r'\addplot' in src
+    assert r'\includegraphics' not in tex
+
+
+@pytest.mark.skipif(not shutil.which('pdflatex'), reason='offline TeX distribution not installed')
+def test_journal_pdf(tmp_path):
+    # Compile the public sources from scratch; neither a stale PDF nor an aux file counts.
+    for rel in ('main.tex', 'references.bib'):
+        shutil.copy(PAPER / rel, tmp_path)
+    for sub in ('figures', 'tables'):
+        shutil.copytree(PAPER / sub, tmp_path / sub)
+    latex = ['pdflatex', '-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', 'main.tex']
+    for cmd in (latex, ['bibtex', 'main'], latex, latex):
+        result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout[-3000:]
+    log = (tmp_path / 'main.log').read_text()
+    assert not re.search(r'undefined|multiply defined|Rerun to get', log, re.I)
+    pdf = tmp_path / 'main.pdf'
+    assert 'Type 3' not in subprocess.check_output(['pdffonts', pdf], text=True)
+    info = subprocess.check_output(['pdfinfo', pdf], text=True)
+    assert 18 <= int(re.search(r'^Pages:\s+(\d+)', info, re.M)[1]) <= 22
 
 
 def test_operator_resume(tmp_path):
