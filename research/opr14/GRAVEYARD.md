@@ -166,3 +166,25 @@ All three controls are in the function controls in check_relaxation.py.
 The repaired predictions survived the recorded checks in
 [relaxation.json](receipts/relaxation.json), including the forced DP
 path even when the rounded incumbent already meets the target.
+
+### Transfer test for the LP comparison
+
+The bound on the early fraction has a possible extension to the specific
+relaxation (29)–(34) in GKZ, physical p. 18. In a single group replace
+the late charge by a variable $t\ge0$ subject to $f^\top y\le t$ at
+every nonnegative price vector in a set. Test the same factor $a_n$
+between the LP and the program with binary early purchases before using
+this observation in the priority comparison. Use 240 seeded sets of
+vertices of price polytopes, at most six items, and small geometric
+instances including GKZ's two-item example. For each comparison solve
+the LP, and independently enumerate every early set and maximize the
+value of its cheapest response over the **convex hull** by exact LP.
+Test every distinct rounded policy. Treat any inequality failure as a
+refutation. This changes only the scope of the LP comparison. H, P and A
+still refer to the frozen game.
+
+The convexity requirement for identifying the LP with a relaxation of
+the original adaptive problem matters. In O14-C1 the two attack vertices
+alone give adaptive value zero. Their convex hull gives one half. A
+fractional late comparator required to work simultaneously against both
+vertices costs at least one half even without taking the convex hull.
