@@ -3,3 +3,8 @@ numpy==2.5.5
 scipy==1.17.1
 pytest==8.4.2
 z3-solver==5.5.0.0
+
+# The repository Graveyard and T1–T7 calibration in replay.py also import these.
+PyYAML==6.0.1
+pypdf==7.1.1
+sympy==1.14.0
