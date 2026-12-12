@@ -1,7 +1,7 @@
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}
-\begin{axis}[thesis axis,width=.88\linewidth,height=7cm,ymode=log,log basis y=2,xtick={0,...,7},xlabel={Разрядность $b$, бит},ylabel={Потеря},title={$\Delta(b)=T/2^b$}]
+\begin{axis}[thesis axis,width=.88\linewidth,height=7cm,ymode=log,log basis y=2,xtick={0,...,7},xlabel={Разрядность $k$, бит},ylabel={Потеря},title={$\Delta(k)=T/2^k$}]
 \addplot[navy,mark=*] coordinates {(0,1) (1,0.5) (2,0.25) (3,0.125) (4,0.0625) (5,0.03125) (6,0.015625) (7,0.0078125)};
 \addlegendentry{$T=1$}
 \addplot[teal,mark=square*] coordinates {(0,3) (1,1.5) (2,0.75) (3,0.375) (4,0.1875) (5,0.09375) (6,0.046875) (7,0.0234375)};
@@ -12,5 +12,5 @@
 \addlegendentry{$T=10$}
 \end{axis}
 \end{tikzpicture}
-\caption[Потеря точности при квантовании]{Цена квантования относительно точного наблюдения: верхняя и нижняя оценки потери совпадают. Каждый дополнительный бит уменьшает её вдвое.}\label{fig:memory}
+\caption[Потеря точности при квантовании]{Цена квантования относительно точного наблюдения. Верхняя и нижняя оценки потери совпадают. Каждый дополнительный бит уменьшает её вдвое.}\label{fig:memory}
 \end{figure}

@@ -1,7 +1,10 @@
 \documentclass[12pt,a4paper,oneside]{report}
 \usepackage{iftex}
 \ifPDFTeX
-  \usepackage[T2A]{fontenc}
+  % The reproducible build epoch is not the submission date.
+  \ifdefined\pdfinfoomitdate\pdfinfoomitdate=1\fi
+  \usepackage{cmap}
+  \usepackage[T1,T2A]{fontenc}
   \usepackage[utf8]{inputenc}
 \else
   \usepackage{fontspec}
@@ -12,8 +15,14 @@
 \usepackage[left=30mm,right=15mm,top=20mm,bottom=20mm]{geometry}
 \usepackage{amsmath,amssymb,amsthm,mathtools,booktabs,longtable,indentfirst,xurl}
 \usepackage{graphicx,xcolor,tikz,pgfplots,algorithm,algpseudocode,subcaption,microtype}
+\DeclareCaptionLabelSeparator{thesisdash}{\nobreakspace---\space}
+\captionsetup[figure]{labelsep=thesisdash}
+\captionsetup[table]{labelsep=thesisdash}
+\addto\captionsrussian{\renewcommand{\figurename}{Рисунок}}
 \usetikzlibrary{babel}
-\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{fillbetween}
+\pgfplotsset{compat=1.18,/pgf/number format/use comma}
+\usepackage{lastpage,needspace}
 \definecolor{navy}{HTML}{1B365D}
 \definecolor{teal}{HTML}{2A6F7B}
 \definecolor{crimson}{HTML}{A61C3C}
@@ -25,8 +34,18 @@
   every axis plot/.append style={semithick}}}
 \floatname{algorithm}{Алгоритм}
 \newenvironment{algpseudocode}{\algorithmic[1]}{\endalgorithmic}
-\algrenewcommand\algorithmicrequire{\textbf{Вход:}}
-\algrenewcommand\algorithmicensure{\textbf{Выход:}}
+\algrenewcommand\algorithmicrequire{\textbf{Вход}}
+\algrenewcommand\algorithmicensure{\textbf{Выход}}
+\algrenewcommand\algorithmicloop{\textbf{цикл}}
+\algrenewcommand\algorithmicend{\textbf{конец}}
+\algrenewcommand\algorithmicif{\textbf{если}}
+\algrenewcommand\algorithmicthen{\textbf{то}}
+\algrenewcommand\algorithmicfor{\textbf{для}}
+\algrenewcommand\algorithmicdo{\textbf{выполнить}}
+\algrenewcommand\algorithmicreturn{\textbf{вернуть}}
+\algrenewtext{EndLoop}{\textbf{конец цикла}}
+\algrenewtext{EndFor}{\textbf{конец цикла}}
+\algrenewtext{EndIf}{\textbf{конец условия}}
 \usepackage{ragged2e,array}
 \let\thesisproof\proof
 \let\endthesisproof\endproof
@@ -36,18 +55,35 @@
 \AddToHook{env/longtable/begin}{\let\thesis@restore\@arrayparboxrestore
   \def\@arrayparboxrestore{\thesis@restore\RaggedRight\spaceskip=.2em plus .1em minus .08em\arraybackslash}}
 \makeatother
+\usepackage{etoolbox}
+% Left-align long section headings and keep Russian words intact.
+\patchcmd{\section}{\bfseries}{\bfseries\raggedright\hyphenpenalty=10000\relax}
+  {}{\PackageError{thesis}{Cannot set section heading style}{}}
 \usepackage[unicode,hidelinks]{hyperref}
 \linespread{1.24}
 \setlength{\parindent}{1.25cm}
 \setlength{\emergencystretch}{2em}
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\renewcommand{\floatpagefraction}{.75}
+\renewcommand{\topfraction}{.85}
+\renewcommand{\textfraction}{.14}
 \raggedbottom
 \newtheorem{theorem}{Теорема}[chapter]
-\newtheorem{analytic}[theorem]{Теорема}
-\newtheorem{formalaux}{Теорема}[chapter]
-\renewcommand{\theformalaux}{\thechapter.\Alph{formalaux}}
 \newtheorem{lemma}{Лемма}[chapter]
 \newtheorem{proposition}[theorem]{Утверждение}
 \newtheorem{corollary}{Следствие}[chapter]
+% Keep each short statement together, allowing a break before its proof.
+% amsthm defers the heading until the first paragraph. Place the label
+% inside that paragraph so its page in the aux file follows the heading.
+\newcommand{\keepstatement}{%
+  \interlinepenalty=10000\postdisplaypenalty=10000\relax
+  \NewCommandCopy{\statementlabel}{\label}%
+  \renewcommand{\label}{\ifvmode\leavevmode\fi\statementlabel}}
+\AddToHook{env/theorem/begin}{\keepstatement}
+\AddToHook{env/corollary/begin}{\keepstatement}
+\AddToHook{env/lemma/begin}{\keepstatement}
 \theoremstyle{definition}
 \newtheorem{definition}{Определение}[chapter]
 \newtheorem{counterexample}{Контрпример}[chapter]
@@ -57,91 +93,156 @@
 \newtheorem{remark}[theorem]{Замечание}
 \addto\captionsrussian{\renewcommand{\proofname}{Доказательство}}
 \newcommand{\theoremnumber}[1]{\noindent\textbf{Теорема~\ref{th:#1}.}~}
-\newcommand{\leanref}[1]{{\footnotesize\nolinkurl{#1}}}
-\newcommand{\optimal}{оптимальное}
-\newcommand{\uniform}{равномерное}
-\newcommand{\greedy}{жадное}
+\newcommand{\leangroup}[1]{\par\Needspace{5\baselineskip}\medskip
+  \noindent{\small\ttfamily\bfseries\detokenize{#1}}\par\nopagebreak\smallskip\noindent}
+\newcommand{\leanname}[1]{\mbox{\small\ttfamily\detokenize{#1}}}
+\newcommand{\leanref}[1]{\leanname{#1}}
+\newcommand{\figuretotal}{6}
+\newcommand{\tabletotal}{10}
+\newcommand{\sourcetotal}{48}
 \newcommand{\saving}[3]{$\frac{#1-#2}{#1}=(#3)\%$}
 \newcommand{\costdifference}[3]{$#1-#2=#3$}
 \newcommand{\printed}{Печатные}
 \newcommand{\recovered}{Восстановленные}
 \newcommand{\frontchapter}[1]{\chapter*{#1}\phantomsection\addcontentsline{toc}{chapter}{#1}}
-% Keep chapter and figure sources in the assembly manifest; the survey chooses the placement.
-\NewHook{fig_information_structures}
-\newcommand{\illustratedsurvey}[2]{\AddToHookNext{fig_information_structures}{#2}#1}
+\hypersetup{pageanchor=false,
+  pdftitle={Гарантированное управление с запланированными измерениями состояния},
+  pdfsubject={Эквивалентность постановке адаптивной робастной оптимизации и цена ограничений на стратегию},
+  pdfkeywords={гарантированное управление, измерение состояния, адаптивная робастная оптимизация, аффинная стратегия, зонотоп, формальная верификация}}
 \begin{document}
-\hypersetup{pageanchor=false,pdftitle={Гарантированное управление с запланированными измерениями состояния}}
 \begin{titlepage}
 \centering
-Министерство образования Республики Беларусь\\
-Белорусский государственный университет\\
-Факультет прикладной математики и информатики\\[2em]
-Кафедра \rule{7cm}{0.4pt}
+\textbf{МИНИСТЕРСТВО ОБРАЗОВАНИЯ РЕСПУБЛИКИ БЕЛАРУСЬ}\par
+\textbf{БЕЛОРУССКИЙ ГОСУДАРСТВЕННЫЙ УНИВЕРСИТЕТ}\par
+Факультет прикладной математики и информатики\par
+Кафедра \rule{10.4cm}{0.4pt}\par
 \vfill
-{\Large\bfseries Гарантированное управление с запланированными измерениями состояния: эквивалентность адаптивной робастной оптимизации и цена ограничений на стратегию\par}
-\vspace{2em}Диссертация на соискание степени магистра\par
+\rule{10cm}{0.4pt}\par
+{\small Фамилия, имя, отчество магистранта\par}
+\vspace{1.4cm}
+{\large\bfseries Гарантированное управление с запланированными измерениями состояния\par}
+\vspace{.5em}
+{\large Эквивалентность постановке адаптивной робастной оптимизации и цена ограничений на стратегию\par}
+\vspace{1.1cm}
+Диссертация на соискание степени магистра\par
+по специальности \rule{9cm}{0.4pt}\par
+{\small Код и наименование специальности\par}
 \vfill
-\begin{flushright}
-Магистрант \rule{6cm}{0.4pt}\\[1em]
-Научный руководитель \rule{6cm}{0.4pt}
-\end{flushright}
-\vfill Минск, \rule{1.4cm}{0.4pt}
+\hfill\begin{minipage}{.48\linewidth}
+\raggedright
+Научный руководитель\\[1.1em]
+\rule{\linewidth}{0.4pt}\\
+{\small Фамилия и инициалы}\\[.7em]
+\rule{\linewidth}{0.4pt}\\
+{\small Учёная степень, звание, должность}
+\end{minipage}\par
+\vfill
+\begin{flushleft}
+Допуск к защите \rule{5cm}{0.4pt}\\[.8em]
+Заведующий кафедрой \rule{3cm}{0.4pt}\quad\rule{4.8cm}{0.4pt}\\[.5em]
+«\rule{.9cm}{0.4pt}» \rule{4cm}{0.4pt} \rule{1.3cm}{0.4pt}~г.
+\end{flushleft}
+\vfill
+Минск \rule{1.6cm}{0.4pt}
 \end{titlepage}
+\setcounter{page}{2}
 \hypersetup{pageanchor=true}
-\frontchapter{Реферат}
-\textbf{Ключевые слова:} гарантированное управление, замыкание по состоянию, фиксированный рекурс, аффинное решающее правило, зонатоп, формальная верификация.
 
-Объект исследования --- линейная система с ограниченными возмущениями, в которой измерение доступно только в назначенные моменты. Предмет --- зависимость допустимых уровней терминальной стоимости от информации, доступной при выборе управления. При одном замыкании замена состояния его отклонением от номинальной траектории сохраняет множество уровней целиком. После исключения будущего возмущения проверка сводится к конечной линейной программе; эта редукция не требует глобальной аффинности стратегии. Для аффинных правил сформулировано достаточное условие точности через общий максимум остаточных строк. В отдельной многоэтапной модели установлена цена предварительной фиксации дат измерений. Численные результаты представлены в виде двусторонних сертификатов, раздельно для каждого набора коэффициентов и каждого класса стратегий.
+\frontchapter{Реферат}
+\noindent Магистерская диссертация. \pageref{LastPage}~с., \figuretotal~рис., \tabletotal~табл., \sourcetotal~источников, 1~приложение.
+
+\medskip
+\noindent\textbf{Ключевые слова.} Гарантированное управление, измерение состояния, адаптивная робастная оптимизация, аффинная стратегия, зонотоп, формальная верификация.
+
+\textbf{Объект исследования} --- линейная система с ограниченными возмущениями и измерениями в выделенные моменты. \textbf{Предмет исследования} --- достижимые гарантии при ограничениях на доступную информацию и форму управления.
+
+\textbf{Цель работы} --- установить условия точной замены задачи управления конечной линейной программой и оценить потери от ограничений на стратегию.
+
+\textbf{Методы.} Использованы опорные функции выпуклых множеств, измеримый выбор, линейное программирование, рациональная арифметика и проверка доказательств в Lean~4.
+
+\textbf{Результаты и новизна.} При одном замыкании построен взаимный перевод стратегий с сохранением допустимых уровней для каждого первого блока. Для примера Н.\,М.~Дмитрук получена точная двумерная редукция. Из $119$ дат для обоих наборов коэффициентов единственная лучшая дата --- $67$. Начиная с даты $104$ разомкнутая программа даёт тот же выигрыш. Показано, при каких двусторонних ограничениях тест аффинной точности сводится к проверке постоянного продолжения. В импульсном семействе при бюджете от двух измерений цена фиксации дат равна $d-1$ в размерности $d\ge2$.
+
+\textbf{Практическая значимость.} На кольце из $200$ узлов правило с изломами при двух измерениях требует $3642$ единицы резерва, лучшее аффинное правило при трёх --- $7200$. Для сети поставок получена формула стоимости при заданной глубине памяти. Она позволяет оценить выгоду от хранения истории поправок до выбора реализации контроллера.
+
+\frontchapter{Abstract}
+\begin{otherlanguage}{english}
+\noindent\textbf{Guaranteed control with scheduled state measurements.} Equivalence to adjustable robust optimization and the cost of restricting a policy.
+
+\medskip
+\noindent Master's thesis. \pageref{LastPage} pages, \figuretotal{} figures, \tabletotal{} tables, \sourcetotal{} references and one appendix.
+
+\medskip
+\noindent\textbf{Keywords.} Guaranteed control, state measurement, adjustable robust optimization, affine decision rule, zonotope, formal verification.
+
+The thesis studies finite-horizon linear systems with bounded disturbances. A controller receives state measurements at selected dates and executes an entire control block between consecutive measurements. The aim is to identify when a finite linear program preserves the attainable guarantees and to quantify the cost of restrictions on information and policy design.
+
+The analysis uses support functions, measurable selection, linear programming, rational arithmetic and formal proofs in Lean~4. With a single intermediate measurement, the translation between observed states and deviations preserves the feasible cost levels for every initial control block. For a planar example due to N.~M.~Dmitruk, a reduction to two piecewise linear envelopes identifies date $67$ as the unique maximizer among $119$ dates for both sets of coefficients. From date $104$ onwards, an open-loop plan attains the optimum. Paired action bounds force a constant continuation in the proposed sufficient test for affine exactness.
+
+In a family of impulse systems of dimension $d\ge2$, committing to dates in advance increases the peak by $d-1$ when at least two measurements are allowed. On a ring of $200$ nodes, separately optimized schedules give a reserve cost of $3642$ for a policy with hinge features and two measurements, compared with $7200$ for the best affine policy with three measurements. A supply network example gives an exact cost formula for affine policies with limited memory.
+\end{otherlanguage}
 \tableofcontents
 \listoffigures
 \listoftables
+
 \frontchapter{Введение}
-\textbf{Актуальность темы.} В линейной терминальной задаче с ограниченными возмущениями гарантируется не номинальный исход, а достижение заданного множества при каждом допустимом ходе процесса. Если измерения назначены заранее, управляющим решением служит последовательность программ: очередная программа выбирается по полученным измерениям, но исполняется без коррекции до следующего замыкания. Здесь возможны две разные ошибки моделирования. Разрешив реакцию на всё прошлое возмущение, можно получить недостижимую гарантию; заменив ответ на измерение одной матрицей усиления, можно потерять достижимую. При большой размерности ни ту, ни другую ошибку нельзя надёжно обнаружить перебором нескольких характерных траекторий. Нужен критерий, по которому переход к конечной оптимизационной задаче сохраняет как гарантию, так и способ её реализации.
+\textbf{Актуальность темы.} В линейной терминальной задаче требуется привести систему в заданную область при любом допустимом возмущении. В ряде задач состояние измеряется лишь в заранее назначенные моменты. По каждому измерению контроллер выбирает программу до следующего замыкания. Ограниченная частота измерений делает существенным вопрос, какую информацию передать алгоритму оптимизации. Если дать ему всю предысторию возмущений, найденная стратегия может оказаться неисполнимой. Если заранее ограничить ответ одной матрицей усиления, можно потерять достижимую гарантию.
 
-\textbf{Связь с направлениями исследований.} Работа продолжает конструктивную программу минской школы оптимального управления: совместно с оценкой экстремального значения требуется найти управляющее воздействие, осуществимое при заданном порядке поступления данных~\cite{gk,a1,a4}. В адаптивной робастной оптимизации тот же вопрос ставится как выбор функции последующего решения при фиксированном первом решении~\cite{bt04}. Связь с программой исследований распределительно-робастных моделей~\cite{wks} состоит в анализе классов таких функций, но не в замене потраекторной гарантии гарантией в среднем.
+В работах минской школы оптимального управления вместе с оценкой экстремального значения строится реализуемое управление~\cite{gk,a1,a4}. В адаптивной робастной оптимизации выбор продолжения после раскрытия данных описывается функцией второго этапа~\cite{bt04}. Для связи этих постановок требуется определить наблюдаемый аргумент функции и обосновать восстановление стратегии из конечного набора действий. Эти вопросы особенно существенны, когда разные траектории приводят к одному измеренному состоянию.
 
-\textbf{Объект исследования} --- линейные дискретные системы на конечном горизонте с ограниченными возмущениями и измерениями в выделенные моменты. \textbf{Предмет исследования} --- множества допустимых уровней терминальной стоимости, их зависимость от доступной истории и от способа параметризации управления.
+\textbf{Объект исследования} --- линейные дискретные системы на конечном горизонте с ограниченными возмущениями и измерениями в выделенные моменты. \textbf{Предмет исследования} --- множества допустимых уровней стоимости, их зависимость от доступной истории и класса управляющих правил.
 
-\textbf{Цель} --- установить условия точного переноса задачи оптимального гарантированного управления (ОГУ) в адаптивную робастную оптимизацию (ARO) и определить, какие потери вызывают ограничения информации и формы обратной связи. Для достижения цели решаются пять задач.
+\textbf{Цель работы} --- установить условия точного переноса задачи оптимального гарантированного управления (ОГУ) в адаптивную робастную оптимизацию (ARO) и определить, какие потери вызывают ограничения информации и формы обратной связи.
+
+\textbf{Задачи исследования}
 \begin{enumerate}
-\item Построить взаимный перевод стратегий при одном измерении, сохраняющий эпиграф (глава~2, теорема~\ref{th:BridgeFormalV2.Proofs.epigraph_equality}).
-\item Исключить неизвестное будущее и восстановить измеримое управление по конечной таблице продолжений (глава~2, теоремы~\ref{th:BridgeFormalV3.Proofs.exact_tightening} и~\ref{th:AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source}).
-\item Установить достаточное условие аффинной точности на префиксном зонатопе и выявить препятствие для покоординатных правил (глава~2, теорема~\ref{th:AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment} и результат о четырёх углах в приложении).
-\item Отделить эффект условного выбора даты от эффекта нелинейности управления при тех же датах (глава~3, теорема~\ref{th:AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap}).
-\item Построить вложенные причинные классы правил и сопоставить их при помощи двусторонних оценок (теорема~\ref{th:AroProofs.P7GeneratorHierarchy.worst_case_monotone} главы~3; расчёты главы~4).
+\item Сопоставить стратегии при одном измерении и выяснить, какие множества допустимых пар «первый блок, уровень» сохраняются.
+\item Исключить будущее возмущение, восстановить измеримое управление по конечной таблице и применить редукцию к примеру Дмитрук.
+\item Установить достаточное условие точности аффинного решающего правила (ADR) и проверить его при двусторонних ограничениях.
+\item Определить цену предварительного выбора дат измерений в семействе с импульсными возмущениями.
+\item Сравнить классы правил с разной памятью и разными наборами признаков при одинаковом бюджете наблюдений.
 \end{enumerate}
 
-\textbf{Научная новизна и положения, выносимые на защиту.} Предметом защиты служат следующие результаты с указанными границами применимости.
+\textbf{Научная новизна и положения, выносимые на защиту.}
 \begin{enumerate}
-\item Для терминальной задачи с одним замыканием доказано равенство множеств допустимых уровней ОГУ, задачи по наблюдаемому отклонению и вершинной программы. Борелевское сечение отображения префикса даёт правило, не зависящее от выбора ненаблюдаемой физической траектории.
-\item Для префиксного зонатопа согласование знаков остаточных строк по каждому генератору достаточно для точности аффинного правила (P5). На квадрате даже произвольные покоординатные слагаемые сохраняют равенство диагональных сумм; на другом семействе, единичных шарах нормы один, отношение аффинной стоимости к адаптивной равно $d$, но покоординатные модули устраняют этот разрыв.
-\item В связанном импульсном семействе при бюджете не менее двух покупок цена предварительной фиксации дат равна $d-1$ (P6). Оба класса используют обратную связь; различается право выбрать окно следующего измерения.
-\item Подъём по линейным формам от уже наблюдённого префикса (P7) даёт вложенный словарь полиномиального размера. При $d=200$ в импульсной модели с двумя покупками генерация столбцов и ограничений (C\&CG) удостоверяет выигрыш $199$ от выбора окна. Для кольца с фиксированными датами получены совпадающие оценки вплоть до той же размерности посредством постадийных неравенств. Это два разных сертификата, а не оценка времени общего алгоритма.
-\item Перевод эпиграфов, вершинное восстановление и указанные структурные утверждения представлены доказательствами для ядра Lean~4. Приложение связывает формализованные утверждения с декларациями. Аналитические сертификаты стоимости кольца, цены квантования и остановки алгоритма доказываются в главе~3; табличные значения подтверждаются отдельными арифметическими свидетелями.
+\item Для заданной терминальной задачи переход к отклонению от номинального состояния и последующее вершинное восстановление сохраняют допустимость при каждой паре «первый блок, уровень». Восстановление использует измеримый выбор представителя наблюдения даже при совпадении образов разных углов.
+\item Для плоской задачи Дмитрук построена точная огибающая, позволяющая проверить все внутренние даты замыкания. Сопоставление двух наборов коэффициентов отделяет чувствительность к записи матрицы от погрешности аппроксимации в исходной статье.
+\item В задаче с фиксированной матрицей второго этапа дан достаточный тест аффинной точности через согласование остаточных форм. При двусторонних границах действий и терминальных строк выявлено вырождение теста.
+\item Для импульсной модели получена точная разность стоимости фиксированного и адаптивного расписаний. На кольце с заранее известными датами найдены постадийные стоимости, позволяющие выбрать расписание для каждого класса отдельно. В сети поставок выведена нижняя граница аффинного заказа с ограниченной памятью и построено достигающее её правило.
 \end{enumerate}
 
-\textbf{Теоретическая и практическая значимость.} Условия на информацию позволяют установить, какая часть робастной программы отвечает за эквивалентность, а какая является приближением. В прикладном расчёте это даёт способ различать строгое преимущество расписания и недостаточную точность решателя: для первого нужны непересекающиеся оценки при одних исходных коэффициентах. Работа состоит из введения, четырёх глав, заключения, списка литературы и приложения. Обзор и постановка задачи предшествуют доказательству эквивалентности; затем рассматриваются ограничения стратегии и, отдельно, проверка стоимости на конечных и непрерывных множествах возмущений.
+\textbf{Вклад работы.} Использованы известные приёмы раскрытия линейной динамики, вычисления опор, интерполяции и генерации сценариев. Конструкция с отношением стоимостей $d$ на единичном шаре в норме $\ell_1$ принадлежит Чэню и Чжану~\cite{cz09}. Вклад состоит в конкретных переходах между моделями при фиксированной информации, в условиях применимости этих переходов и в точных оценках для указанных семейств. Сопоставление с предшествующими результатами дано в табл.~\ref{tab:contribution}. Формальные доказательства и вычислительные проверки перечислены раздельно в приложении~\ref{app:lean}.
+
+\textbf{Практическая значимость.} Полученные оценки позволяют сравнить стоимость дополнительного измерения и изменения закона управления при тех же данных. Для этого требуется раздельно установить допустимость предлагаемого правила и нижнюю границу для сравниваемого класса.
+
+\textbf{Структура работы.} В первой главе введены информационные структуры и классы правил. Во второй доказана редукция при одном замыкании. Третья посвящена выбору дат, памяти и нелинейным признакам. В четвёртой приведены точные расчёты для плоской системы, кольца и сети поставок.
+
 
 \frontchapter{Основные обозначения}
-\noindent\begin{tabular}{@{}p{.31\linewidth}p{.64\linewidth}@{}}
+\noindent\begin{tabular}{@{}p{.27\linewidth}>{\RaggedRight\arraybackslash}p{.69\linewidth}@{}}
 \toprule Обозначение & Смысл \\ \midrule
 $X=\mathbb R^n$, $x_t$, $N$ & Пространство состояний, состояние и горизонт. \\
 $U$, $W$, $\Omega$ & Множество действий, множество возмущений одного шага и множество допустимых путей. \\
 $R$, $O_j$, $\mathcal F_j$ & Даты замыканий, отображение истории наблюдений и порождённая им $\sigma$-алгебра. \\
-$C_k$, $D_k$, $\Xi$ & Операторы накопленного воздействия управления и возмущения; множество наблюдаемых отклонений. \\
+$C_k$, $D_k$ & Операторы накопленного воздействия управления и возмущения за $k$ шагов. \\
+$\Xi$ или $Z$ & Множество наблюдаемых отклонений. \\
 $h_K(v)$ & Опорная функция множества $K$ в направлении $v$. \\
-M0, ADR & Разомкнутая программа; правило, аффинное по доступным наблюдениям. \\
-P7, ARO & Правило по причинным признакам; произвольная допустимая измеримая стратегия при оговорённой информации. \\
-$V$, $[L,U]$ & Оптимальное значение и удостоверяющие его нижняя и верхняя границы. В интервале буква $U$ означает число, а не множество действий. \\
+$a$, $\eta$ & Первый блок действий и верхняя граница стоимости. \\
+$\mathcal E$, $\mathcal E(a)$ & Эпиграф допустимости из пар $(a,\eta)$ и его сечение при заданном $a$. \\
+$\mathcal L$ & Проекция $\mathcal E$ на ось уровней $\eta$. \\
+M0, ADR & Разомкнутая программа и правило, аффинное по доступным наблюдениям. \\
+P7 & Аффинное правило по наблюдениям и дополнительным причинным признакам. \\
+ARO & Адаптивная робастная оптимизация. В сравнении классов разрешены все допустимые измеримые стратегии при заданной информации. \\
+$V$, $[L,U]$ & Оптимум и интервал от нижней до верхней оценки. Здесь $U$ обозначает численную границу. \\
+$(z)_+$ & Положительная часть $\max(0,z)$. \\
 \bottomrule
 \end{tabular}
-\illustratedsurvey{\input{chapters/ch1_survey}}{\input{figures/fig_information_structures}}
+\input{chapters/ch1_survey}
 \input{chapters/ch2_bridge_formal}
 \input{chapters/ch3_adaptivity_lifting}
 \input{chapters/ch4_experiments}
 \cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{Список литературы}
 \renewcommand{\bibname}{Список литературы}
-\bibliographystyle{ieeetr}
+\IfFileExists{bsugost.bst}{\bibliographystyle{bsugost}}{\bibliographystyle{ugost2008}}
 \bibliography{references}
 \appendix
 \input{chapters/appendix_lean}

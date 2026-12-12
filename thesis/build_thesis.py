@@ -4,7 +4,8 @@ from collections import Counter
 import csv
 from decimal import Decimal
 from fractions import Fraction
-from itertools import groupby, product
+import hashlib
+from itertools import product
 from math import ceil, floor
 import json
 import os
@@ -23,10 +24,13 @@ CHAPTERS = ('ch1_survey', 'ch2_bridge_formal', 'ch3_adaptivity_lifting',
             'ch4_experiments', 'appendix_lean')
 INPUTS = tuple('chapters/' + name for name in CHAPTERS)
 DATA = ROOT / 'research'
+# Keep the PDF reproducible from an export without Git metadata.
+PROOF_REVISION = '4297b5d9e38fb2b991fead62b79a457f52e23438'
+PROOF_MANIFEST = 'c58a1864b5d5f16ec912fd4ae1fdb03c5ef2b632bf46f0397473d3cf4045d8ac'
 ID = r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+'
 FORBIDDEN = re.compile(
     r'\b(?:run[-_ ]?0[12]|graveyard|unattested[-_ ]draft|darkfactory)\b|[a-f0-9]{64}|'
-    r'(?:\.\./|~/|/(?:home|root|tmp|mnt|media|Users|opt|workspace)/|[A-Z]:[\\/])|'
+    r'(?:\.\./|~/|/(?:home|root|tmp|mnt|media|Users|opt|workspace)/|\b[A-Z]:[\\/])|'
     r'\b(?:verification|research|engine|domains|pipeline|corpus|artifacts|papers|\.git)/', re.I)
 
 
@@ -87,34 +91,133 @@ def environments(text, name):
     require(not stack, 'Unclosed environment: ' + name)
 
 
+FORMAL_TARGETS = (
+    'BridgeFormalV2.Proofs.expansion',
+    'BridgeFormalV2.Proofs.epigraph_equality',
+    'BridgeFormalV3.Proofs.exact_tightening',
+    'AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source',
+    'AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment',
+    'ThesisProofs.Separation.exact_separation',
+    'AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation',
+    'AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap',
+    'ThesisProofs.Memory.exact_memory',
+    'AroProofs.P7GeneratorHierarchy.worst_case_monotone',
+    'ThesisProofs.Ring.exact_ring',
+    'ThesisProofs.Generation.finite_convergence',
+    'ThesisProofs.Supply.exact_affine_cost',
+    'ThesisProofs.Budget.exact_lifted_cost',
+)
+
+# Additional live declarations used to match the scope of the Russian text.
+# In particular, the original F2/F4 projection equalities alone are weaker.
+COROLLARIES = {
+    'cor:extreme': 'AroProofs.BridgeF4VertexLP.extreme_vertex_lp_eq_corner_lp',
+    'cor:paired': 'ThesisAudit.paired_rows',
+}
+SUPPORT = {
+    'BridgeFormalV2.Proofs.epigraph_equality': ('ThesisAudit.fixed_state_iff_aro',),
+    'AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source': ('ThesisAudit.fixed_state_iff_lp',),
+    'AroProofs.BridgeF4VertexLP.extreme_vertex_lp_eq_corner_lp': (
+        'AroProofs.BridgeF4VertexLP.zonotopeVertices_finite',
+        'AroProofs.BridgeF4VertexLP.extreme_vertex_lp_to_aro',
+        'BridgeFormalV3.Proofs.exact_tightening',
+    ),
+    'ThesisAudit.paired_rows': (
+        'ThesisAudit.paired_slope',
+        'AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment',
+    ),
+    'AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap': (
+        'AroProofs.P6CoupledAdaptivityGap.adaptive_minimum',
+        'AroProofs.P6CoupledAdaptivityGap.static_minimum',
+        'AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum',
+    ),
+    'ThesisProofs.Supply.exact_affine_cost': ('ThesisProofs.Supply.lag_intercept',),
+}
+
+
+def statement_label(body):
+    # Displayed equations may have their own label inside a theorem (e.g. the lag formula).
+    labels = [key for key in arguments(body, 'label') if not key.startswith('eq:')]
+    require(len(labels) == 1, 'Missing or ambiguous statement label')
+    return labels[0]
+
+
+def statement_map():
+    """Detect drift after a manual comparison of each statement and its Lean types.
+
+    A digest detects edits, not mathematical equivalence. Print the candidate
+    TSV with --statements and compare the affected statements before updating.
+    """
+    rows = ['label\tprimary\tadditional_results\tstatement_sha256']
+    seen = []
+    for chapter in INPUTS[:-1]:
+        source = manuscript(HERE / (chapter + '.tex'))
+        for kind, body in re.findall(r'\\begin\{(theorem|corollary)\}(.*?)\\end\{\1\}', source, re.S):
+            label = statement_label(body)
+            if kind == 'theorem':
+                require(label.startswith('th:'), 'Wrong theorem label')
+                name = label[3:]
+            else:
+                require(label in COROLLARIES, 'Unknown corollary')
+                name = COROLLARIES[label]
+            seen.append(name)
+            digest = hashlib.sha256(' '.join(body.split()).encode()).hexdigest()
+            rows.append('\t'.join((label, name, ','.join(SUPPORT.get(name, ())), digest)))
+    require(Counter(seen) == Counter((*FORMAL_TARGETS, *COROLLARIES.values())),
+            'Incomplete statement map')
+    return '\n'.join(rows) + '\n'
+
+
 def inventory_parity(text, appendix):
-    inventory = read(ROOT / 'verification/lean/AroProofs/Inventory.lean')
-    targets = re.findall(r'^#print\s+axioms\s+(\S+)\s*$', inventory, re.M)
-    require(targets and all(re.fullmatch(ID, n) for n in targets) and
-            len(targets) == len(set(targets)), 'Empty, malformed or duplicate inventory')
-    refs = arguments(text, 'leanref')
-    require(Counter(targets) == Counter(refs) == Counter(arguments(appendix, 'leanref')),
-            'Lean declaration registry mismatch')
-    # Keep the analytic results numbered and proved without inventing Lean links.
-    analytic_labels = []
-    for match in re.finditer(r'\\begin\{analytic\}(.*?)\\end\{analytic\}', text, re.S):
-        labels = arguments(match[1], 'label')
-        require(len(labels) == 1 and re.match(r'\s*\\begin\{proof\}', text[match.end():]),
-                'Missing analytic theorem label or proof')
-        analytic_labels.extend(labels)
-    require(analytic_labels == ['an:o2', 'an:memory', 'an:ring', 'an:ccg'],
-            'Analytic theorem inventory mismatch')
-    theorems = re.findall(r'\\begin\{(theorem|formalaux)\}(.*?)\\end\{\1\}', text, re.S)
-    require(theorems, 'No numbered theorems')
-    names = []
-    for _, statement in theorems:
-        labels = arguments(statement, 'label')
-        require(len(labels) == 1 and labels[0].startswith('th:'), 'Unmapped thesis theorem')
-        names.append(labels[0][3:])
-    linked = re.findall(r'\\theoremnumber\{(' + ID + r')\}\s*\\leanref\{\1\}', appendix)
-    require(len(set(names)) == len(names) and Counter(names) == Counter(linked) ==
-            Counter(arguments(text, 'theoremnumber')), 'Invalid theorem mapping')
-    return len(refs), len(names)
+    """Tie the short printed map to the complete, ordered kernel register."""
+    import audit_lean
+    base, extra = audit_lean.read_registry()
+    require(hashlib.sha256(audit_lean.MANIFEST.read_bytes()).hexdigest() == PROOF_MANIFEST,
+            'Proof manifest does not belong to the revision cited in the appendix')
+    require(len(base) == 174 and len(extra) == 11, 'Unexpected size of the proof register')
+    packages = json.loads(read(audit_lean.LEAN / 'lake-manifest.json'))['packages']
+    mathlib = next(p['rev'] for p in packages if p['name'] == 'mathlib')
+    version = read(audit_lean.LEAN / 'lean-toolchain').strip().split(':v')[-1]
+    revisions = re.findall(r'\\texttt\{([0-9a-f]{40})\}', appendix)
+    require(revisions == [audit_lean.BASE, PROOF_REVISION, mathlib] and 'Lean~' + version in appendix,
+            'Missing or incorrect proof revision or Lean version in the appendix')
+    short_names = Counter(name.rsplit('.', 1)[1] for name in base + extra)
+    used = arguments(text.split(r'\begin{document}', 1)[1], 'leanname')
+    for short in used:
+        require(short_names[short] == 1, 'Unknown or ambiguous short name: ' + short)
+    labels = []
+    for match in re.finditer(r'\\begin\{(theorem|lemma|corollary)\}(.*?)\\end\{\1\}',
+                             text, re.S):
+        kind, body = match.groups()
+        require(re.match(r'\s*\\begin\{proof\}', text[match.end():]),
+                'Missing or detached proof: ' + kind)
+        if kind == 'theorem':
+            labels.append(statement_label(body))
+    require(labels == ['th:' + name for name in FORMAL_TARGETS], 'Thesis theorem inventory mismatch')
+    sections = re.split(r'\\leangroup\{([\w.]+)\}', appendix)
+    require(not arguments(sections[0], 'leanref') and
+            sections[1::2] == arguments(text, 'leangroup'), 'Missing or invalid namespace')
+    shown, links = [], []
+    for namespace, block in zip(sections[1::2], sections[2::2], strict=True):
+        for short in arguments(block, 'leanref'):
+            name = namespace + '.' + short
+            require(re.fullmatch(ID, name) and '.' not in short and name in base + extra,
+                    'Unregistered Lean name: ' + name)
+            shown.append(name)
+        for name, short in re.findall(r'\\theoremnumber\{(' + ID + r')\}\s*\\leanref\{(\w+)\}', block):
+            require(name == namespace + '.' + short, 'Theorem namespace or name mismatch')
+            links.append(name)
+    require(len(set(shown)) == len(shown) == len(arguments(text, 'leanref')) and
+            set(extra) <= set(shown), 'Missing, duplicate or ungrouped Lean declaration')
+    require(set(used) <= {name.rsplit('.', 1)[1] for name in shown},
+            'A declaration cited in a chapter is missing from the printed map')
+    require(Counter(FORMAL_TARGETS) == Counter(links) == Counter(arguments(text, 'theoremnumber')),
+            'Invalid theorem mapping')
+    require(set(COROLLARIES.values()) | {n for group in SUPPORT.values() for n in group} <= set(shown),
+            'Missing supporting declaration in the printed map')
+    require(read(HERE / 'statement_map.tsv') == statement_map(),
+            'Statement or proof links changed. Review the diff against --statements.')
+    return len(base), len(extra), len(links)
 
 
 def ring_rows():
@@ -187,15 +290,72 @@ def scale_rows():
                ('LP_vars', 'LP_rows', 'LP_nnz', 'nit')), *(f'{t:.3f}' for t in times), r['L'])
 
 
-def phase_summary_rows():
-    rows = [r for r in csv_rows(DOSSIERS / 'tier1-ogu-aro-bridge/phase_map.csv') if r['instance'] == 'a4_printed']
-    for a, b in ((1, 1), (2, 66), (67, 67), (68, 103), (104, 119)):
-        group = [r for r in rows if a <= int(r['r']) <= b]
-        exact = [r for r in group if r['method'] == 'Exact ARO']
-        adr = [r for r in group if r['method'] == 'ADR']
-        values = (min(-Fraction(r['U']) for r in exact), max(-Fraction(r['L']) for r in exact),
-                  max(Fraction(r['residual']) for r in adr))
-        yield (str(a) if a == b else f'{a}--{b}', *(f'{Decimal(decimal(v)):.12f}' for v in values))
+def prefix(value, digits=12):
+    """Decimal prefix, truncated only after the last digit printed in a table."""
+    require(value >= 0, 'Unexpected negative reward')
+    unit = 10**digits
+    a, b = divmod(floor(value*unit), unit)
+    return f'{a},{b:0{digits}d}'
+
+
+def timed_scale():
+    archive = csv_rows(DATA / 'ASTRA_S1_SCALE.csv')
+    timed = csv_rows(HERE / 'scale_times.csv')
+    require(len(archive) == len(timed) == 72, 'Incomplete measured LP grid')
+    for r, obs in zip(archive, timed, strict=True):
+        require(all(r[k] == obs[k] for k in ('d', 'T', 'policy')) and
+                r['L'] == obs['value'] == r['U'] and int(obs['nit']) >= 0 and
+                0 < Decimal(obs['solve_ms']) <= Decimal(obs['build_solve_ms']),
+                'Inconsistent timing, objective, or instance')
+        yield {**r, **obs}
+
+
+def publication_rows():
+    """Compare all printed rows to exact replays, indexed by instance."""
+    import check_experiments as checks
+    controls = list(a4_rows())
+    yield 'a4', [(key, r, lo.replace('.', ','), hi.replace('.', ','), width)
+                 for key, r, lo, hi, width in controls]
+
+    def dates(ds):
+        return ','.join(map(str, ds))
+
+    yield 'ring', [(d, b, dates(rp), dates(ra), m, a, p, optimum, greedy)
+                   for (d, b), (rp, ra, _, (m, a, p), optimum, greedy)
+                   in checks.ring_grid().items()]
+    yield 'ccg', [('Адаптивные' if adaptive else 'Фиксированные', k,
+                   r'$\{' + dates(active) + r'\}$' if active else r'$\varnothing$',
+                   low, '$(' + dates(levels) + ')$', upper, '---' if add is None else add)
+                  for adaptive, k, active, low, levels, upper, add in checks.ccg_trace()]
+    values = checks.check_scale()
+    rows = list(timed_scale())
+    labels = {'static': 'M0', 'lag_adr': 'Лаг', 'adr': 'ADR', 'lifted_adr': 'Модуль'}
+    yield 'scale', [(d, T, r['m'], r['gamma'], *(values[d, T, policy] for policy in labels))
+                    for r in rows if r['policy'] == 'static' for d, T in [(int(r['d']), int(r['T']))]]
+    yield 'timing', [(r['T'], labels[r['policy']], *(r[k] for k in
+                      ('LP_vars', 'LP_rows', 'LP_nnz', 'nit')),
+                      r['solve_ms'].replace('.', ','), r['build_solve_ms'].replace('.', ','))
+                     for r in rows if r['d'] == '200']
+
+    # Check the small grids before the 238 expensive rational A4 optimisations.
+    phase = checks.phase_results()
+    for key, r, lo, hi, _ in controls:
+        name = 'a4_printed' if key == r'\printed' else 'a4_reconstructed_decimal'
+        require(Fraction(lo) <= phase[name][1][r].reward <= Fraction(hi),
+                'Projection outside independent A4 control')
+    rows = []
+    for label, fn, published in (
+            ('Разомкнутый выигрыш', lambda static, pts: static, '1,501102'),
+            ('Оценка при $r=67$', lambda static, pts: pts[67].reward, '2,913110'),
+            ('Экстремальный путь', lambda static, pts: pts[67].reward, '2,912640')):
+        rows.append((label, published, *(prefix(fn(*v)) for v in phase.values())))
+    yield 'source', rows
+    rows = []
+    for key, (_, pts) in zip((r'\printed', r'\recovered'), phase.values(), strict=True):
+        best, runner = pts[67].reward, pts[68].reward
+        rows.append((key, *(prefix(v, 9) for v in
+                           (best, runner, best-runner, pts[89].reward - pts[89].adr))))
+    yield 'phase-summary', rows
 
 
 def table(text, env, label, marker, rows):
@@ -213,7 +373,7 @@ def table(text, env, label, marker, rows):
 FIGURES = HERE / 'figures'
 DOSSIERS = ROOT / 'papers/dossiers'
 FIGURE_ORDER = ('information_structures', 'zonotope_geometry', 'phase_diagram',
-                'memory_tradeoff', 'd200_scaling', 'ccg_and_scale')
+                'memory_tradeoff', 'd200_scaling', 'scale')
 COLORS = ('navy', 'teal', 'crimson', 'slate')
 MARKS = ('*', 'square*', 'triangle*', 'diamond*')
 
@@ -257,68 +417,66 @@ def phase_plot():
         subset = [r for r in rows if r['instance'] == name]
         require(all(Fraction(r['U']) - Fraction(r['L']) == Fraction(r['residual']) >= 0
                     for r in subset), 'Invalid phase enclosure')
-        plots = []
-        for method, label, style in zip(('Static', 'ADR', 'Exact ARO'),
-                                        ('M0', 'ADR: верхняя граница', 'Точная ARO'),
-                                        ('slate,dashed', 'crimson', 'navy')):
-            records = [r for r in subset if r['method'] == method]
-            plots.append(series(records, 'r', 'U', range(1, 120), style, label))
-        adr = sorted((r for r in subset if r['method'] == 'ADR'), key=lambda r: int(r['r']))
-        exact = {r['r']: r for r in subset if r['method'] == 'Exact ARO'}
-        require(all(Fraction(r['L']) == Fraction(exact[r['r']]['L']) and
-                    (r['adr_status'] == 'exact') == (Fraction(r['U']) == Fraction(exact[r['r']]['U']))
-                    for r in adr), 'Inconsistent ADR phase labels')
-        regimes = []
-        for status, group in groupby(adr, lambda r: r['adr_status']):
-            dates = [r['r'] for r in group]
-            span = '--'.join(dict.fromkeys([dates[0], dates[-1]]))
-            regimes.append(span + ': ' + {'exact': 'точность', 'bounded': 'интервал'}[status])
-        panels.append(panel(r'width=.94\linewidth,height=4.9cm,enlarge y limits=.08,xlabel={Момент $r$},ylabel={$U$},'
-                            + 'title={' + title + '; ' + ', '.join(regimes) + '}', plots))
-    return figure('phase', '\\par\\medskip\n'.join(panels),
-                  'Зависимость стоимости A4 от даты измерения', 'Стоимость A4 при одном измерении. Внутри интервала нижняя граница ADR совпадает '
-                  'с нижней границей точной ARO. Расстояние между кривыми показывает запас оценки '
-                  'для допустимого правила, а не доказанный разрыв между оптимумами классов.')
+
+        def curve(method, bound, style):
+            data = [{'r': r['r'], 'gain': -Fraction(r[bound])}
+                    for r in subset if r['method'] == method]
+            return series(data, 'r', 'gain', range(1, 120), style)
+
+        plots = [curve('Exact ARO', 'L', 'navy,name path=upper'),
+                 curve('ADR', 'U', 'crimson,name path=lower'),
+                 r'\addplot[fill=teal!17,draw=none] fill between[of=upper and lower];',
+                 curve('Static', 'U', 'slate,densely dashed')]
+        panels.append(panel(r'width=.94\linewidth,height=5.5cm,xmin=0,xmax=120,ymin=1.3,ymax=3,'
+                            r'xtick={1,20,40,67,89,104,119},ytick={1.5,2,2.5,3},'
+                            r'xlabel={Момент $r$},ylabel={Выигрыш},title={' + title + '}', plots))
+    return figure('phase', '\\par\\medskip\n'.join(panels), 'Выигрыш в задаче Дмитрук по датам',
+                  'Гарантированный выигрыш в A4. Синяя линия показывает оптимум ARO, '
+                  'красная --- нижнюю оценку ADR, штриховая --- разомкнутый оптимум. '
+                  'Закрашена область возможных значений оптимума ADR.')
 
 
 def ring_plot():
-    rows = csv_rows(DATA / 'FRONTIER_D200_BENCHMARK.csv')
-    panels = []
-    for schedule, title in [('optimal', 'Оптимальное'), ('uniform', 'Равномерное'), ('greedy', 'Жадное')]:
-        axes = []
-        for b in (1, 2, 3):
-            plots = []
-            for i, method in enumerate(('M0', 'ADR', 'P7_lifted')):
-                group = [r for r in rows if (r['schedule'], int(r['budget']), r['method']) ==
-                         (schedule, b, method)]
-                plots.append(series(group, 'd', 'L', (20, 50, 100, 200),
-                                    f'{COLORS[i]},mark={MARKS[i]}'))
-            axes.append(panel(r'width=.31\linewidth,height=3.8cm,xtick={20,100,200},xlabel={$d$},'
-                              r'ymin=0,ymax=15000,ytick={0,7000,14000},scaled y ticks=false,'
-                              + rf'title={{{title}, $b={b}$}}', plots))
-        panels.append('%\n'.join(axes))
-    return figure('ring', '\\par\n'.join(panels), 'Стоимость трёх классов кольцевых стратегий', 'Кольцевая задача: стоимость $L=U$. '
-                  'Круги --- M0, квадраты --- ADR, треугольники --- P7. Одинаковый масштаб '
-                  'позволяет сравнить расписания внутри каждого столбца.')
+    import check_experiments as checks
+    data = checks.ring_grid()
+    axes = []
+    for b in (1, 2, 3):
+        rows = []
+        for d in checks.DIMS:
+            _, _, _, (_, a, p), optimum, greedy = data[d, b]
+            rows.append({'d': d, 'P': Fraction(p, 1000), 'A': Fraction(optimum, 1000),
+                         'A_P': Fraction(a, 1000), 'G': Fraction(greedy, 1000)})
+        plots = [series(rows, 'd', 'A_P', checks.DIMS, 'crimson,dashed,mark=o,mark size=2.4pt'),
+                 series(rows, 'd', 'A', checks.DIMS, 'navy,mark=*'),
+                 series(rows, 'd', 'G', checks.DIMS, 'slate,dashed,mark=square,mark size=2.4pt'),
+                 series(rows, 'd', 'P', checks.DIMS, 'teal,mark=triangle*')]
+        axes.append(panel(r'width=.323\linewidth,height=5.8cm,xmin=9,xmax=211,xtick={20,100,200},xlabel={$d$},'
+                          r'ymin=0,ymax=9,ytick={0,2,4,6,8},'
+                          + rf'title={{$b={b}$}}', plots))
+    return figure('ring', '%\n'.join(axes), 'Даты измерений и затраты на кольце',
+                  'Расход резервов в тысячах единиц. Сплошные линии соответствуют минимумам '
+                  'ADR (точки) и P7 (треугольники), штриховые --- ADR на датах P7 (окружности) '
+                  'и жадному выбору для P7 (квадраты). В совпадающих точках знаки совмещены.')
 
 
 def scale_plot():
-    rows = [r for r in csv_rows(DATA / 'ASTRA_S1_SCALE.csv') if r['d'] == '200']
-    require(all(r['L'] == r['U'] for r in rows), 'Uncertified scale objective')
+    rows = [r for r in timed_scale() if r['d'] == '200']
     panels = []
     for y, title in [('LP_vars', 'Переменные'), ('LP_nnz', 'Ненулевые элементы'),
-                     ('U', 'Стоимость $L=U$'), ('linprog_s', 'Время решения, с')]:
+                     ('U', 'Стоимость'), ('solve_ms', 'Время решения, мс')]:
         plots = []
         for i, p in enumerate(('static', 'lag_adr', 'adr', 'lifted_adr')):
             plots.append(series((r for r in rows if r['policy'] == p), 'T', y, (10, 20, 30),
                                 f'{COLORS[i]},mark={MARKS[i]}'))
-        panels.append(panel(r'width=.48\linewidth,height=5.3cm,ymode=log,xtick={10,20,30},'
+        panels.append(panel(r'width=.48\linewidth,height=5.3cm,ymode=log,xmin=9,xmax=31,xtick={10,20,30},'
                             r'xlabel={$T$},title={' + title + '}', plots))
     return figure('scale', '%\n'.join(panels[:2]) + '\\par\\medskip\n' + '%\n'.join(panels[2:]),
-                  'Размер ЛП, стоимость и время решения', 'Масштабирование при $d=200$: размер ЛП (верхняя панель), значение и время '
-                  'решения (нижняя). Ординаты логарифмические. Круг --- статика, квадрат --- '
-                  'ADR с задержкой, треугольник --- ADR, ромб --- подъём. Время измерено, '
-                  'сертификат относится только к стоимости.')
+                  'Размер ЛП, стоимость и время решения',
+                  'Сеть поставок при $d=200$. По вертикали используется логарифмическая шкала. '
+                  'Круг обозначает статику, квадрат --- ADR с ограниченной памятью, '
+                  'треугольник --- полный ADR, ромб --- правило с модулем. '
+                  'Показаны медианы времени трёх вызовов решателя.')
+
 
 
 def memory_plot():
@@ -330,14 +488,14 @@ def memory_plot():
                     for r in group), 'Invalid dyadic loss')
         plots.append(series(group, 'bits', 'loss_U', range(8), f'{COLORS[i]},mark={MARKS[i]}', f'$T={t}$'))
     body = panel(r'width=.88\linewidth,height=7cm,ymode=log,log basis y=2,xtick={0,...,7},'
-                 r'xlabel={Разрядность $b$, бит},ylabel={Потеря},title={$\Delta(b)=T/2^b$}', plots)
-    return figure('memory', body, 'Потеря точности при квантовании', 'Цена квантования относительно точного наблюдения: верхняя и '
+                 r'xlabel={Разрядность $k$, бит},ylabel={Потеря},title={$\Delta(k)=T/2^k$}', plots)
+    return figure('memory', body, 'Потеря точности при квантовании', 'Цена квантования относительно точного наблюдения. Верхняя и '
                   'нижняя оценки потери совпадают. Каждый дополнительный бит уменьшает её вдвое.')
 
 
 def generated_figures():
     return {'phase_diagram': phase_plot(), 'd200_scaling': ring_plot(),
-            'ccg_and_scale': scale_plot(), 'memory_tradeoff': memory_plot()}
+            'scale': scale_plot(), 'memory_tradeoff': memory_plot()}
 
 
 def figure_path(name):
@@ -361,6 +519,7 @@ def bib_keys(source):
     field = re.compile(r'(\w+)\s*=\s*\{')
     pos = 0
     keys = []
+    dois = set()
     source = source.strip()
     while pos < len(source):
         match = header.match(source, pos)
@@ -390,6 +549,16 @@ def bib_keys(source):
                 break
         require({'author', 'title', venues[kind]} <= values.keys() and
                 re.fullmatch(r'\d{4}', values.get('year', '')), 'Incomplete bibliography entry: ' + key)
+        if kind in ('article', 'inproceedings'):
+            require(re.fullmatch(r'\d+--\d+', values.get('pages', '')),
+                    'Missing page range: ' + key)
+        if kind == 'article':
+            require('volume' in values or 'number' in values, 'Missing volume and issue: ' + key)
+        if 'doi' in values:
+            doi = values['doi'].lower()
+            require(re.fullmatch(r'10\.\d{4,9}/\S+', doi) and doi not in dois,
+                    'Invalid or duplicate DOI: ' + key)
+            dois.add(doi)
         keys.append(key)
     return keys
 
@@ -410,8 +579,8 @@ def ablations(chapter, ring, scale):
 
 def verify():
     main = manuscript(HERE / 'main.tex')
-    info, geometry, phase, memory, scaling, ccg = ('figures/fig_' + n for n in FIGURE_ORDER)
-    expected = (INPUTS[0], info, *INPUTS[1:])
+    info, geometry, phase, memory, scaling, supply = ('figures/fig_' + n for n in FIGURE_ORDER)
+    expected = INPUTS
     require(tuple(arguments(main, 'input')) == expected, 'Chapter or figure input list mismatch')
     require(main.count(r'\begin{document}') == main.count(r'\end{document}') == 1 and
             main.rstrip().endswith(r'\end{document}'), 'Invalid document boundary')
@@ -423,7 +592,8 @@ def verify():
     chapters = []
     for name in INPUTS:
         chapter = manuscript(HERE / (name + '.tex'))
-        embedded = {INPUTS[1]: (geometry, phase), INPUTS[2]: (memory,), INPUTS[3]: (scaling, ccg)}.get(name, ())
+        embedded = {INPUTS[0]: (info,), INPUTS[1]: (geometry,), INPUTS[2]: (memory,),
+                    INPUTS[3]: (phase, scaling, supply)}.get(name, ())
         require(tuple(arguments(chapter, 'input')) == embedded and len(arguments(chapter, 'chapter')) == 1,
                 'Invalid chapter structure: ' + name)
         environments(chapter, name)
@@ -444,11 +614,12 @@ def verify():
     sections = re.split(r'\\section\{', chapters[3])[1:]
     conclusion = r'\frontchapter{Заключение}'
     require(len(sections) == 6 and chapters[3].count(conclusion) == 1 and conclusion in sections[-1]
+            and tuple(arguments(sections[1], 'input')) == (phase,)
             and tuple(arguments(sections[2], 'input')) == (scaling,)
-            and tuple(arguments(sections[3], 'input')) == (ccg,), 'Invalid experiment or conclusion structure')
+            and tuple(arguments(sections[3], 'input')) == (supply,), 'Invalid experiment or conclusion structure')
     counts = [russian_words(s) for s in chapters]
     total = sum(counts) + russian_words(body)
-    require(min(counts[:4]) >= 2800 and russian_words(chapters[3].split(conclusion)[0]) >= 3500 and total >= 13500,
+    require(counts[0] >= 3200 and min(counts[1:4]) >= 3500 and russian_words(chapters[3].split(conclusion)[0]) >= 3500 and total >= 13500,
             f'Insufficient Russian prose: {counts}, total {total}')
     text = '\n'.join([main, *chapters, *figures])
     def blocks(src, kind):
@@ -457,54 +628,183 @@ def verify():
         return len(bodies)
     require(blocks(text, 'algorithm') >= 2 and blocks('\n'.join(chapters[1:3]), 'proof') >= 10,
             'Insufficient algorithms or proofs')
-    count, theorems = inventory_parity(text, chapters[-1])
+    base, extra, theorems = inventory_parity(text, chapters[-1])
     bib = manuscript(HERE / 'references.bib')
     keys = bib_keys(bib)
-    require(bib.isascii() and len(keys) >= 42, 'Invalid bibliography inventory')
+    require(len(keys) >= 42 and not re.search(r'[^\x20-\x7E\nА-Яа-яЁё]', bib), 'Invalid bibliography inventory')
     citations = {key.strip() for group in arguments(text, 'cite', True) for key in group.split(',')}
     require(len(citations) >= 40 and set(keys) == citations and len(set(keys)) == len(keys),
             'Undefined, unused or duplicate bibliography key')
+    for command, value in [('figuretotal', len(figures)), ('sourcetotal', len(keys)),
+                           ('tabletotal', len(re.findall(r'\\label\{tab:', text)))]:
+        require('\\newcommand{\\' + command + '}{' + str(value) + '}' in main,
+                'Abstract total mismatch: ' + command)
+    labels = arguments(text, 'label')
+    require(len(labels) == len(set(labels)), 'Duplicate cross-reference target')
+    targets = arguments(text, 'hypertarget')
+    require(len(targets) == len(set(targets)) and
+            set(arguments(text, 'hyperlink')) <= set(targets), 'Invalid internal hyperlink')
+    for cmd in ('ref', 'eqref'):
+        require(set(arguments(body + '\n' + '\n'.join(chapters + figures), cmd)) <= set(labels),
+                'Undefined cross-reference: ' + cmd)
     ring, scale = list(ring_rows()), list(scale_rows())
-    table(chapters[3], 'tabular', 'a4', r'\midrule', a4_rows())
-    table(chapters[3], 'tabular', 'phase-summary', r'\midrule', phase_summary_rows())
-    table(chapters[3], 'longtable', 'ring', r'\endhead', ring)
-    table(chapters[3], 'longtable', 'scale', r'\endhead', scale)
     ablations(chapters[3], ring, scale)
-    print(f'VERIFIED: {theorems} Lean-linked theorems; {count} declarations; {len(keys)} references; '
-          f'{len(figures)} figures; {total} Russian words; '
-          f'4 A4 enclosures; {3*len(ring)} ring certificates; {len(scale)} scale records.')
+    for label, rows in publication_rows():
+        table(chapters[2 if label == 'ccg' else 3], 'tabular', label, r'\midrule', rows)
+    print(f'VERIFIED: {theorems}/{len(FORMAL_TARGETS)} Lean theorem links; '
+          f'{base}+{extra} declarations; '
+          f'{len(keys)} references; {len(figures)} figures; {total} Russian words; '
+          f'4 A4 controls; 238 A4 optima; 8 C&CG iterations; {3*len(ring)} ring certificates; '
+          f'460 schedules; {len(scale)} supply records.')
+
+
+def prepare_gost(work):
+    r"""Use the installed UTF-8 GOST 7.0.5-2008 style under a local name.
+
+    TeX Live 2023 appends the TeX-only command \endinput after the last
+    BibTeX EXECUTE. BibTeX rejects it. Keep the installed package intact.
+    """
+    bst = Path(subprocess.check_output(['kpsewhich', 'ugost2008.bst'], text=True).strip())
+    require(bst.is_file(), 'Missing ugost2008.bst from TeX Live')
+    source = bst.read_bytes()
+    require(b'EXECUTE {end.bib}' in source, 'Unexpected GOST style')
+    cleaned = re.sub(rb'(?m)^\\endinput[ \t]*\r?$', b'', source)
+    (work / 'bsugost.bst').write_bytes(cleaned)
+
+
+def printed_map(extracted, numbers):
+    """Check the PDF text itself, including unbroken identifiers and printed numbers."""
+    source = manuscript(HERE / 'chapters/appendix_lean.tex')
+    body, sep, appendix = extracted.rpartition('Приложение A')
+    require(sep and re.findall(r'Теорема\s+(\d+\.\d+)\s+\(', body) == numbers,
+            'Missing or reordered theorem in the rendered chapters')
+    items = re.findall(r'Теорема\s+(\d+\.\d+)\.\s+(\w+)', appendix)
+    expected = [(n, name.rsplit('.', 1)[1]) for n, name in zip(numbers, FORMAL_TARGETS, strict=True)]
+    require(Counter(items) == Counter(expected), 'Incorrect printed theorem-to-Lean links')
+    identifiers = arguments(source, 'leangroup') + arguments(source, 'leanref')
+    for name in identifiers:
+        require(len(re.findall(r'\b' + re.escape(name) + r'\b', appendix)) == 1,
+                'Missing, broken or duplicated identifier in PDF: ' + name)
+    revisions = re.findall(r'\\texttt\{([0-9a-f]{40})\}', source)
+    require(revisions == re.findall(r'\b[0-9a-f]{40}\b', appendix), 'Proof revisions missing in PDF')
+
+
+def check_label_pages(aux, entries, labels):
+    """A label written before a page break can disagree with its live hyperlink."""
+    source = aux.decode('utf-8')
+    rows = re.findall(r'^\\newlabel\{([^}]+)\}\{\{[^}]*\}\{(\d+)\}.*?\}\{([^{}]+)\}\{\}\}\s*$',
+                      source, re.M)
+    require(len(rows) == source.count(r'\newlabel{') and
+            Counter(key for key, _, _ in rows) == Counter(labels), 'Missing or malformed AUX label')
+    for key, page, dest in rows:
+        require(entries.get(dest) == int(page), 'AUX page differs from PDF target: ' + key)
+    return len(rows)
+
+
+def pdf_links(pdf, pages, numbers, aux):
+    """Confirm the chapter destinations and all external bibliography links offline."""
+    dests = subprocess.check_output(['pdfinfo', '-dests', pdf], text=True)
+    pairs = re.findall(r'^\s*(\d+)\s+\[.*?\]\s+"([^"]+)"\s*$', dests, re.M)
+    entries = {key: int(page) for page, key in pairs}
+    require(len(entries) == len(pairs) and all(1 <= p <= len(pages) for p in entries.values()),
+            'Duplicate or out-of-range PDF destination')
+    paths = [HERE / 'main.tex', *(HERE / (n + '.tex') for n in INPUTS),
+             *(figure_path(n) for n in FIGURE_ORDER)]
+    labels = [key for path in paths for key in arguments(manuscript(path), 'label')]
+    checked = check_label_pages(aux, entries, labels + ['LastPage'])
+    for kind, nums in [('theorem', numbers), ('corollary', ['2.1', '2.2'])]:
+        title = 'Теорема' if kind == 'theorem' else 'Следствие'
+        for num in nums:
+            page = entries.get(kind + '.' + num)
+            require(page and re.search(title + r'\s+' + re.escape(num) + r'\s+\(', pages[page-1]),
+                    'Statement link points to the wrong page: ' + num)
+    bib = manuscript(HERE / 'references.bib')
+    keys = set(bib_keys(bib))
+    citations = re.findall(r'^\\bibcite\{([^}]+)\}\{(\d+)\}', aux.decode('utf-8'), re.M)
+    require({key[5:] for key in entries if key.startswith('cite.')} == keys and
+            Counter(key for key, _ in citations) == Counter(keys) and
+            [int(n) for _, n in citations] == list(range(1, len(keys)+1)),
+            'Missing or unordered bibliography destination')
+    for key, number in citations:
+        page = pages[entries['cite.' + key]-1]
+        require(re.search(r'^\s*\[' + number + r'\]', page, re.M),
+                'Citation target points to wrong page: ' + key)
+    expected = {'https://doi.org/' + d for d in re.findall(r'\bdoi\s*=\s*\{([^}]+)\}', bib)}
+    expected.update(re.findall(r'\\href\{(https://[^}]+)\}', bib))
+    urls = subprocess.check_output(['pdfinfo', '-url', pdf], text=True)
+    require(set(re.findall(r'^\s*\d+\s+\S+\s+(\S+)\s*$', urls, re.M)) == expected,
+            'Missing or unexpected external link in PDF')
+    print(f'LINKS: {len(entries)} destinations, {checked} AUX labels, '
+          f'{len(keys)} citation targets, {len(expected)} unique bibliography URLs.')
+
+
+def check_pdf(pdf, aux):
+    fonts = subprocess.check_output(['pdffonts', pdf])
+    require(len(fonts.splitlines()) > 2 and not re.search(rb'Type\s*3\b', fonts) and
+            all(re.search(rb'\byes\s+(?:yes|no)\s+(?:yes|no)\s+\d+\s+\d+\s*$', row)
+                for row in fonts.splitlines()[2:]), 'Type 3, missing or unembedded font')
+    info = subprocess.check_output(['pdfinfo', pdf])
+    match = re.search(rb'^Pages:\s+(\d+)$', info, re.M)
+    require(match and 60 <= int(match[1]) <= 85 and b'(A4)' in info, 'Invalid A4 extent')
+    count = int(match[1])
+    extracted = subprocess.check_output(['pdftotext', '-layout', pdf, '-']).decode('utf-8')
+    pages = extracted.rstrip('\f').split('\f')
+    require('??' not in extracted and len(pages) == count and all(p.strip() for p in pages),
+            'Unresolved mark, empty page or PDF text extraction failure')
+    require(f'{count} с.' in pages[1] and f'{count} pages' in pages[2],
+            'Abstract page totals differ from physical extent')
+    for i, page in enumerate(pages[1:], start=2):
+        require(page.strip().splitlines()[-1].strip() == str(i), f'Wrong physical page {i}')
+    labels = re.findall(rb'^\\newlabel\{((?:th|an):[^}]+)\}\{\{([^}]*)\}', aux, re.M)
+    theorem_ids = [name.decode() for name, _ in labels]
+    expected = ['th:' + t for t in FORMAL_TARGETS]
+    numbers = [str(ch) + '.' + str(i) for ch, end in [(2, 5), (3, 7), (4, 2)] for i in range(1, end+1)]
+    require(theorem_ids == expected and [num.decode() for _, num in labels] == numbers,
+            'Typeset theorem numbering or link mismatch')
+    printed_map(extracted, numbers)
+    pdf_links(pdf, pages, numbers, aux)
+    corollaries = re.findall(rb'^\\newlabel\{(cor:[^}]+)\}\{\{([^}]*)\}', aux, re.M)
+    require(corollaries == [(key.encode(), f'2.{i}'.encode())
+                            for i, key in enumerate(COROLLARIES, 1)], 'Typeset corollary mismatch')
+    print(f'PDF: {count} A4 pages, {len(fonts.splitlines())-2} embedded fonts, '
+          '0 Type 3, 0 unresolved marks, 0 box or reference warnings.')
+    print('PDF SHA-256', hashlib.sha256(pdf.read_bytes()).hexdigest())
 
 
 def build():
-    engine = shutil.which('pdflatex') or shutil.which('lualatex')
-    if not engine:
-        print('SKIP_PDF_NO_ENGINE')
-        return
-    require(shutil.which('bibtex'), 'Missing BibTeX')
-    # Use a clean workspace: stale aux/bbl files cannot mask missing citations.
-    with TemporaryDirectory(dir=HERE) as tmp:
+    for name in ('pdflatex', 'bibtex', 'kpsewhich', 'pdffonts', 'pdfinfo', 'pdftotext'):
+        require(shutil.which(name), 'Missing required tool: ' + name)
+    # No stale aux/bbl files can mask missing citations or old page totals.
+    with TemporaryDirectory(dir=HERE, prefix='.typeset-') as tmp:
         work = Path(tmp)
         (work / 'chapters').mkdir()
         shutil.copytree(FIGURES, work / 'figures')
         for file in ['main.tex', 'references.bib', *(c + '.tex' for c in INPUTS)]:
             shutil.copyfile(HERE / file, work / file)
-        latex = [engine, '-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', 'main.tex']
-        for args in (latex, ['bibtex', 'main'], latex, latex):
+        prepare_gost(work)
+        latex = ['pdflatex', '-no-shell-escape', '-halt-on-error', '-interaction=nonstopmode', 'main.tex']
+        previous = None
+        for args in (latex, ['bibtex', 'main'], latex, latex, latex, latex):
             run = subprocess.run(args, cwd=work, env={**os.environ, 'SOURCE_DATE_EPOCH': '946684800',
                                  'FORCE_SOURCE_DATE': '1', 'TZ': 'UTC'}, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             if run.returncode:
                 tail = run.stdout.decode('ascii', 'backslashreplace').splitlines()[-12:]
-                raise ValueError(Path(args[0]).name + ' failed:\n' + '\n'.join(tail))
+                raise ValueError(args[0] + ' failed:\n' + '\n'.join(tail))
+            if args == latex:
+                state = tuple((work / ('main.' + ext)).read_bytes()
+                              for ext in ('aux', 'toc', 'lot', 'lof', 'out'))
+                if state == previous:
+                    break
+                previous = state
+        else:
+            raise ValueError('Unstable references, page totals or table of contents')
         log = (work / 'main.log').read_bytes()
-        diagnostics = re.findall(rb'^.*(?:Warning|(?:pdfTeX|LuaTeX) warning|Missing character:|undefined references|Overfull \\[hv]box|Underfull \\[hv]box).*$',
+        diagnostics = re.findall(rb'^.*(?:Warning|pdfTeX warning|Missing character:|undefined references|Overfull \\[hv]box|Underfull \\[hv]box).*$',
                                  log + (work / 'main.blg').read_bytes(), re.M)
         require(not diagnostics, 'Typesetting diagnostics: ' + repr(diagnostics[:10]))
         pdf = work / 'main.pdf'
-        require(b'Type 3' not in subprocess.check_output(['pdffonts', pdf]), 'Type 3 font in PDF')
-        info = subprocess.check_output(['pdfinfo', pdf])
-        pages = re.search(rb'^Pages:\s+(\d+)$', info, re.M)
-        require(pages and 60 <= int(pages[1]) <= 85 and b'(A4)' in info, 'Invalid A4 extent: ' + repr(pages))
+        check_pdf(pdf, (work / 'main.aux').read_bytes())
         pdf.replace(HERE / 'main.pdf')
     print('BUILT: thesis/main.pdf')
 
@@ -515,8 +815,12 @@ if __name__ == '__main__':
     mode.add_argument('--verify', action='store_true', help='check manuscript and evidence')
     mode.add_argument('--build', action='store_true', help='verify and typeset the manuscript')
     mode.add_argument('--figures', action='store_true', help='regenerate CSV-driven figures and verify')
+    mode.add_argument('--statements', action='store_true', help='print the statement map for review')
     options = parser.parse_args()
     try:
+        if options.statements:
+            print(statement_map(), end='')
+            sys.exit(0)
         if options.figures:
             for name, source in generated_figures().items():
                 path = figure_path(name)
