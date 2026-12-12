@@ -2,6 +2,7 @@
 from collections import Counter
 import csv
 from fractions import Fraction
+from itertools import combinations
 import json
 from pathlib import Path
 import re
@@ -135,7 +136,8 @@ def test_experimental_depth_and_sections():
         counts.append(len(re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose)))
     assert counts[4] >= 3500 and min(counts[1:5]) >= 2800 and sum(counts) >= 13500, counts
     sections = re.split(r'\\section\{', parts[4])[1:]
-    assert len(sections) == 5 and r'\frontchapter{Заключение}' in sections[-1]
+    assert len(sections) == 6 and r'\frontchapter{Заключение}' in sections[-1]
+    assert parts[4].count(r'\frontchapter{Заключение}') == 1
     assert 'figures/fig_d200_scaling' in sections[2] and 'figures/fig_ccg_and_scale' in sections[3]
     assert parts[-1].count(r'\begin{longtable}') >= 2
     assert sum(s.count(r'\begin{proof}') for s in parts[2:4]) >= 10
@@ -237,14 +239,30 @@ def test_all_published_ring_costs():
             costs[key] = (int(v), int(v))
     records = json.loads((ROOT / 'research/FRONTIER_D200_CERTIFICATES.json').read_text())['records']
     assert len(records) == 4 * 3 * 3 * 3 and len(costs) == 5 * 3 * 3 * 3
-    # Replay the additional dimension, which is not part of the archived CSV.
-    import runpy
-    bench = runpy.run_path(str(ROOT / 'domains/ogu_aro/program_b/frontier_benchmark_d200.py'))
-    for b in (1, 2, 3):
-        for schedule, dates in bench['schedules'](150, 8, b).items():
-            for method in bench['METHODS']:
-                witness = bench['certificate'](150, 8, dates, method)
-                assert costs[150, b, schedule, dates, method] == (witness['L'], witness['U'])
+    # Independent of the segment DP: enumerate every admissible subset and sum
+    # the forced reserves on the aligned pulse (two sites) or the zero path.
+    def totals(d, dates):
+        m0 = adr = lifted = 0
+        for t in range(1, 9):
+            s = max((u for u in dates if u <= t), default=0)
+            h = t - s
+            m0 += 2 * d * t
+            adr += d * (t + max(0, h - s))
+            lifted += 2 * (t + max(0, h - s)) + (d-2) * 2 * h
+        return m0, adr, lifted
+
+    for d in (20, 50, 100, 150, 200):
+        def rank(ds):
+            return totals(d, ds)[2], ds
+
+        greedy = ()
+        for b in (1, 2, 3):
+            choices = list(combinations(range(1, 9), b))
+            greedy = min((ds for ds in choices if set(greedy) <= set(ds)), key=rank)
+            for schedule, dates in [('optimal', min(choices, key=rank)), ('greedy', greedy),
+                                    ('uniform', tuple(i*9//(b+1) for i in range(1, b+1)))]:
+                for method, v in zip(('M0', 'ADR', 'P7_lifted'), totals(d, dates)):
+                    assert costs[d, b, schedule, dates, method] == (v, v)
     for r in records:
         assert costs[r['d'], r['budget'], r['schedule'], tuple(r['dates']), r['method']] == (r['L'], r['U'])
 
@@ -256,6 +274,17 @@ def manuscript_copy(tmp_path):
     for name in ('verification', 'research', 'papers', 'domains'):
         (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
     return target
+
+
+@pytest.mark.parametrize('stem', CHAPTERS[:4])
+def test_depth_gate_counts_prose_not_comments(manuscript_copy, stem):
+    chapter = manuscript_copy / 'chapters' / (stem + '.tex')
+    # Preserve every TeX structure, title and link while removing prose tokens.
+    src = re.sub(r'(?m)^[А-ЯЁ][^\n]*', lambda m: re.sub(r'[А-Яа-яЁё]+', 'x', m[0]),
+                 chapter.read_text())
+    chapter.write_text(src + '\n% ' + 'слово ' * 4000)
+    result = verify(manuscript_copy)
+    assert result.returncode == 1 and 'Insufficient Russian prose' in result.stderr
 
 
 @pytest.mark.parametrize(('file', 'fragment'), [
@@ -305,6 +334,12 @@ def test_literal_printed_braces_are_not_empty_groups(manuscript_copy):
     ('chapters/ch1_survey.tex', r'\\cite(?:\[[^]]*\])?\{[^}]+\}', r'\\cite{undefined}'),
     ('chapters/ch4_experiments.tex', r' & 1440 & 840 & 660 ', ' & 1440 & 840 & 661 '),
     ('chapters/ch4_experiments.tex', '2.905827967435', '2.905827967439'),
+    ('chapters/ch4_experiments.tex', r'\\frontchapter\{Заключение\}', 'Заключение'),
+    ('chapters/ch4_experiments.tex', '1.115087641305', '1.115087641306'),
+    ('chapters/ch4_experiments.tex', r'585894900', '585894901'),
+    ('chapters/ch4_experiments.tex', r'693/13', '694/13'),
+    ('chapters/ch4_experiments.tex', r' & 281.139 &', ' & 281.140 &'),
+    ('chapters/ch3_adaptivity_lifting.tex', r'\\begin\{algorithm\}[\s\S]+?\\end\{algorithm\}', ''),
     ('references.bib', r'\Z', '\n% Run-02'),
     ('references.bib', r'year = \{2002\}', r'year = 2002}'),
 ])

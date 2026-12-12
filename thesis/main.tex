@@ -27,6 +27,15 @@
 \newenvironment{algpseudocode}{\algorithmic[1]}{\endalgorithmic}
 \algrenewcommand\algorithmicrequire{\textbf{Вход:}}
 \algrenewcommand\algorithmicensure{\textbf{Выход:}}
+\usepackage{ragged2e,array}
+\let\thesisproof\proof
+\let\endthesisproof\endproof
+\RenewDocumentEnvironment{proof}{O{\proofname}}{\thesisproof[#1]\rightskip=0pt plus 1.5em}{\endthesisproof}
+% Narrow prose columns should not stretch the gaps between Russian words.
+\makeatletter
+\AddToHook{env/longtable/begin}{\let\thesis@restore\@arrayparboxrestore
+  \def\@arrayparboxrestore{\thesis@restore\RaggedRight\spaceskip=.2em plus .1em minus .08em\arraybackslash}}
+\makeatother
 \usepackage[unicode,hidelinks]{hyperref}
 \linespread{1.24}
 \setlength{\parindent}{1.25cm}
@@ -48,10 +57,12 @@
 \newtheorem{remark}[theorem]{Замечание}
 \addto\captionsrussian{\renewcommand{\proofname}{Доказательство}}
 \newcommand{\theoremnumber}[1]{\noindent\textbf{Теорема~\ref{th:#1}.}~}
-\newcommand{\leanref}[1]{\noindent{\small\nolinkurl{#1}}\par}
+\newcommand{\leanref}[1]{{\footnotesize\nolinkurl{#1}}}
 \newcommand{\optimal}{оптимальное}
 \newcommand{\uniform}{равномерное}
 \newcommand{\greedy}{жадное}
+\newcommand{\saving}[3]{$\frac{#1-#2}{#1}=(#3)\%$}
+\newcommand{\costdifference}[3]{$#1-#2=#3$}
 \newcommand{\printed}{Печатные}
 \newcommand{\recovered}{Восстановленные}
 \newcommand{\frontchapter}[1]{\chapter*{#1}\phantomsection\addcontentsline{toc}{chapter}{#1}}
@@ -112,7 +123,7 @@
 \textbf{Теоретическая и практическая значимость.} Условия на информацию позволяют установить, какая часть робастной программы отвечает за эквивалентность, а какая является приближением. В прикладном расчёте это даёт способ различать строгое преимущество расписания и недостаточную точность решателя: для первого нужны непересекающиеся оценки при одних исходных коэффициентах. Работа состоит из введения, четырёх глав, заключения, списка литературы и приложения. Обзор и постановка задачи предшествуют доказательству эквивалентности; затем рассматриваются ограничения стратегии и, отдельно, проверка стоимости на конечных и непрерывных множествах возмущений.
 
 \frontchapter{Основные обозначения}
-\begin{tabular}{@{}p{.31\linewidth}p{.64\linewidth}@{}}
+\noindent\begin{tabular}{@{}p{.31\linewidth}p{.64\linewidth}@{}}
 \toprule Обозначение & Смысл \\ \midrule
 $X=\mathbb R^n$, $x_t$, $N$ & Пространство состояний, состояние и горизонт. \\
 $U$, $W$, $\Omega$ & Множество действий, множество возмущений одного шага и множество допустимых путей. \\
@@ -128,15 +139,9 @@ $V$, $[L,U]$ & Оптимальное значение и удостоверяю
 \input{chapters/ch2_bridge_formal}
 \input{chapters/ch3_adaptivity_lifting}
 \input{chapters/ch4_experiments}
-\input{figures/fig_d200_scaling}
-\input{figures/fig_ccg_and_scale}
-\frontchapter{Заключение}
-Равенство эпиграфов получается не из общего вида линейных ограничений, а из совпадения наблюдаемых величин и момента принятия решения. Опорная функция устраняет лишь неопределённость, ещё не раскрытую к этому моменту. Вершинные действия восстанавливают измеримую стратегию, но в общем случае не задают одного аффинного закона. Поэтому конечность линейной программы нельзя использовать как критерий точности аффинной обратной связи.
-
-При выборе измерений важен вопрос, разрешено ли менять само расписание. В импульсной модели предварительная фиксация дат оставляет необследованное окно; в кольцевой задаче даты фиксируются в обоих сравниваемых классах, а экономия объясняется формой функции резервирования. Для плоской терминальной системы разрыв между двумя моментами замыкания устойчив к двум рассмотренным вариантам записи коэффициентов; смешивать эти варианты при оценке выигрыша нельзя. Открытой остаётся характеризация минимального достаточного набора признаков для заданной точности вне исследованных геометрических подклассов.
 \cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{Список литературы}
 \renewcommand{\bibname}{Список литературы}
-\bibliographystyle{unsrt}
+\bibliographystyle{ieeetr}
 \bibliography{references}
 \appendix
 \input{chapters/appendix_lean}

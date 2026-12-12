@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -143,7 +144,16 @@ def ring_rows():
     methods = ('M0', 'ADR', 'P7_lifted')
     grid = list(product((20, 50, 100, 200), (1, 2, 3), ('optimal', 'uniform', 'greedy')))
     require(set(values) == {(*g, m) for g in grid for m in methods}, 'Incomplete ring grid')
-    for g in grid:
+    # The archive has four dimensions. Certify the intermediate point with the
+    # same deterministic stage witnesses; never interpolate or amend the CSV.
+    bench = runpy.run_path(str(ROOT / 'domains/ogu_aro/program_b/frontier_benchmark_d200.py'))
+    for b in (1, 2, 3):
+        for schedule, dates in bench['schedules'](150, 8, b).items():
+            for method in methods:
+                cert = bench['certificate'](150, 8, dates, method)
+                require(cert['L'] == cert['U'], 'Open supplemental ring certificate')
+                values[150, b, schedule, method] = (dates, cert['L'])
+    for g in product((20, 50, 100, 150, 200), (1, 2, 3), ('optimal', 'uniform', 'greedy')):
         records = [values[*g, m] for m in methods]
         dates = records[0][0]
         require(all(ts == dates for ts, _ in records), 'Incomparable ring schedules')
@@ -165,8 +175,35 @@ def a4_rows():
         yield (names[c['case'].removesuffix(f'-r{r}')], r, lo, hi, (high - low) * 10**12)
 
 
-def table(text, env, marker, rows):
-    blocks = re.findall(r'\\begin\{' + env + r'\}(.*?)\\end\{' + env + r'\}', text, re.S)
+def scale_rows():
+    rows = csv_rows(DATA / 'ASTRA_S1_SCALE.csv')
+    grid = product((20, 40, 80, 120, 160, 200), (10, 20, 30), ('static', 'lag_adr', 'adr', 'lifted_adr'))
+    require([(int(r['d']), int(r['T']), r['policy']) for r in rows] == list(grid), 'Incomplete scale grid')
+    for r in rows:
+        require(Fraction(r['L']) == Fraction(r['U']), 'Open scale certificate')
+        times = [Decimal(r[k]) * 1000 for k in ('linprog_s', 'build_solve_s')]
+        require(0 <= times[0] <= times[1], 'Invalid scale timing')
+        yield (r['d'], r['T'], r['policy'].replace('_', r'\_'), *(r[k] for k in
+               ('LP_vars', 'LP_rows', 'LP_nnz', 'nit')), *(f'{t:.3f}' for t in times), r['L'])
+
+
+def phase_summary_rows():
+    rows = [r for r in csv_rows(DOSSIERS / 'tier1-ogu-aro-bridge/phase_map.csv') if r['instance'] == 'a4_printed']
+    for a, b in ((1, 1), (2, 66), (67, 67), (68, 103), (104, 119)):
+        group = [r for r in rows if a <= int(r['r']) <= b]
+        exact = [r for r in group if r['method'] == 'Exact ARO']
+        adr = [r for r in group if r['method'] == 'ADR']
+        values = (min(-Fraction(r['U']) for r in exact), max(-Fraction(r['L']) for r in exact),
+                  max(Fraction(r['residual']) for r in adr))
+        yield (str(a) if a == b else f'{a}--{b}', *(f'{Decimal(decimal(v)):.12f}' for v in values))
+
+
+def table(text, env, label, marker, rows):
+    outer = 'table' if env == 'tabular' else env
+    blocks = re.findall(r'\\begin\{' + outer + r'\}(.*?)\\end\{' + outer + r'\}', text, re.S)
+    blocks = [block for block in blocks if rf'\label{{tab:{label}}}' in block]
+    if env != outer and len(blocks) == 1:
+        blocks = re.findall(r'\\begin\{tabular\}(.*?)\\end\{tabular\}', blocks[0], re.S)
     require(len(blocks) == 1 and blocks[0].count(marker) == 1, 'Missing or duplicate table')
     body = blocks[0].split(marker)[1].strip()
     expected = [' & '.join(map(str, row)) + r' \\' for row in rows] + [r'\bottomrule']
@@ -311,14 +348,9 @@ def count_figures():
     return len(list(FIGURES.glob('fig_*.tex')))
 
 
-def count_chapter_words():
-    # Prose tokens (Latin/Cyrillic words); omit displayed/table math and the registry appendix.
-    total = 0
-    for name in INPUTS[:-1]:
-        source = manuscript(HERE / (name + '.tex'))
-        source = re.sub(r'\\begin\{(longtable|tabular)\}.*?\\end\{\1\}|\$[^$]*\$|\\\[.*?\\\]', ' ', source, flags=re.S)
-        total += len(re.findall(r'[^\W\d_]+', artifact_text(source)))
-    return total
+def russian_words(source):
+    prose = re.sub(r'\\begin\{(longtable|tabular)\}.*?\\end\{\1\}|\$[^$]*\$|\\\[.*?\\\]', ' ', source, flags=re.S)
+    return len(re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose))
 
 
 def bib_keys(source):
@@ -362,14 +394,24 @@ def bib_keys(source):
     return keys
 
 
-def count_bib_entries():
-    return len(bib_keys(manuscript(HERE / 'references.bib')))
+def ablations(chapter, ring, scale):
+    # The prose compares optimal two-purchase schedules and the largest supply instance.
+    opt = {d: (m, a, p) for d, b, s, _, m, a, p in ring if b == 2 and s == r'\optimal'}
+    m, a, p = opt[200]
+    pairs = [(m, a), (a, p), (m, p), opt[20][1:]]
+    last = {r[2]: int(r[-1]) for r in scale if r[:2] == ('200', '30')}
+    drops = [(last[r'lag\_adr'], last['adr']), (last['adr'], last[r'lifted\_adr'])]
+    for cmd, expected, relative in [('saving', pairs, True), ('costdifference', drops, False)]:
+        matches = re.findall(r'\\' + cmd + r'\{(\d+)\}\{(\d+)\}\{([\d/]+)\}', chapter)
+        require([(int(x), int(y)) for x, y, _ in matches] == expected and all(
+                Fraction(v) == (Fraction(100*(x-y), x) if relative else x-y)
+                for (x, y), (_, _, v) in zip(expected, matches)), 'Incorrect published ablation: ' + cmd)
 
 
 def verify():
     main = manuscript(HERE / 'main.tex')
     info, geometry, phase, memory, scaling, ccg = ('figures/fig_' + n for n in FIGURE_ORDER)
-    expected = (INPUTS[0], info, *INPUTS[1:4], scaling, ccg, INPUTS[-1])
+    expected = (INPUTS[0], info, *INPUTS[1:])
     require(tuple(arguments(main, 'input')) == expected, 'Chapter or figure input list mismatch')
     require(main.count(r'\begin{document}') == main.count(r'\end{document}') == 1 and
             main.rstrip().endswith(r'\end{document}'), 'Invalid document boundary')
@@ -381,7 +423,7 @@ def verify():
     chapters = []
     for name in INPUTS:
         chapter = manuscript(HERE / (name + '.tex'))
-        embedded = {INPUTS[1]: (geometry, phase), INPUTS[2]: (memory,)}.get(name, ())
+        embedded = {INPUTS[1]: (geometry, phase), INPUTS[2]: (memory,), INPUTS[3]: (scaling, ccg)}.get(name, ())
         require(tuple(arguments(chapter, 'input')) == embedded and len(arguments(chapter, 'chapter')) == 1,
                 'Invalid chapter structure: ' + name)
         environments(chapter, name)
@@ -399,19 +441,38 @@ def verify():
         if name in generated:
             require(read(path) == generated[name], 'Stale generated figure: ' + name)
         figures.append(src)
+    sections = re.split(r'\\section\{', chapters[3])[1:]
+    conclusion = r'\frontchapter{Заключение}'
+    require(len(sections) == 6 and chapters[3].count(conclusion) == 1 and conclusion in sections[-1]
+            and tuple(arguments(sections[2], 'input')) == (scaling,)
+            and tuple(arguments(sections[3], 'input')) == (ccg,), 'Invalid experiment or conclusion structure')
+    counts = [russian_words(s) for s in chapters]
+    total = sum(counts) + russian_words(body)
+    require(min(counts[:4]) >= 2800 and russian_words(chapters[3].split(conclusion)[0]) >= 3500 and total >= 13500,
+            f'Insufficient Russian prose: {counts}, total {total}')
     text = '\n'.join([main, *chapters, *figures])
+    def blocks(src, kind):
+        bodies = re.findall(r'\\begin\{' + kind + r'\}(.*?)\\end\{' + kind + r'\}', src, re.S)
+        require(all(artifact_text(b).strip() for b in bodies), 'Empty ' + kind)
+        return len(bodies)
+    require(blocks(text, 'algorithm') >= 2 and blocks('\n'.join(chapters[1:3]), 'proof') >= 10,
+            'Insufficient algorithms or proofs')
     count, theorems = inventory_parity(text, chapters[-1])
     bib = manuscript(HERE / 'references.bib')
     keys = bib_keys(bib)
     require(bib.isascii() and len(keys) >= 42, 'Invalid bibliography inventory')
     citations = {key.strip() for group in arguments(text, 'cite', True) for key in group.split(',')}
-    require(citations and set(keys) == citations and len(set(keys)) == len(keys),
+    require(len(citations) >= 40 and set(keys) == citations and len(set(keys)) == len(keys),
             'Undefined, unused or duplicate bibliography key')
-    table(chapters[3], 'tabular', r'\midrule', a4_rows())
-    table(chapters[3], 'longtable', r'\endhead', ring_rows())
-    print(f'VERIFIED: {theorems} Lean-linked theorems; {count} declarations; {count_bib_entries()} references; '
-          f'{count_figures()} figures; {count_chapter_words()} chapter words; '
-          '4 A4 enclosures; 108 ring certificates.')
+    ring, scale = list(ring_rows()), list(scale_rows())
+    table(chapters[3], 'tabular', 'a4', r'\midrule', a4_rows())
+    table(chapters[3], 'tabular', 'phase-summary', r'\midrule', phase_summary_rows())
+    table(chapters[3], 'longtable', 'ring', r'\endhead', ring)
+    table(chapters[3], 'longtable', 'scale', r'\endhead', scale)
+    ablations(chapters[3], ring, scale)
+    print(f'VERIFIED: {theorems} Lean-linked theorems; {count} declarations; {len(keys)} references; '
+          f'{len(figures)} figures; {total} Russian words; '
+          f'4 A4 enclosures; {3*len(ring)} ring certificates; {len(scale)} scale records.')
 
 
 def build():
@@ -436,16 +497,15 @@ def build():
                 tail = run.stdout.decode('ascii', 'backslashreplace').splitlines()[-12:]
                 raise ValueError(Path(args[0]).name + ' failed:\n' + '\n'.join(tail))
         log = (work / 'main.log').read_bytes()
-        require(not re.search(rb'undefined references|Citation .* undefined|Missing character:', log),
-                'Unresolved references or missing glyphs in PDF')
-        # The BSU journal uses an issue number without a volume (a3).
-        warnings = re.findall(rb'^Warning--.*$', (work / 'main.blg').read_bytes(), re.M)
-        require(all(w == b"Warning--there's a number but no volume in a3" for w in warnings),
-                'Unexpected BibTeX warning')
-        if shutil.which('pdffonts'):
-            require(b'Type 3' not in subprocess.check_output(['pdffonts', str(work / 'main.pdf')]),
-                    'Type 3 font in PDF')
-        (work / 'main.pdf').replace(HERE / 'main.pdf')
+        diagnostics = re.findall(rb'^.*(?:Warning|(?:pdfTeX|LuaTeX) warning|Missing character:|undefined references|Overfull \\[hv]box|Underfull \\[hv]box).*$',
+                                 log + (work / 'main.blg').read_bytes(), re.M)
+        require(not diagnostics, 'Typesetting diagnostics: ' + repr(diagnostics[:10]))
+        pdf = work / 'main.pdf'
+        require(b'Type 3' not in subprocess.check_output(['pdffonts', pdf]), 'Type 3 font in PDF')
+        info = subprocess.check_output(['pdfinfo', pdf])
+        pages = re.search(rb'^Pages:\s+(\d+)$', info, re.M)
+        require(pages and 60 <= int(pages[1]) <= 85 and b'(A4)' in info, 'Invalid A4 extent: ' + repr(pages))
+        pdf.replace(HERE / 'main.pdf')
     print('BUILT: thesis/main.pdf')
 
 
