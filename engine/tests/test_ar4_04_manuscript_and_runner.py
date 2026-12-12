@@ -77,15 +77,24 @@ def test_journal_depth():
     assert len(re.findall(r"\b[A-Za-z]+(?:[-'][A-Za-z]+)*\b", prose)) >= 7000
     cited = {k.strip() for group in re.findall(r'\\cite(?:\[[^]]*\])?\{([^}]+)\}', tex) for k in group.split(',')}
     entries = (PAPER / 'references.bib').read_text()
-    assert len(cited) >= 35 and cited <= set(re.findall(r'@\w+\{([^,]+),', entries))
-    assert tex.count(r'\begin{proof}') == tex.count(r'\end{proof}') >= 8
+    # Match identities, not just plausible-looking keys. Fields can contain nested braces.
+    def identities(bib):
+        return {part.split('{', 1)[1].split(',', 1)[0]: tuple(
+            re.search(r'\b'+field+r'\s*=\s*\{(.*?)\}(?=\s*[,\n])', part, re.S)[1]
+            for field in ('author', 'title', 'year')) for part in re.split(r'(?m)^@', bib)[1:]}
+    local, canonical = identities(entries), identities((ROOT / 'thesis/references.bib').read_text())
+    assert len(cited) >= 35 and cited <= local.keys() & canonical.keys()
+    assert all(local[k] == canonical[k] for k in cited)
+    proofs = re.findall(r'\\begin\{proof\}(.*?)\\end\{proof\}', tex, re.S)
+    assert sum(len(p.split()) >= 40 for p in proofs) >= 8
     assert tex.count(r'\begin{algorithm}') == tex.count(r'\begin{algorithmic}') >= 2
     figures = re.findall(r'\\begin\{figure\}.*?\\end\{figure\}', tex, re.S)
     plots = {p for fig in figures for p in re.findall(r'\\input\{(figures/[\w-]+\.tex)\}', fig)}
+    assert sum(bool(re.search(r'\\input\{figures/', fig)) for fig in figures) >= 5
     assert len(plots) >= 5
     for p in plots:
         src = (PAPER / p).read_text()
-        assert r'\begin{tikzpicture}' in src and r'\addplot' in src
+        assert r'\begin{tikzpicture}' in src and r'\addplot' in src and r'\includegraphics' not in src
     assert r'\includegraphics' not in tex
 
 
@@ -101,7 +110,8 @@ def test_journal_pdf(tmp_path):
         result = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout[-3000:]
     log = (tmp_path / 'main.log').read_text()
-    assert not re.search(r'undefined|multiply defined|Rerun to get', log, re.I)
+    assert not re.search(r'undefined|multiply defined|Rerun to get|Overfull', log, re.I)
+    assert 'Warning--' not in (tmp_path / 'main.blg').read_text()
     pdf = tmp_path / 'main.pdf'
     assert 'Type 3' not in subprocess.check_output(['pdffonts', pdf], text=True)
     info = subprocess.check_output(['pdfinfo', pdf], text=True)

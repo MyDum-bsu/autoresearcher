@@ -1,0 +1,11 @@
+\begin{tikzpicture}\begin{axis}[width=.91\linewidth,height=4.7cm,
+axis lines*=left,ymajorgrids,grid style={black!12},legend columns=2,
+legend style={draw=none,font=\scriptsize,at={(.5,1.02)},anchor=south},
+xlabel={Horizon},ylabel={Worst cost},]
+\addplot[thick,black,mark=o] coordinates {(3,0.027777777777777776) (4,0.046875) (5,0.06) (6,0.06944444444444445) (8,0.08203125) (10,0.09)};
+\addlegendentry{Best pair}
+\addplot[thick,blue!65!black,mark=triangle] coordinates {(3,1.0) (4,1.015625) (5,1.04) (6,1.0555555555555556) (8,1.0703125) (10,1.0625)};
+\addlegendentry{Even}
+\addplot[thick,teal!80!black,mark=square] coordinates {(3,1.0) (4,1.0) (5,1.01) (6,1.0208333333333333) (8,1.0390625) (10,1.0525)};
+\addlegendentry{Greedy}
+\end{axis}\end{tikzpicture}

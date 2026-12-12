@@ -1,0 +1,13 @@
+\begin{tikzpicture}\begin{axis}[width=.91\linewidth,height=4.7cm,
+axis lines*=left,ymajorgrids,grid style={black!12},legend columns=2,
+legend style={draw=none,font=\scriptsize,at={(.5,1.02)},anchor=south},
+xlabel={Retained bits},ylabel={Excess cost},ymode=log,log basis y=2,xtick={0,2,4,6,8}]
+\addplot[thick,black,mark=o] coordinates {(0,1.0) (1,0.5) (2,0.25) (3,0.125) (4,0.0625) (5,0.03125) (6,0.015625) (7,0.0078125) (8,0.00390625)};
+\addlegendentry{$T=1$}
+\addplot[thick,blue!65!black,mark=triangle] coordinates {(0,3.0) (1,1.5) (2,0.75) (3,0.375) (4,0.1875) (5,0.09375) (6,0.046875) (7,0.0234375) (8,0.01171875)};
+\addlegendentry{$T=3$}
+\addplot[thick,teal!80!black,mark=square] coordinates {(0,5.0) (1,2.5) (2,1.25) (3,0.625) (4,0.3125) (5,0.15625) (6,0.078125) (7,0.0390625) (8,0.01953125)};
+\addlegendentry{$T=5$}
+\addplot[thick,brown,mark=diamond] coordinates {(0,10.0) (1,5.0) (2,2.5) (3,1.25) (4,0.625) (5,0.3125) (6,0.15625) (7,0.078125) (8,0.0390625)};
+\addlegendentry{$T=10$}
+\end{axis}\end{tikzpicture}
