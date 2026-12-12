@@ -27,6 +27,11 @@ KEYS = {
     "OPR14.Encoding.fixed_budget",
     "OPR14.Encoding.integer_reduction",
     "OPR14.Encoding.Code.correct",
+    "OPR14.Encoding.joint",
+    "OPR14.exact_and_approximate",
+    "OPR14.Gap.Family.game",
+    "OPR14.Gap.no_instance",
+    "OPR14.Gap.yes_instance",
     "OPR14.Scan.game_exact",
     "OPR14.Buckets.observation_policy",
     "OPR14.Buckets.game_iff_price",
@@ -149,6 +154,77 @@ def package_paths():
     raise FileNotFoundError("Set ARO_LEAN_LAKE_DIR to a hydrated, pinned .lake directory")
 
 
+def challenge_proofs(modules, env):
+    """Run each altered theorem in memory. Require failure at the intended proof step."""
+    edits = [
+        (
+            "H",
+            "Flat",
+            "integer_reduction",
+            "S.card + T.card = p ∧",
+            "S.card + T.card = p + 1 ∧",
+            "change _ ↔ Single I",
+            "is not definitionally equal to target",
+            "#S + #T = p + 1",
+        ),
+        (
+            "P",
+            "Exact",
+            "game_exact",
+            "Game us g A ∧",
+            "Game us g (A-1) ∧",
+            "game_of_achieve good",
+            "Application type mismatch",
+            "Achieves us g (best p - 1)",
+        ),
+        (
+            "A",
+            "Game",
+            "game_approximation",
+            "A ≤ (1+ε)*B",
+            "A ≤ (1-ε)*B",
+            "ratio B (achieve_of_game hg h)",
+            "Type mismatch",
+            "A ≤ (1 - ε) * B",
+        ),
+    ]
+    outcomes = {}
+    for key, module, theorem, old, new, step, kind, goal in edits:
+        print("Checking negative control", key, flush=True)
+        source = modules["OPR14." + module].read_text()
+        start = source.index("theorem " + theorem + " ")
+        end = source.index(":= by", start)
+        require(source[start:end].count(old) == 1, f"Changed statement of {theorem}")
+        changed = source[:start] + source[start:end].replace(old, new) + source[end:]
+        result = subprocess.run(
+            [ELAN / "lean", "-j2", "--json", "--stdin"],
+            text=True,
+            input=changed,
+            capture_output=True,
+            env=env,
+            cwd=HERE,
+        )
+        require(result.returncode == 1 and not result.stderr, f"{key} control: {result.stderr}")
+        diagnostic = json.loads(result.stdout)
+        line = diagnostic["pos"]["line"]
+        require(
+            diagnostic["severity"] == "error"
+            and step in changed.splitlines()[line - 1]
+            and kind in diagnostic["data"]
+            and goal in diagnostic["data"],
+            f"{key} control failed for a different reason: {diagnostic}",
+        )
+        outcomes[key] = {
+            "theorem": theorem,
+            "change": [old, new],
+            "rejected_goal": goal,
+            "proof_line": line,
+            "diagnostic": kind,
+            "mutant_sha256": sha(changed.encode()),
+        }
+    return outcomes
+
+
 def check_kernel(modules, order):
     require((HERE / "lean-toolchain").read_text().strip() == TOOLCHAIN, "Changed toolchain")
     libraries, revisions = package_paths()
@@ -174,7 +250,8 @@ def check_kernel(modules, order):
             sorted(replay.splitlines()) == sorted(f"replaying {m}" for m in order),
             f"Unexpected kernel replay output\n{replay}",
         )
-    return version, revisions, log
+        controls = challenge_proofs(modules, env)
+    return version, revisions, log, controls
 
 
 def main():
@@ -192,7 +269,7 @@ def main():
     require(INVENTORY.read_text() == contents, "Inventory is stale or incomplete")
     files = [*modules.values(), INVENTORY, HERE / "lean-toolchain", Path(__file__).resolve()]
     hashes = {str(p.relative_to(HERE)): sha(p.read_bytes()) for p in files}
-    version, revisions, log = check_kernel(modules, order)
+    version, revisions, log, controls = check_kernel(modules, order)
     found = check_output(log, names)
     require(
         hashes == {str(p.relative_to(HERE)): sha(p.read_bytes()) for p in files},
@@ -208,6 +285,7 @@ def main():
         "leanchecker_modules": list(order),
         "theorem_count": len(found),
         "axioms_used": sorted(set().union(*map(set, found.values()))),
+        "rejected_mutations": controls,
         "scope": "local Lean rebuild, per-module kernel replay and axiom inventory",
     }
     receipts = {"lean.json": json.dumps(record, indent=2, sort_keys=True) + "\n", "axioms.txt": log}

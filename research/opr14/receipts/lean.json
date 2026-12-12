@@ -14,6 +14,7 @@
     "OPR14.Anchors",
     "OPR14.Cells",
     "OPR14.Scheme",
+    "OPR14.Gap",
     "OPR14.Projection",
     "OPR14.Scan",
     "OPR14.Vectors",
@@ -26,6 +27,7 @@
     "OPR14.Saddle",
     "OPR14.Triples",
     "OPR14.Decisions",
+    "OPR14.CRT",
     "OPR14.Labels",
     "OPR14.Game",
     "OPR14.Options",
@@ -33,7 +35,11 @@
     "OPR14.Intervals",
     "OPR14.Hardness",
     "OPR14.Exact",
-    "OPR14.Flat"
+    "OPR14.Flat",
+    "OPR14.Family",
+    "OPR14.Relabel",
+    "OPR14.Separation",
+    "OPR14.Joint"
   ],
   "manifest_sha256": "5e831d550a5b00a6925e60bff564c68858a811f8a4adb7d958f462950fe240f4",
   "packages": {
@@ -47,23 +53,62 @@
     "plausible": "e50948299c4dc4a4c21b1c34b6a6a4fddc19f912",
     "proofwidgets": "4c70ac059693669e5756e32a7a94b57ee1e99dc5"
   },
-  "print_axioms_sha256": "3319e5865954cbf0b99ebeb0d0a5b6e08290cb4fca7d352e23a03482535df914",
+  "print_axioms_sha256": "350a04bfa728339c1f89b3d7013dffd14d9c918d70d2ead97b67338dfc7cfaae",
+  "rejected_mutations": {
+    "A": {
+      "change": [
+        "A \u2264 (1+\u03b5)*B",
+        "A \u2264 (1-\u03b5)*B"
+      ],
+      "diagnostic": "Type mismatch",
+      "mutant_sha256": "f6149acb0ad2f0bba3d4241a73269667bfe9fa1e11e4794b73a937a95665cb34",
+      "proof_line": 138,
+      "rejected_goal": "A \u2264 (1 - \u03b5) * B",
+      "theorem": "game_approximation"
+    },
+    "H": {
+      "change": [
+        "S.card + T.card = p \u2227",
+        "S.card + T.card = p + 1 \u2227"
+      ],
+      "diagnostic": "is not definitionally equal to target",
+      "mutant_sha256": "03cef5b6c15db7352dfc60b65446f347a636ab708353e8f862918601da3f0656",
+      "proof_line": 130,
+      "rejected_goal": "#S + #T = p + 1",
+      "theorem": "integer_reduction"
+    },
+    "P": {
+      "change": [
+        "Game us g A \u2227",
+        "Game us g (A-1) \u2227"
+      ],
+      "diagnostic": "Application type mismatch",
+      "mutant_sha256": "fc5e23beeee60ff0460e79187da43a42e9281056e8ec4417a1a24064326f4bdb",
+      "proof_line": 49,
+      "rejected_goal": "Achieves us g (best p - 1)",
+      "theorem": "game_exact"
+    }
+  },
   "scope": "local Lean rebuild, per-module kernel replay and axiom inventory",
   "source_sha256": {
-    "Inventory.lean": "971955a5c7e29d396171eb8902996f4864409227790753753586874854a85b2e",
-    "OPR14/Anchors.lean": "d78ac5987bd3e5ab7ef9363c1d3994f343b7ab462563596f0b1670fce60da8b2",
+    "Inventory.lean": "cdbc3508f8a24e9fa4f06b674ab995f1c942c4540e1567e4b99e86d384b6fc10",
+    "OPR14/Anchors.lean": "8945019d9eb2b3c2d4883e02e9d3fadca0bfe1a900a5c5f5ce0b895282db872b",
     "OPR14/Approximation.lean": "8e397a3935bb484006d26e5d568fa9e40cf4f17a25310c4ca1e86cc8ebfa357c",
+    "OPR14/CRT.lean": "3e9763ef01ff367df7a1ff7318a582df15f1326e8cfee65e863df5368b8101fb",
     "OPR14/Capacity.lean": "14ebdb04bf7fbcbf1f4e9ebfabd69e484e2d2b2b82834be4c58639732a41641e",
     "OPR14/Cells.lean": "8f303ad5710470329541ea1cf3ed2eb42c0a41b1b0ca32a50407f128088f1e46",
     "OPR14/Cover.lean": "3c696670cd4e99c4b2800996a6d743fd61eb18b52fd5168a363b8267debc5f4e",
     "OPR14/DP.lean": "fe011b09952d46d1a867029defa3fed6d452a9a340db78c1f012a671dfbfe24f",
     "OPR14/Decisions.lean": "c5c47f621b80db477972721e69bf1cef0c029d50fbdf8f44a33d3a2ce7d12659",
     "OPR14/Exact.lean": "4cbd924037e0dd47bdcea5d6a360b6bcdbc9ea322dc1abd1f3c3ab9345086967",
+    "OPR14/Family.lean": "0c68de3567490d8efc12d982026356efc450fe9e40fe7343a8d386ef31c004b9",
     "OPR14/Flat.lean": "9b7ad4c14c336e58fadc75cfb4094c0605d2757b6ac45ee1ccde98bcc4eaba8d",
     "OPR14/Gadget.lean": "3345690fa4347d49906f83194e463eb8bcac3d9b55a8efbac52796df513e8dca",
     "OPR14/Game.lean": "b6b826656cafddd32143a83172d9aa5c704a984520373818b53a1876e73d6a22",
+    "OPR14/Gap.lean": "20365f75327abb6ea1d318d3fae84f1c05b070ce356dd962f3107782576ff4a8",
     "OPR14/Hardness.lean": "2c0b1bce653ae1e4031cd29e33e24332bbeea9e8f90e34f3854e15b4b577fb4c",
     "OPR14/Intervals.lean": "9ab6e323babe034f51e6bdeea6c3fbcdf02a4f7bbcde1fdd90e13b95df26dbbf",
+    "OPR14/Joint.lean": "eee93ca81599a9c24419d29324edafaa81a0d7c15c64bd80f864b2ed7239e2e4",
     "OPR14/Labels.lean": "8d9a2305141504f6837342ff115f5c4a46f19a44e3ab122e337204b1db964cca",
     "OPR14/Model.lean": "740b86755c06651f27401fb5d3aa25c82c63c8cd94d803b60d0ec6a197303bde",
     "OPR14/Options.lean": "84a0390acd90fb8728de9fb8fa66420542e0d16268bc89b6889d690dc806b947",
@@ -71,17 +116,19 @@
     "OPR14/Primes.lean": "5111e6dca676c0e88f6570580152ccb1701bf9d29af25f5d17e4eda36934b8b4",
     "OPR14/Projection.lean": "ca9f57d8beab2b52a8192611343f3bff3f6f4d9951a8939eb08e6ef03e700609",
     "OPR14/Purchase.lean": "930a312548718c5338767c991da3d0a1bd030b057423db62f1cb0e4642db4fba",
+    "OPR14/Relabel.lean": "01479e9f90ddab28e3e43ccb57f9d174acdf2d88601d5f9070a0ae131349afdb",
     "OPR14/Saddle.lean": "92f2186dcbd8681d5699ad368573a6815235cf42d4c32a7bc7749907a8f2d896",
     "OPR14/Scan.lean": "fe8b58cc69d8bdc47a687c7ebbc768532f9c749a7062db0fc4be9c7cf0c8814f",
     "OPR14/Scheme.lean": "b44c4a4fcc53bf4cfeedc1f7ead9b8dfe589e589fccbedffa8810453dc01875c",
     "OPR14/Segments.lean": "242704919291396e8cbe11d0b2bf3563a9df4ebcbe79093bc55e5372cd5de40a",
+    "OPR14/Separation.lean": "d88d01881c1e6552307f690562ffc092306224a6c0168d28ba068c85ea59125b",
     "OPR14/Static.lean": "a26ea56949d9ee56e9c0a5250327f37b469e26b0c0254e26ef254f6c2326009c",
     "OPR14/Support.lean": "c410b042af44548e367cd7c3cecfa136aeac61fcfefd22d41ece4979b98aa7bb",
     "OPR14/Triples.lean": "62e88d2167bc70ed74ae542e25ddc7738e508df0c40ad8120d7f7d1b30914a36",
     "OPR14/Vectors.lean": "f8aeda06a6d15f9e37554b3192efe59d5d6759a38ed27feef127317d8bbb5712",
-    "check.py": "ae17ffa350dfad479a655ed58df5827581b2c1488bd17481a3272fc1246ce043",
+    "check.py": "3fdade6a8ec2f364a056fa829baecb7f56e035afbdaa3555b4ae0d24dbfd39d5",
     "lean-toolchain": "8dc8d6f560141069d9073e370611716ef77ada0da8ffa37e2149f44b2e63ac7a"
   },
-  "theorem_count": 204,
+  "theorem_count": 232,
   "toolchain": "leanprover/lean4:v4.35.0-rc2"
 }
