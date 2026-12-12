@@ -1,0 +1,207 @@
+{
+  "H1": {
+    "covers": 131,
+    "duplicates": 48,
+    "empty": 12,
+    "expanded_multiplicities": 8510,
+    "expanded_winners": 1,
+    "families": 96,
+    "isolated": 45,
+    "largest_d": 33717171438,
+    "outside_prime_conflicts": 119,
+    "triple_choices": 8160
+  },
+  "H2": {
+    "LP_checks": 1086,
+    "bought_anchor": 17132,
+    "bought_forced": 13290,
+    "early_choices": 26702,
+    "equal": 230,
+    "instances": 1495,
+    "negative_k": 5806
+  },
+  "PA": {
+    "by_eps_count_zero_policy_bound": {
+      "1": [
+        93,
+        9,
+        "2132/1663",
+        "11164/8315"
+      ],
+      "1/2": [
+        103,
+        8,
+        "3344/3029",
+        "433854575/366214512"
+      ],
+      "1/3": [
+        105,
+        13,
+        "4350/4187",
+        "172/153"
+      ],
+      "1/4": [
+        108,
+        8,
+        "23/22",
+        "1675/1568"
+      ],
+      "1/5": [
+        103,
+        8,
+        "130/127",
+        "615/581"
+      ],
+      "1/6": [
+        4,
+        0,
+        "1",
+        "385/384"
+      ],
+      "2/7": [
+        97,
+        11,
+        "22/21",
+        "325/301"
+      ]
+    },
+    "counts": {
+      "MILP_and_LP_checks": 608,
+      "cases": 613,
+      "enumerated": 32743,
+      "exact_response_LPs": 613,
+      "multi": 295,
+      "random": 576,
+      "strict_bound": 232,
+      "strict_certificate": 216,
+      "strict_policy": 35,
+      "zero": 57,
+      "zero_budget": 77
+    },
+    "max_abs_float_error_after_replay": 1.1368683772161603e-13,
+    "replayed_float_disagreements": {
+      "random-0132": {
+        "default": 6.021824396825397,
+        "exact": "3035/504",
+        "integrality": 0.0,
+        "no_presolve": 6.021825396825396,
+        "retry_integrality": 1.1102230246251565e-16,
+        "retry_row": 0.0,
+        "row": 9.999999996956888e-07
+      },
+      "random-0431": {
+        "default": 28.999999809523807,
+        "exact": "29",
+        "integrality": 4.7619047593983055e-08,
+        "no_presolve": 29.0,
+        "retry_integrality": 0.0,
+        "retry_row": 0.0,
+        "row": 0.0
+      }
+    },
+    "witness_digest": "5785265070871b64c0245fb45f85ae555c66a6f3401ce88789dd71566a804ef6",
+    "worst_ratio_case_eps_opt_cost": {
+      "bound": [
+        "11164/8315",
+        "random-0205",
+        "1",
+        "1663/252",
+        "2791/315"
+      ],
+      "certificate": [
+        "2132/1663",
+        "random-0205",
+        "1",
+        "1663/252",
+        "533/63"
+      ],
+      "policy": [
+        "2132/1663",
+        "random-0205",
+        "1",
+        "1663/252",
+        "533/63"
+      ]
+    }
+  },
+  "gaps": [
+    {
+      "b": 36,
+      "gap": "2/5",
+      "lost_in_binary64": false,
+      "n": 5,
+      "t": 2
+    },
+    {
+      "b": 40,
+      "gap": "2/35",
+      "lost_in_binary64": false,
+      "n": 5,
+      "t": 3
+    },
+    {
+      "b": 60,
+      "gap": "2/385",
+      "lost_in_binary64": false,
+      "n": 7,
+      "t": 4
+    },
+    {
+      "b": 206,
+      "gap": "2/5005",
+      "lost_in_binary64": false,
+      "n": 16,
+      "t": 5
+    },
+    {
+      "b": 528,
+      "gap": "2/85085",
+      "lost_in_binary64": false,
+      "n": 31,
+      "t": 6
+    },
+    {
+      "b": 1110,
+      "gap": "2/37182145",
+      "lost_in_binary64": false,
+      "n": 52,
+      "t": 8
+    },
+    {
+      "b": 2708,
+      "gap": "2/50708377254535",
+      "lost_in_binary64": true,
+      "n": 105,
+      "t": 12
+    },
+    {
+      "b": 10200,
+      "gap": "2/320460058359035439845",
+      "lost_in_binary64": true,
+      "n": 241,
+      "t": 16
+    },
+    {
+      "b": 23316,
+      "gap": "2/384261327324253070792183691221959345",
+      "lost_in_binary64": true,
+      "n": 461,
+      "t": 24
+    },
+    {
+      "b": 65070,
+      "gap": "2/12007969605035000080946322699820072011230617090168385",
+      "lost_in_binary64": true,
+      "n": 920,
+      "t": 32
+    }
+  ],
+  "negative_controls": {
+    "adaptive": "1/2",
+    "binary": "0",
+    "committed": "1",
+    "no_forced_premium": 45,
+    "reset": 2,
+    "shared": "1"
+  }
+}

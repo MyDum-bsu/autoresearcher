@@ -1,0 +1,59 @@
+{
+  "calibration": {
+    "T1_T7": 7,
+    "registry": 14,
+    "unittest_each_mode": 17
+  },
+  "mode_digests_excluding_timing": {
+    "T1_T7": {
+      "-B": "381c9f04a80efb39b85b1b97419889ff15f863d6b33fe9c37509683f97b2010e",
+      "-B -O": "381c9f04a80efb39b85b1b97419889ff15f863d6b33fe9c37509683f97b2010e"
+    },
+    "benchmark": {
+      "-B": "0caea8fa4fca578a1b86cd08cb0399d2755bf9eb9eb4485b3e5a060cb097c347",
+      "-B -O": "0caea8fa4fca578a1b86cd08cb0399d2755bf9eb9eb4485b3e5a060cb097c347"
+    },
+    "boundaries": {
+      "-B": "11b203e192ce2eb9077eacaab40a950c66f82958067ad17621e61f8a3f01bacd",
+      "-B -O": "11b203e192ce2eb9077eacaab40a950c66f82958067ad17621e61f8a3f01bacd"
+    },
+    "graveyard": {
+      "-B": "d38dba7e4622f358143aa4446ba5e4eedf7021217ae23f7499a76a55841a7ae2",
+      "-B -O": "d38dba7e4622f358143aa4446ba5e4eedf7021217ae23f7499a76a55841a7ae2"
+    },
+    "stress": {
+      "-B": "7b4c602b40b34cc917fb3443e559e0abb23adfa773dcfd85d7e45d0598e5dbf0",
+      "-B -O": "7b4c602b40b34cc917fb3443e559e0abb23adfa773dcfd85d7e45d0598e5dbf0"
+    }
+  },
+  "normal_run_cpu_seconds": {
+    "A": 18.1442,
+    "P": 8.3778,
+    "oracle": 10.3479
+  },
+  "pytest_passed": 620,
+  "registered_witnesses": {
+    "A-S1": "49189e3e485d17eb6360d121b0071b08c31aea91cf62a11c917469b6124ad3e7",
+    "D1": "3969135dfe84a954c3f5c185e7818adc28239c09025253c6540c86a866773ffe",
+    "D2": "c9119bb309e644625788af496435f26fed84dcee16e3a6eacfb0456b74a0d8f8",
+    "E-rank1": "14a14a7d9034a8ed840abf8874d9df9f5753fce1cb8817f542dd552ae6ebf285",
+    "O1-fullrank-shear-gap": "847a449f490a891a7e08f64ec4a0ecc659381a82ee2eb14a16b0d23c801fb56f",
+    "O2-separable-lifting-gap": "262e75a9132a6d122e1cb80088042e8d967d0437e1e088879275df0514736153",
+    "O4-supermodular-synergy": "26116e8475c932d1eaf9cd4203fc157780d67abc353d74905167fe10ce7c8f66",
+    "O8-sion-gap": "0476225f6a88351c92d8de6fd23d4270dbc3482736df58d4faf93d16a3e12c2a",
+    "P1-memory-merge-loss": "d99941e0ff530dabe0dfff5cf645f6c3ae56c170d461683dc2ad62e7c5c92a06",
+    "P5-causal-local-affine-gap": "e3e4a75aafe93e9ebed88b8befa6afaf4cd3a704c4adfab7adb01a9c2c04b0f9",
+    "T2-xu-burer-soc": "0cfd253b1e8125551780a25dde49d5eef616ce8719d66f81d4ca43769b04b31b",
+    "T3-chen-zhang": "242fbfbc84925c480bd67f62e76feb186683b76a8a23085ea2e8823e91f412cd",
+    "T4-gtw25": "f779cfc9fc0003c3dd39539ecbfa0bf0da6d07de91dcf4c672a005b349d477ac",
+    "T5-beg18": "d01f1c0bf55c1b7a240666ee8b48e29d1db2b525e7f85b0d4548eee1ed417fa6"
+  },
+  "source_commit": "d6bec4fd7b73879d787efd927b0ed182e72969fc",
+  "versions": {
+    "numpy": "2.5.5",
+    "pytest": "8.4.2",
+    "python": "3.12.3",
+    "scipy": "1.17.1",
+    "z3-solver": "5.5.0.0"
+  }
+}

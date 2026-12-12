@@ -1,0 +1,9 @@
+{
+  "exact_lp": 180,
+  "z3": {
+    "A_inverse": "unsat",
+    "A_round_charge": "unsat",
+    "H_signed_attacks": "unsat",
+    "P_affine_min": "unsat"
+  }
+}
