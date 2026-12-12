@@ -33,6 +33,12 @@ KEYS = {
     "OPR14.Gap.no_instance",
     "OPR14.Gap.yes_instance",
     "OPR14.Scan.game_exact",
+    "OPR14.Relax.gap",
+    "OPR14.Relax.sharp",
+    "OPR14.Relax.uniform_gap",
+    "OPR14.Relax.estimate_exists",
+    "OPR14.Fast.witness",
+    "OPR14.Fast.accelerated",
     "OPR14.Buckets.observation_policy",
     "OPR14.Buckets.game_iff_price",
     "OPR14.Buckets.game_approximation",
@@ -187,6 +193,26 @@ def challenge_proofs(modules, env):
             "Type mismatch",
             "A ≤ (1 - ε) * B",
         ),
+        (
+            "G",
+            "Relaxed",
+            "gap",
+            "keep (count us) * V ≤ B",
+            "keep (count us) * V + 1 ≤ B",
+            "exact key.trans le",
+            "Type mismatch",
+            "keep (count us) * V + 1 ≤ B",
+        ),
+        (
+            "F",
+            "Stride",
+            "witness",
+            "a ≤ g*θ+z+ε*L",
+            "a ≤ g*θ+z-ε*L",
+            "fits⟩,rfl⟩,upper⟩",
+            "Application type mismatch",
+            "g * θ + z - ε * L",
+        ),
     ]
     outcomes = {}
     for key, module, theorem, old, new, step, kind, goal in edits:
@@ -205,7 +231,21 @@ def challenge_proofs(modules, env):
             cwd=HERE,
         )
         require(result.returncode == 1 and not result.stderr, f"{key} control: {result.stderr}")
-        diagnostic = json.loads(result.stdout)
+        diagnostics = sorted(
+            map(json.loads, result.stdout.splitlines()), key=lambda d: d["pos"]["line"]
+        )
+        # F also changes the two uses of the altered bound in the next proof.
+        require(len(diagnostics) == (3 if key == "F" else 1), f"{key} unexpected diagnostics")
+        diagnostic, *downstream = diagnostics
+        for extra in downstream:
+            bad_line = extra["pos"]["line"]
+            require(
+                extra["severity"] == "error"
+                and "linarith failed" in extra["data"]
+                and "g * θ + z - ε * L" in extra["data"]
+                and "from best" in changed.splitlines()[bad_line - 1],
+                f"{key} unexpected follow-on diagnostic: {extra}",
+            )
         line = diagnostic["pos"]["line"]
         require(
             diagnostic["severity"] == "error"
@@ -219,6 +259,7 @@ def challenge_proofs(modules, env):
             "change": [old, new],
             "rejected_goal": goal,
             "proof_line": line,
+            "downstream_error_lines": [d["pos"]["line"] for d in downstream],
             "diagnostic": kind,
             "mutant_sha256": sha(changed.encode()),
         }
