@@ -188,3 +188,24 @@ the original adaptive problem matters. In O14-C1 the two attack vertices
 alone give adaptive value zero. Their convex hull gives one half. A
 fractional late comparator required to work simultaneously against both
 vertices costs at least one half even without taking the convex hull.
+
+## Follow-up on the tight policy examples
+
+**O14-C11.** In the S2 family with a positive premium, one attack
+that is tight against waiting need not prove the same lower bound
+for all early decisions. The first failed check was the smallest S2
+member, $k=2$, $\epsilon=1$, premium $1/4$, with costs multiplied by
+four. At budget one take two groups of quota one. Their item triples
+are $((4,0,4))$ and $((16,5,4),(4,0,8))$. The proposal to use the
+late attack $(3/8,0,5/8)$ for all decisions gives $13/2$ for waiting
+but only $11/2$ for an early purchase of item 1 in the second group.
+That purchase actually costs eight in the worst case.
+
+The six early choices in order $(\varnothing,\varnothing)$,
+$(\varnothing,0)$, $(\varnothing,1)$, $(0,\varnothing)$, $(0,0)$,
+$(0,1)$ have worst costs $13/2,20,8,10,20,8$. The fractional LP costs
+six, so even the best scenario revealed before both stages cannot
+certify $13/2$. The predicted optimum was correct. The failed shortcut
+was its single lower witness. The corrected check uses a separate
+attack conditional on one group of early purchase. See
+`test_single_attack_control` in [test_sharpness.py](test_sharpness.py).
