@@ -94,10 +94,19 @@ def inventory_parity(text, appendix):
     refs = arguments(text, 'leanref')
     require(Counter(targets) == Counter(refs) == Counter(arguments(appendix, 'leanref')),
             'Lean declaration registry mismatch')
-    theorems = re.findall(r'\\begin\{theorem\}(.*?)\\end\{theorem\}', text, re.S)
+    # Keep the analytic results numbered and proved without inventing Lean links.
+    analytic_labels = []
+    for match in re.finditer(r'\\begin\{analytic\}(.*?)\\end\{analytic\}', text, re.S):
+        labels = arguments(match[1], 'label')
+        require(len(labels) == 1 and re.match(r'\s*\\begin\{proof\}', text[match.end():]),
+                'Missing analytic theorem label or proof')
+        analytic_labels.extend(labels)
+    require(analytic_labels == ['an:o2', 'an:memory', 'an:ring', 'an:ccg'],
+            'Analytic theorem inventory mismatch')
+    theorems = re.findall(r'\\begin\{(theorem|formalaux)\}(.*?)\\end\{\1\}', text, re.S)
     require(theorems, 'No numbered theorems')
     names = []
-    for statement in theorems:
+    for _, statement in theorems:
         labels = arguments(statement, 'label')
         require(len(labels) == 1 and labels[0].startswith('th:'), 'Unmapped thesis theorem')
         names.append(labels[0][3:])
@@ -360,7 +369,7 @@ def count_bib_entries():
 def verify():
     main = manuscript(HERE / 'main.tex')
     info, geometry, phase, memory, scaling, ccg = ('figures/fig_' + n for n in FIGURE_ORDER)
-    expected = (INPUTS[0], info, *INPUTS[1:3], memory, INPUTS[3], scaling, ccg, INPUTS[-1])
+    expected = (INPUTS[0], info, *INPUTS[1:4], scaling, ccg, INPUTS[-1])
     require(tuple(arguments(main, 'input')) == expected, 'Chapter or figure input list mismatch')
     require(main.count(r'\begin{document}') == main.count(r'\end{document}') == 1 and
             main.rstrip().endswith(r'\end{document}'), 'Invalid document boundary')
@@ -372,7 +381,7 @@ def verify():
     chapters = []
     for name in INPUTS:
         chapter = manuscript(HERE / (name + '.tex'))
-        embedded = (geometry, phase) if name == INPUTS[1] else ()
+        embedded = {INPUTS[1]: (geometry, phase), INPUTS[2]: (memory,)}.get(name, ())
         require(tuple(arguments(chapter, 'input')) == embedded and len(arguments(chapter, 'chapter')) == 1,
                 'Invalid chapter structure: ' + name)
         environments(chapter, name)
@@ -400,7 +409,7 @@ def verify():
             'Undefined, unused or duplicate bibliography key')
     table(chapters[3], 'tabular', r'\midrule', a4_rows())
     table(chapters[3], 'longtable', r'\endhead', ring_rows())
-    print(f'VERIFIED: {theorems} numbered theorems; {count} declarations; {count_bib_entries()} references; '
+    print(f'VERIFIED: {theorems} Lean-linked theorems; {count} declarations; {count_bib_entries()} references; '
           f'{count_figures()} figures; {count_chapter_words()} chapter words; '
           '4 A4 enclosures; 108 ring certificates.')
 
