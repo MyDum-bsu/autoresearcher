@@ -30,3 +30,26 @@ Any exact disagreement with these predictions rejects the relevant
 formula. Record the case before changing a conjecture. The question here
 concerns these implementations. A lower bound on a particular returned
 policy gives no general hardness of approximation.
+
+**S2.** Test the accelerated scheme at the early stopping boundary.
+For $k\ge2$, take the $k$ geometric widths $D_i$ and early costs
+$C_i$ of (17) in the [report](OPR14_TECHNICAL_REPORT.md). Use $k$
+groups of quota one with one primary item $(C_i,0,D_i)$ per group.
+For every $i>1$ add a second item $(2D_k,C_i,D_1)$ after the primary.
+At budget one, predict a binary optimum equal to the relaxed value
+$a_kD_k$. The primary and secondary segment order and inclusive stopping
+test should make the accelerated scheme return the all-early static
+solution of cost $D_k$ whenever $\epsilon\ge1/a_k-1$.
+If $\epsilon<1/a_k-1$, increase both the early and nominal costs of
+the first group by $z=(D_k-a_k D_k)/\epsilon-a_k D_k$, clearing all
+cost denominators together. Predict equality in the requested factor
+$1+\epsilon$ for the actual policy. Over all input sizes, the predicted
+supremum for this implementation is $\min(1+\epsilon,e/(e-1))$.
+
+Check every breakpoint certificate, the uniform primary attack, a
+matching binary-policy upper bound, and the reported early set and cost.
+Verify all early choices at small sizes. Test rational tolerances below,
+at and above the unshifted transition. Reverse the within-pair order to
+expose dependence on ties. Also measure cases just below the stopping
+boundary where the DP must run. The formula concerns the public solver
+with its original order of arguments and tie rules.
