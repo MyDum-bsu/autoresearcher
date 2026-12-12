@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "early_sets": 3750,
+    "instances": 247,
+    "strict": 21,
+    "thresholds": 280,
+    "zero": 27
+  },
+  "seeded_maximum": [
+    "7205/6572",
+    "seeded-200"
+  ],
+  "witness_sha256": "f296592c16c27d213e8a242661c0da54b1259e1a6cbde13cf2de3871309dce67"
+}
