@@ -98,8 +98,7 @@ def test_journal_depth():
     assert r'\includegraphics' not in tex
 
 
-@pytest.mark.skipif(not shutil.which('pdflatex'), reason='offline TeX distribution not installed')
-def test_journal_pdf(tmp_path):
+def compile_journal_pdf(tmp_path):
     # Compile the public sources from scratch; neither a stale PDF nor an aux file counts.
     for rel in ('main.tex', 'references.bib'):
         shutil.copy(PAPER / rel, tmp_path)
@@ -112,10 +111,23 @@ def test_journal_pdf(tmp_path):
     log = (tmp_path / 'main.log').read_text()
     assert not re.search(r'undefined|multiply defined|Rerun to get|Overfull', log, re.I)
     assert 'Warning--' not in (tmp_path / 'main.blg').read_text()
-    pdf = tmp_path / 'main.pdf'
-    assert 'Type 3' not in subprocess.check_output(['pdffonts', pdf], text=True)
-    info = subprocess.check_output(['pdfinfo', pdf], text=True)
-    assert 18 <= int(re.search(r'^Pages:\s+(\d+)', info, re.M)[1]) <= 22
+    return tmp_path / 'main.pdf'
+
+
+def test_journal_pdf(tmp_path):
+    # The distributed artifact and its source inputs are required even on a TeX-free host.
+    distributed = PAPER / 'main.pdf'
+    data = distributed.read_bytes()
+    assert data.startswith(b'%PDF-') and data.rstrip().endswith(b'%%EOF')
+    inputs = re.findall(r'\\input\{([^}]+)\}', (PAPER / 'main.tex').read_text())
+    assert inputs and all((PAPER / rel).is_file() for rel in inputs)
+    has_tex = shutil.which('pdflatex') is not None
+    pdf = compile_journal_pdf(tmp_path) if has_tex else distributed
+    if has_tex or shutil.which('pdffonts'):
+        assert 'Type 3' not in subprocess.check_output(['pdffonts', pdf], text=True)
+    if has_tex or shutil.which('pdfinfo'):
+        info = subprocess.check_output(['pdfinfo', pdf], text=True)
+        assert 18 <= int(re.search(r'^Pages:\s+(\d+)', info, re.M)[1]) <= 22
 
 
 def test_operator_resume(tmp_path):
