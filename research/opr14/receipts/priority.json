@@ -1,0 +1,384 @@
+{
+  "as_of": "2026-12-12",
+  "local_starting_material_sha256": {
+    "01-frontier-benchmark-2026.md": "cc7b2c5838b78184eef220619174b539c318e8110b42f574a700eeda58d52874",
+    "02-grand-targets-feasibility-matrix.md": "43622215f9018e748d7040121b7a7c395ee2f3ee12e5618503578237890f7ee2",
+    "evidence/Statement.lean": "2cde47f602a810c31f5b93c189fef7b2db041d26a0dadc131b109a8d78d24be8",
+    "evidence/selection_algorithms.py": "cd54ab25f432f2805a963a7f4f99155cbf7f08dd6175d612bf6fa03a8cb63014",
+    "evidence/selection.py": "9aabf9fdacc940e7f1c413367a991338a4d326eddfaaf3b8aaf12fe26344de52",
+    "evidence/window.json": "6256d6c515938ba2c30efa44ab6069e934ae1f3a1ba351a0c59bbf24d32d15ec",
+    "evidence/window.py": "ba39f5cdf31419d8f9744bad9720873a3d96a1b76fab38637955a67eb868b512"
+  },
+  "forward_search": {
+    "OpenAlex": {
+      "url": "https://api.openalex.org/works?filter=cites:W7130550428&select=id,title,doi,publication_date",
+      "records": [
+        {
+          "id": "https://openalex.org/W7214340777",
+          "title": "Robust single-stage selection problems with budgeted uncertainty",
+          "doi": "https://doi.org/10.1016/j.tcs.2026.116269",
+          "publication_date": "2026-09-25"
+        },
+        {
+          "id": "https://openalex.org/W7242518554",
+          "title": "The Price of Commitment in Two-Stage Robust Combinatorial Optimization with a Shared Uncertainty Budget",
+          "doi": "https://doi.org/10.3390/a19121070",
+          "publication_date": "2026-12-03"
+        }
+      ]
+    },
+    "Semantic Scholar": {
+      "url": "https://api.semanticscholar.org/graph/v1/paper/ARXIV:2602.16465?fields=title,year,citations.title,citations.externalIds",
+      "records": []
+    }
+  },
+  "Crossref_title_screen": {
+    "title": "The Complexity Landscape of Two-Stage Robust Selection Problems with Budgeted Uncertainty",
+    "results": [
+      {
+        "doi": "10.1016/j.tcs.2026.116269",
+        "title": "Robust single-stage selection problems with budgeted uncertainty"
+      },
+      {
+        "doi": "10.1016/j.ejor.2017.08.013",
+        "title": "On recoverable and two-stage robust selection problems with budgeted uncertainty"
+      },
+      {
+        "doi": "10.1016/j.ejor.2022.03.001",
+        "title": "Recoverable robust representatives selection problems with discrete budgeted uncertainty"
+      },
+      {
+        "doi": "10.1016/j.ejor.2021.12.046",
+        "title": "Two-Stage robust optimization problems with two-stage uncertainty"
+      },
+      {
+        "doi": "10.1007/s00291-024-00772-0",
+        "title": "Robust combinatorial optimization problems under budgeted interdiction uncertainty"
+      },
+      {
+        "doi": "10.1016/j.cor.2025.107014",
+        "title": "General Polyhedral Approximation of two-stage robust linear programming for budgeted uncertainty"
+      },
+      {
+        "doi": "10.1002/net.21615",
+        "title": "Robust constrained shortest path problems under budgeted uncertainty"
+      },
+      {
+        "doi": "10.1016/j.ejor.2026.08.046",
+        "title": "A parameterized complexity view on robust scheduling with budgeted uncertainty"
+      },
+      {
+        "doi": "10.1016/j.dam.2017.08.014",
+        "title": "Robust recoverable and two-stage selection problems"
+      },
+      {
+        "doi": "10.1016/j.ejor.2018.11.049",
+        "title": "Robust multicovers with budgeted uncertainty"
+      }
+    ]
+  },
+  "arxiv_oai_screen": {
+    "sets": [
+      "math",
+      "cs",
+      "stat",
+      "econ",
+      "eess"
+    ],
+    "from": "2026-12-02",
+    "until": "2026-12-12",
+    "distinct_records": 20804,
+    "ids_sha256": "43656480224bf9fe6754811c8630462caf0fb8290b9648c054123d48e9ddc862",
+    "datestamps": {
+      "2026-12-02": 2845,
+      "2026-12-03": 2410,
+      "2026-12-04": 2161,
+      "2026-12-07": 1851,
+      "2026-12-08": 4722,
+      "2026-12-09": 2361,
+      "2026-12-10": 2214,
+      "2026-12-11": 2240
+    },
+    "case_insensitive_title_and_abstract_pattern": "(two|2).?stage.{0,85}(selection|robust|budgeted)|robust.{0,55}(combinatorial optimization|selection|second.stage cost)|budgeted uncertaint|recoverable robust|\\b2s-c\\b|(subset sum|partition problem).{0,80}(reciprocal|unit fractions?|rational)",
+    "hits": {
+      "2510.18989": "Solver-Integrated Adversarial Attacking and Training of Neural Operators",
+      "2510.21523": "Interpretable epistemic uncertainty decomposition in sequential generative models via polynomial chaos surrogates",
+      "2512.12742": "Approximate Reverse-KL Transports for Reversible Jump MCMC",
+      "2603.16432": "IRIS: A Real-World Benchmark for Inverse Recovery and Identification of Physical Dynamic Systems from Monocular Video",
+      "2606.24212": "Path-Space Robust Bayesian Portfolio Selection",
+      "2607.22985": "Robust Conformalized Selection with Noisy Responses",
+      "2608.05607": "Structured Dimension-Matching Variational Transdimensional Inference",
+      "2612.00145": "A deep learning measurement of self-interacting dark matter in the massive galaxy cluster A2744",
+      "2612.01316": "Spectral Control for LatentMoE",
+      "2612.01868": "Adaptive Hierarchical Robust Model Selection: The Cost of Certification under Grouped Evaluation",
+      "2612.02179": "LiRA-Bench: Fine-Grained Evaluation of Lighting Robustness and Augmentation for Robotic Manipulation",
+      "2612.02523": "Fed-LgDb: Loss-guided and Distance-based Client Selection for Robust IoV Federated Learning",
+      "2612.03468": "Cross-Domain Few-Shot Segmentation via Dual-level Distillation on SAM3",
+      "2612.05771": "Throughput Optimization for Multi-UAV-Assisted Offshore Internet of Things: A Hypergraph Approach",
+      "2612.05946": "From Static Portfolios to Online Switching: Robust MaxSAT Stochastic Local Search with Trajectory-Aware Selection",
+      "2612.06518": "Beyond Visual Saliency: Physical Consistency-Guided Token Compression for Robust Vision-Language-Action Models",
+      "2612.07131": "Multimodal Temporal Alignment for Video In-Context Learning",
+      "2612.09169": "Towards Reliable Evaluation of AI Systems for Code",
+      "2612.11808": "ECO: Evidence-Centric Optimization for Robust Reasoning under Joint Audio-Visual Corruption",
+      "2612.11859": "Quality-Aware HRRP Target Recognition Network for Multistatic Radar Systems",
+      "2612.12124": "Statistical Certification for Active Binary Classification",
+      "2612.12505": "OmniVol: Cross-Modal Budget Allocation for Omni-LLMs",
+      "2612.13389": "When is affine recourse universally exact in two-stage robust linear programs?",
+      "2612.13447": "Cyber-Physical Resilience Planning of EV Fast Charging Feeders with Distributed BESS Adequacy under Control Latency and Readiness Requirements",
+      "2612.14056": "Quantum Tanner Codes from Cube Complexes and Quaternionic Lattices",
+      "2612.14185": "Robust Selection under Partially Identified Label Shift",
+      "2612.14794": "Market-Merit-Preserving Control Selection for AC Optimal Power Flow Using Explainable and Physics-Informed Graph Neural Networks",
+      "2612.17316": "VOLT: 3D Medical Foundation Model for Volumetric Latent Tokenization"
+    }
+  },
+  "keywords": [
+    "two-stage robust selection",
+    "continuous budgeted uncertainty",
+    "relative budget",
+    "strongly NP-hard",
+    "FPTAS",
+    "fixed budget",
+    "representative selection",
+    "multi-representative selection",
+    "2602.16465",
+    "The Price of Commitment"
+  ],
+  "limitations": "A finite local screen. Records can be revised or missed. The last OAI datestamp is 11 December. Semantic Scholar missed identifiable citing works. No absence or precedence certificate.",
+  "bundle_refresh_sha256": {
+    "01-frontier-benchmark-2026.md": "f0db8470132bef7ac3054f25fa56e97cdf6f241d627f4dc2404235bdd85643c3",
+    "02-grand-targets-feasibility-matrix.md": "f3c044b517ce265a96ee3c7cb0214a9c1f0d95bc5f24b79043aa11af76821837",
+    "evidence/Statement.lean": "2cde47f602a810c31f5b93c189fef7b2db041d26a0dadc131b109a8d78d24be8",
+    "evidence/selection_algorithms.py": "cd54ab25f432f2805a963a7f4f99155cbf7f08dd6175d612bf6fa03a8cb63014",
+    "evidence/selection.py": "9aabf9fdacc940e7f1c413367a991338a4d326eddfaaf3b8aaf12fe26344de52",
+    "evidence/window.json": "6256d6c515938ba2c30efa44ab6069e934ae1f3a1ba351a0c59bbf24d32d15ec",
+    "evidence/window.py": "ba39f5cdf31419d8f9744bad9720873a3d96a1b76fab38637955a67eb868b512",
+    "evidence/snapshot.json": "eeec444557984c966eba2c558635dab2b8b03637e1d6e77ebf245c6b7e2c7712",
+    "evidence/selection_budgets.py": "f06d56c1ae51e2dfe76a612ab87eebedb5a3e357aaed2ec656d4817dda131c12",
+    "evidence/selection-game.json": "0f25a69ea075c023cb8a291967cb547574b9683d0b1579a0cf7c1ec9bf88d0ce",
+    "evidence/selection-budgets.json": "892943276e475a84e8a2e08957e64f81deffa0b6f0cb8c8502259e42e6763615",
+    "evidence/selection-algorithms.json": "b2613b9163746610f5b1638f033da9d4c7d9e993fe8e65c362f16d0b0e21385a"
+  },
+  "section_1_refresh_sha256": "302d7b18e677024e9d25a0d8c3d4ffc7abc4171212bbbb1bd6edfa45a359f5a4",
+  "GHW_version_check": {
+    "versions_detected": [
+      "v1"
+    ],
+    "abs": {
+      "utc": "2026-12-12T13:04:38.808716+00:00",
+      "request": "https://arxiv.org/abs/2602.16465",
+      "status": 200,
+      "bytes": 40113,
+      "sha256": "9e9cbbcc866d60bc1c93cd76f47f04aea8c4641960840c1980d999e2189f961c"
+    },
+    "pdf": {
+      "utc": "2026-12-12T07:05:16.702942+00:00",
+      "request": "https://arxiv.org/pdf/2602.16465v1",
+      "status": 200,
+      "bytes": 720882,
+      "sha256": "3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f"
+    }
+  },
+  "GKZ_forward_search": {
+    "OpenAlex": {
+      "url": "https://api.openalex.org/works?filter=cites:W3191883188&per_page=200&select=id,title,doi,publication_date",
+      "records": [
+        {
+          "id": "https://openalex.org/W7124571166",
+          "title": "Low-carbon optimal dispatching of rural multi-energy microgrid system based on multi-energy conversion and agricultural load demands",
+          "doi": "https://doi.org/10.1016/j.energy.2026.140024",
+          "publication_date": "2026-01-17"
+        },
+        {
+          "id": "https://openalex.org/W7130550428",
+          "title": "The Complexity Landscape of Two-Stage Robust Selection Problems with Budgeted Uncertainty",
+          "doi": "https://doi.org/10.48550/arxiv.2602.16465",
+          "publication_date": "2026-02-18"
+        },
+        {
+          "id": "https://openalex.org/W4404055174",
+          "title": "Data-driven prediction of relevant scenarios for robust combinatorial optimization",
+          "doi": "https://doi.org/10.1016/j.cor.2024.106886",
+          "publication_date": "2024-11-05"
+        },
+        {
+          "id": "https://openalex.org/W4409411662",
+          "title": "Robust two-stage optimisation in biomass supply chains",
+          "doi": "https://doi.org/10.1016/j.ijpe.2025.109623",
+          "publication_date": "2025-04-14"
+        },
+        {
+          "id": "https://openalex.org/W3081830327",
+          "title": "Recoverable robust representatives selection problems with discrete budgeted uncertainty",
+          "doi": "https://doi.org/10.1016/j.ejor.2022.03.001",
+          "publication_date": "2022-03-07"
+        },
+        {
+          "id": "https://openalex.org/W4390834026",
+          "title": "Combinatorial Robust Optimization with Decision-Dependent Information Discovery and Polyhedral Uncertainty",
+          "doi": "https://doi.org/10.5802/ojmo.33",
+          "publication_date": "2024-09-05"
+        },
+        {
+          "id": "https://openalex.org/W4417369489",
+          "title": "A Two-Stage Robust Casualty Evacuation Optimization Model for Sustainable Humanitarian Logistics Networks Under Interruption Risks",
+          "doi": "https://doi.org/10.3390/su172411262",
+          "publication_date": "2025-12-16"
+        },
+        {
+          "id": "https://openalex.org/W2981747336",
+          "title": "Min–max–min robustness for combinatorial problems with discrete budgeted uncertainty",
+          "doi": "https://doi.org/10.1016/j.dam.2020.07.011",
+          "publication_date": "2020-07-27"
+        },
+        {
+          "id": "https://openalex.org/W4391055282",
+          "title": "Robust two-stage combinatorial optimization problems under discrete demand uncertainties and consistent selection constraints",
+          "doi": "https://doi.org/10.1016/j.dam.2023.12.028",
+          "publication_date": "2024-01-19"
+        },
+        {
+          "id": "https://openalex.org/W4399356322",
+          "title": "Robust combinatorial optimization problems under budgeted interdiction uncertainty",
+          "doi": "https://doi.org/10.1007/s00291-024-00772-0",
+          "publication_date": "2024-06-05"
+        },
+        {
+          "id": "https://openalex.org/W4322623840",
+          "title": "Optimality conditions and duality results for a robust bi-level programming problem",
+          "doi": "https://doi.org/10.1051/ro/2023026",
+          "publication_date": "2023-03-01"
+        },
+        {
+          "id": "https://openalex.org/W4401817866",
+          "title": "Robust Selection Problems",
+          "doi": "https://doi.org/10.1007/978-3-031-61261-9_6",
+          "publication_date": "2024-05-10"
+        },
+        {
+          "id": "https://openalex.org/W7203675829",
+          "title": "Recoverable robust representatives selection problem under interval continuous budgeted uncertainty",
+          "doi": "https://doi.org/10.1016/j.orl.2026.107582",
+          "publication_date": "2026-11-28"
+        }
+      ]
+    },
+    "Semantic Scholar": {
+      "url": "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1007/s10878-021-00776-4?fields=title,year,citations.title,citations.externalIds",
+      "records": [
+        {
+          "paperId": "9f405797aa1608d20b49cc4fb8886b702a9d7931",
+          "externalIds": {
+            "DBLP": "journals/corr/abs-2608-15836",
+            "ArXiv": "2608.15836",
+            "DOI": "10.48550/arXiv.2608.15836",
+            "CorpusId": 291183677
+          },
+          "title": "Recoverable robust representatives selection problem under interval continuous budgeted uncertainty"
+        },
+        {
+          "paperId": "df7d4d5a8a2416b086e721cea04fe9ea003b06ff",
+          "externalIds": {
+            "DBLP": "journals/corr/abs-2602-16465",
+            "ArXiv": "2602.16465",
+            "DOI": "10.48550/arXiv.2602.16465",
+            "CorpusId": 285726089
+          },
+          "title": "The Complexity Landscape of Two-Stage Robust Selection Problems with Budgeted Uncertainty"
+        },
+        {
+          "paperId": "33b2e2a22049248d528a43d887dd681e9afcdfd8",
+          "externalIds": {
+            "DOI": "10.1016/j.energy.2026.140024",
+            "CorpusId": 284869632
+          },
+          "title": "Low-carbon optimal dispatching of rural multi-energy microgrid system based on multi-energy conversion and agricultural load demands"
+        },
+        {
+          "paperId": "e990d644315712c910b7c993a49e94d49a9a8ee8",
+          "externalIds": {
+            "DOI": "10.3390/su172411262",
+            "CorpusId": 284013677
+          },
+          "title": "A Two-Stage Robust Casualty Evacuation Optimization Model for Sustainable Humanitarian Logistics Networks Under Interruption Risks"
+        },
+        {
+          "paperId": "f02e128d4138c23393af39c0a742981d7fad4818",
+          "externalIds": {
+            "DOI": "10.1016/j.ijpe.2025.109623",
+            "CorpusId": 277805553
+          },
+          "title": "Robust two-stage optimisation in biomass supply chains"
+        },
+        {
+          "paperId": "28a97d612b858c857f3e9acac4dea8855eeb53d1",
+          "externalIds": {
+            "DBLP": "journals/ojmo/OmerPR24",
+            "DOI": "10.5802/ojmo.33",
+            "CorpusId": 263201462
+          },
+          "title": "Combinatorial Robust Optimization with Decision-Dependent Information Discovery and Polyhedral Uncertainty"
+        },
+        {
+          "paperId": "00b412ebbb99c9d4815169670218a9e26c9e8985",
+          "externalIds": {
+            "DBLP": "journals/dam/BusingS24",
+            "DOI": "10.1016/j.dam.2023.12.028",
+            "CorpusId": 267064640
+          },
+          "title": "Robust two-stage combinatorial optimization problems under discrete demand uncertainties and consistent selection constraints"
+        },
+        {
+          "paperId": "fcfb5f48774670068c679844cd33421447259d26",
+          "externalIds": {
+            "DBLP": "journals/ors/GoerigkK25",
+            "ArXiv": "2307.08525",
+            "DOI": "10.1007/s00291-024-00772-0",
+            "CorpusId": 259937548
+          },
+          "title": "Robust combinatorial optimization problems under budgeted interdiction uncertainty"
+        },
+        {
+          "paperId": "a2b5287246c535c5ad6671b4632126f36184c784",
+          "externalIds": {
+            "ArXiv": "2203.16642",
+            "DBLP": "journals/cor/GoerigkK25",
+            "DOI": "10.1016/j.cor.2024.106886",
+            "CorpusId": 255096207
+          },
+          "title": "Data-driven prediction of relevant scenarios for robust combinatorial optimization"
+        },
+        {
+          "paperId": "0cac593bf5a27f3e77c56e96fe781e06967eceee",
+          "externalIds": {
+            "DBLP": "journals/corr/abs-2203-16642",
+            "DOI": "10.48550/arXiv.2203.16642",
+            "CorpusId": 247839176
+          },
+          "title": "Data-driven Prediction of Relevant Scenarios for Robust Optimization"
+        },
+        {
+          "paperId": "628ce42072d71174f743da86687d83c604dd586f",
+          "externalIds": {
+            "CorpusId": 272430482
+          },
+          "title": "Open Journal of Mathematical Optimization"
+        }
+      ]
+    }
+  },
+  "refresh_note": "Hashes include both versions of the two input notes, with Section 1 running from its heading to the next numbered heading. The updated inventory includes proof receipts for H and a multi-budget pilot. The raw OAI records were transient. The identifier digest and matching metadata were saved from the earlier replay.",
+  "additional_queries": [
+    "\"two-stage robust selection\" \"integrality gap\" Goerigk 4/3 selection LP approximation December 2026",
+    "\"robust two-stage\" selection integrality gap convex uncertainty price rounding e/(e-1) RTSt linear programming selection",
+    "\"continuous budgeted uncertainty\" \"selection\" strong NP-hardness fixed budget multi-representative selection FPTAS GHW 2602.16465 December 2026",
+    "\"The Price of Commitment\" \"Shared Uncertainty Budget\" 10.3390/a19121070 Goerigk robust selection timing",
+    "Goerigk Henke Lasse Wulf publications \"The Complexity Landscape of Two-Stage Robust Selection\" 2602.16465 formal paper journal 2026 arxiv December Pseudopolynomial",
+    "\"Robust Selection Problems\" \"budgeted uncertainty\" 978-3-031-61261-9_6 robust two-stage 2024",
+    "\"Strong NP-hardness\" \"two-stage selection\" continuous Γ Robust selection or \"two-stage robust selection\" \"FPTAS\" December 2026"
+  ],
+  "metadata_pointers": [
+    "https://www.mdpi.com/1999-4893/19/12/1070/notes",
+    "https://www.wiwi.uni-passau.de/decisions/lehrstuhlteam/wissenschaftliche-mitarbeitende/dorothee-henke",
+    "https://dblp.org/pid/69/8696.html"
+  ]
+}
