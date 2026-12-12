@@ -61,6 +61,22 @@ for plan in (fptas(x, 1), fast_fptas(x, 1)):
     assert attack(x, plan.early).value == 24 <= plan.upper <= Q(134, 3)
 ```
 
+## Reproduce the two boundary examples
+
+The six-item instance of Appendix A.1 misses the next grid by one
+bucket. In Appendix A.2, reversing the pair changes the accelerator's
+certificate. These two checks use exact arithmetic.
+
+```python
+from fractions import Fraction as Q
+from research.opr14.sharpness import basic, paired
+
+row = basic(6, Q(1), 2)
+assert (row["L"], row["J"], row["cap_residual"]) == ("40", "52", -1)
+assert paired(2, Q(1, 3))["J/V"] == "4/3"
+assert paired(2, Q(1, 3), reverse=True)["J/V"] == "1"
+```
+
 ## Review status
 
 This is a local reading pack. A reader can reconstruct the decision

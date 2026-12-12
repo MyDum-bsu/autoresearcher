@@ -6,7 +6,7 @@
 The buyer commits to some items, observes all late prices, then completes
 each quota. One continuous **relative** budget couples all groups. The
 [frozen specification](PROBLEM_SPEC.md) fixes this order and the test
-predictions. The [Graveyard](GRAVEYARD.md) preserves ten failed shortcuts
+predictions. The [Graveyard](GRAVEYARD.md) preserves eleven failed shortcuts
 and two numerical discrepancies. None of H, P or A failed an exact test.
 
 | Claim | Conclusion | Where to check |
@@ -54,6 +54,18 @@ accelerated method needed its DP in only three of these cases. Separate
 [stress tests](receipts/relaxation.json) forced the single-scale search
 on 1,803 cases. The timings and ratios describe these inputs only.
 
+## Actual worst-case ratios
+
+[Appendix A](paper/main.pdf#page=22) proves that, over all sizes at fixed
+rational $0<\epsilon\le1$, the supremum of the returned policy ratio
+$J/V$ for $V>0$ is $1+\epsilon$ for the basic scheme and
+$\min(1+\epsilon,e/(e-1))$ for the accelerated one. The proof uses the
+implementations' tie rules. This is a paper analysis of the algorithms.
+The [predictions](SHARPNESS.md), [244 additional trials](receipts/sharpness.json)
+and [checker](sharpness.py) include one-bucket changes, reordered and
+perturbed costs and near-boundary DP runs. These trials are separate
+from the sample above.
+
 ## Use a policy
 
 A group contains triples $(C_i,c_i,D_i)$ and its quota. Supply integers
@@ -93,12 +105,12 @@ python -B -m research.opr14.make_certificates
 python -B -m research.opr14.benchmark --check
 ```
 
-* [Replay](replay.py) runs the repository Graveyard, T1–T7 and eight
+* [Replay](replay.py) runs the repository Graveyard, T1–T7 and nine
   experiment outputs under normal and optimized Python. It compares
   bytes, including the floating diagnostics. Use the pinned environment
   for that comparison. [modes.json](receipts/modes.json) is a historical
   record at the original falsification commit. The expanded suite has
-  720 pytest cases.
+  740 pytest cases.
 * For a single run use `python -B -m research.opr14.falsify_opr14 --scipy --output tmp/opr14.json --csv tmp/opr14.csv`.
   The [scenario oracle](oracle.py) and a rational LP check the policy.
   The SciPy LP and MILP serve as diagnostics on 608 cases. The exact
@@ -149,11 +161,12 @@ python -B -m learn.build_pack guide --track opr-14 --guides-root research/opr14 
 ```
 
 The [ledger](paper/audit/ledger.csv) and [layout check](paper/audit/visual.md)
-identify 218 rendered anchors and describe each page. For an optional
-rehash of the ten cited external PDFs pass `--sources DIR` to `audit.py`.
+identify 239 rendered anchors and describe each page. For an optional
+rehash of the twelve cited external PDFs pass `--sources DIR` to `audit.py`.
 The filenames in source-ledger order are `ghw.pdf`, `pw1.pdf`, `journal.pdf`,
-`two.pdf`, `prior.pdf`, `rec.pdf`, `tcs.pdf`, `rats.pdf`, `x3c.pdf` and
-`note.pdf`. Those PDFs are external to this work.
+`two.pdf`, `prior.pdf`, `rec.pdf`, `tcs.pdf`, `rats.pdf`, `x3c.pdf`, `note.pdf`,
+`or24-public.pdf` and `sigopt-public.pdf`. These PDFs are external to
+this work.
 
 ## Status
 
