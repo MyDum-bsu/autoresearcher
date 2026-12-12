@@ -104,6 +104,26 @@ def test_bridge_depth_and_structure():
     assert result.returncode == 0, result.stderr
 
 
+def test_adaptivity_depth_and_structure():
+    source = (THESIS / 'chapters/ch3_adaptivity_lifting.tex').read_text(encoding='utf-8')
+    chapter = re.sub(r'(?<!\\)%[^\n]*', '', source)
+    prose = re.sub(r'\$[^$]*\$|\\\[.*?\\\]', ' ', chapter, flags=re.S)
+    words = re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose)
+    assert len(words) >= 3500, f'Chapter 3 has only {len(words)} Russian prose words'
+    sections = re.split(r'\\section\{', chapter)[1:]
+    assert len(sections) == 5
+    assert re.findall(r'\\input\{([^{}]+)\}', sections[1]) == ['figures/fig_memory_tradeoff']
+    for section, minimum in zip(sections[:4], (1, 3, 1, 1)):
+        assert len(re.findall(r'\\begin\{proof\}.+?\\end\{proof\}', section, re.S)) >= minimum
+    algorithms = re.findall(r'\\begin\{algorithm\}(.+?)\\end\{algorithm\}', sections[3], re.S)
+    assert len(algorithms) == 2
+    assert all(re.search(r'\\begin\{algpseudocode\}.+?\\end\{algpseudocode\}', block, re.S)
+               for block in algorithms)
+    # Also check printed artifact text and the exact appendix/inventory bijection.
+    result = verify(THESIS)
+    assert result.returncode == 0, result.stderr
+
+
 def test_foundation_inventory():
     bib = (THESIS / 'references.bib').read_text(encoding='ascii')
     assert len(set(re.findall(r'^@\w+\{([^,]+),', bib, re.M))) >= 42
@@ -236,6 +256,7 @@ def test_literal_printed_braces_are_not_empty_groups(manuscript_copy):
     ('chapters/ch2_bridge_formal.tex', r'\\input\{figures/fig_zonotope_geometry\}', r'\g<0>\g<0>'),
     ('chapters/ch2_bridge_formal.tex', r'\\end\{theorem\}', r'\\end{proof}'),
     ('chapters/ch2_bridge_formal.tex', r'\\label\{th:[^}]+\}', ''),
+    ('chapters/ch3_adaptivity_lifting.tex', r'\\input\{figures/fig_memory_tradeoff\}', ''),
     ('chapters/appendix_lean.tex', r'\\leanref\{[^}]+\}', ''),
     ('chapters/appendix_lean.tex', r'\\leanref\{[^}]+\}', r'\g<0>\g<0>'),
     ('chapters/ch1_survey.tex', r'\\cite(?:\[[^]]*\])?\{[^}]+\}', r'\\cite{undefined}'),
