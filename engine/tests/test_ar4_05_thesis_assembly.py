@@ -43,7 +43,7 @@ def test_thesis_contract():
     bib = (THESIS / 'references.bib').read_text()
     cited = {k.strip() for group in re.findall(r'\\cite(?:\[[^]]*\])?\{([^}]+)\}', text)
              for k in group.split(',')}
-    assert cited and cited == set(re.findall(r'@\w+\{([^,]+),', bib))
+    assert len(cited) >= 40 and cited == set(re.findall(r'@\w+\{([^,]+),', bib))
     assert not re.search(r'/home/|verification/|research/|Run-02|Graveyard|[0-9a-f]{64}',
                          text + bib, re.I)
 
@@ -124,6 +124,35 @@ def test_adaptivity_depth_and_structure():
     assert result.returncode == 0, result.stderr
 
 
+def test_experimental_depth_and_sections():
+    parts = [(THESIS / 'main.tex').read_text(), *[(THESIS / 'chapters' / (c + '.tex')).read_text()
+             for c in CHAPTERS]]
+    counts = []
+    for part in parts:
+        src = re.sub(r'(?<!\\)%[^\n]*', '', part)
+        prose = re.sub(r'\\begin\{(longtable|tabular)\}.*?\\end\{\1\}|\$[^$]*\$|\\\[.*?\\\]',
+                       ' ', src, flags=re.S)
+        counts.append(len(re.findall(r'[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*', prose)))
+    assert counts[4] >= 3500 and min(counts[1:5]) >= 2800 and sum(counts) >= 13500, counts
+    sections = re.split(r'\\section\{', parts[4])[1:]
+    assert len(sections) == 5 and r'\frontchapter{Заключение}' in sections[-1]
+    assert 'figures/fig_d200_scaling' in sections[2] and 'figures/fig_ccg_and_scale' in sections[3]
+    assert parts[-1].count(r'\begin{longtable}') >= 2
+    assert sum(s.count(r'\begin{proof}') for s in parts[2:4]) >= 10
+
+
+def test_scale_table_matches_all_measurements():
+    from decimal import Decimal
+    rows = (THESIS / 'chapters/ch4_experiments.tex').read_text().splitlines()
+    with (ROOT / 'research/ASTRA_S1_SCALE.csv').open() as f:
+        for r in csv.DictReader(f):
+            cols = [r['d'], r['T'], r['policy'].replace('_', r'\_')]
+            cols.extend(r[k] for k in ('LP_vars', 'LP_rows', 'LP_nnz', 'nit'))
+            cols.extend(f'{Decimal(r[k])*1000:.3f}' for k in ('linprog_s', 'build_solve_s'))
+            assert r['L'] == r['U']
+            assert rows.count(' & '.join(cols + [r['L']]) + r' \\') == 1
+
+
 def test_foundation_inventory():
     bib = (THESIS / 'references.bib').read_text(encoding='ascii')
     assert len(set(re.findall(r'^@\w+\{([^,]+),', bib, re.M))) >= 42
@@ -187,6 +216,9 @@ def test_clean_pdf_build(manuscript_copy):
                        check=True)
         pdf = manuscript_copy / 'main.pdf'
         assert pdf.read_bytes().startswith(b'%PDF-')
+        info = subprocess.check_output(['pdfinfo', str(pdf)], text=True)
+        assert 60 <= int(re.search(r'^Pages:\s+(\d+)', info, re.M)[1]) <= 85
+        assert '(A4)' in info
         if shutil.which('pdffonts'):
             fonts = subprocess.check_output(['pdffonts', str(pdf)])
             assert b'Type 3' not in fonts
@@ -204,7 +236,15 @@ def test_all_published_ring_costs():
             assert key not in costs
             costs[key] = (int(v), int(v))
     records = json.loads((ROOT / 'research/FRONTIER_D200_CERTIFICATES.json').read_text())['records']
-    assert len(costs) == len(records) == 4 * 3 * 3 * 3
+    assert len(records) == 4 * 3 * 3 * 3 and len(costs) == 5 * 3 * 3 * 3
+    # Replay the additional dimension, which is not part of the archived CSV.
+    import runpy
+    bench = runpy.run_path(str(ROOT / 'domains/ogu_aro/program_b/frontier_benchmark_d200.py'))
+    for b in (1, 2, 3):
+        for schedule, dates in bench['schedules'](150, 8, b).items():
+            for method in bench['METHODS']:
+                witness = bench['certificate'](150, 8, dates, method)
+                assert costs[150, b, schedule, dates, method] == (witness['L'], witness['U'])
     for r in records:
         assert costs[r['d'], r['budget'], r['schedule'], tuple(r['dates']), r['method']] == (r['L'], r['U'])
 
@@ -213,7 +253,7 @@ def test_all_published_ring_costs():
 def manuscript_copy(tmp_path):
     target = tmp_path / 'thesis'
     shutil.copytree(THESIS, target, ignore=shutil.ignore_patterns('*.pdf', '__pycache__'))
-    for name in ('verification', 'research', 'papers'):
+    for name in ('verification', 'research', 'papers', 'domains'):
         (tmp_path / name).symlink_to(ROOT / name, target_is_directory=True)
     return target
 
