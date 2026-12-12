@@ -5,7 +5,7 @@
     "propext"
   ],
   "compiler": "Lean (version 4.35.0-rc2, x86_64-unknown-linux-gnu, commit 11acb17ec6b07a8f9e9173e6845197929540936b, Release)",
-  "leanchecker_modules": [
+  "lake_modules": [
     "OPR14.Model",
     "OPR14.Threshold",
     "OPR14.Capacity",
@@ -62,7 +62,7 @@
     "plausible": "e50948299c4dc4a4c21b1c34b6a6a4fddc19f912",
     "proofwidgets": "4c70ac059693669e5756e32a7a94b57ee1e99dc5"
   },
-  "print_axioms_sha256": "c5289e4f8d350d18db37d475c80a62d5c520473daf74e84d1d81eafef65c8e18",
+  "print_axioms_sha256": "1a1e84c7b7bdf87fa66d236e250ab8a1ece8748a476bf39dce46d74e5fb14b8d",
   "rejected_mutations": {
     "A": {
       "change": [
@@ -98,21 +98,21 @@
       ],
       "diagnostic": "Type mismatch",
       "downstream_error_lines": [],
-      "mutant_sha256": "ff3b70e3243d33bc2751f80a4cc69d4bd690316f40a0d3b2052169267aa82764",
-      "proof_line": 159,
+      "mutant_sha256": "7b40aaa73af27f5392af1dfb74ab5da82b11940a1ec03bb24a7c41afceca5c34",
+      "proof_line": 228,
       "rejected_goal": "keep (count us) * V + 1 \u2264 B",
       "theorem": "gap"
     },
     "H": {
       "change": [
-        "S.card + T.card = p \u2227",
-        "S.card + T.card = p + 1 \u2227"
+        "S.card + T.card = z.quota \u2227",
+        "S.card + T.card = z.quota + 1 \u2227"
       ],
       "diagnostic": "is not definitionally equal to target",
       "downstream_error_lines": [],
-      "mutant_sha256": "03cef5b6c15db7352dfc60b65446f347a636ab708353e8f862918601da3f0656",
-      "proof_line": 130,
-      "rejected_goal": "#S + #T = p + 1",
+      "mutant_sha256": "8261738ccc87cc40d76af0caebcb044a6cd064e67598044b533c4e5592040e39",
+      "proof_line": 151,
+      "rejected_goal": "#S + #T = z.quota + 1",
       "theorem": "integer_reduction"
     },
     "P": {
@@ -126,12 +126,36 @@
       "proof_line": 49,
       "rejected_goal": "Achieves us g (best p - 1)",
       "theorem": "game_exact"
+    },
+    "R": {
+      "change": [
+        "(u.items.get j).width = (integerWidth n j.val : \u211d) \u2227",
+        "(u.items.get j).width = (integerWidth n j.val : \u211d) + 1 \u2227"
+      ],
+      "diagnostic": "Application type mismatch",
+      "downstream_error_lines": [],
+      "mutant_sha256": "f1d87de9a4664c527575f4a7d0c401de9a4df7f12486d4b76668b9753c954344",
+      "proof_line": 304,
+      "rejected_goal": "= \u2191(integerWidth n \u2191j) + 1",
+      "theorem": "sharp_integer"
+    },
+    "W": {
+      "change": [
+        "cost r \u2264 B / keep (count us)",
+        "cost r + 1 \u2264 B / keep (count us)"
+      ],
+      "diagnostic": "Application type mismatch",
+      "downstream_error_lines": [],
+      "mutant_sha256": "b5d796f6411c08427442f50cee53a244893ee609607d050ae89b2a3fe78e0045",
+      "proof_line": 217,
+      "rejected_goal": "keep (count us) * (cost r + 1) \u2264 B",
+      "theorem": "sweep_bound"
     }
   },
-  "scope": "local Lean rebuild, per-module kernel replay and axiom inventory",
+  "scope": "fresh lake build OPR14, axiom inventory and statement controls",
   "source_sha256": {
-    "Inventory.lean": "1159cc5021aa589013410d4221aaaa8ae327790f5f3b24d99dba88026104d9df",
-    "OPR14/Accelerated.lean": "e8a8f227283a8c7533d1788d120619bb623fa79d6cd5278d0b4cbe7d5e00bc22",
+    "Inventory.lean": "22e5030ef8c15c89b871bd51cb7bb68905a0e550634a8aa1378923ef8fd03424",
+    "OPR14/Accelerated.lean": "a30110ca97d5cedb38b6f31fac2e105dac27aaa779a674fef25c41955259b2ee",
     "OPR14/Anchors.lean": "8945019d9eb2b3c2d4883e02e9d3fadca0bfe1a900a5c5f5ce0b895282db872b",
     "OPR14/Approximation.lean": "8e397a3935bb484006d26e5d568fa9e40cf4f17a25310c4ca1e86cc8ebfa357c",
     "OPR14/CRT.lean": "3e9763ef01ff367df7a1ff7318a582df15f1326e8cfee65e863df5368b8101fb",
@@ -144,14 +168,14 @@
     "OPR14/Estimate.lean": "2955e78b0eb51c24e2b80c6c85ea03a069afc0400ba220d229bd9bd1c04341a5",
     "OPR14/Exact.lean": "4cbd924037e0dd47bdcea5d6a360b6bcdbc9ea322dc1abd1f3c3ab9345086967",
     "OPR14/Family.lean": "0c68de3567490d8efc12d982026356efc450fe9e40fe7343a8d386ef31c004b9",
-    "OPR14/Flat.lean": "9b7ad4c14c336e58fadc75cfb4094c0605d2757b6ac45ee1ccde98bcc4eaba8d",
+    "OPR14/Flat.lean": "ab89cd841473335526ea7b1d8034e30ccc37cf2ab3b1d124d8282a8e0722f92a",
     "OPR14/Gadget.lean": "3345690fa4347d49906f83194e463eb8bcac3d9b55a8efbac52796df513e8dca",
     "OPR14/Game.lean": "b6b826656cafddd32143a83172d9aa5c704a984520373818b53a1876e73d6a22",
     "OPR14/Gap.lean": "20365f75327abb6ea1d318d3fae84f1c05b070ce356dd962f3107782576ff4a8",
-    "OPR14/Geometric.lean": "85ac3d0bafdf2a0c1bb1e5ba010774b77600a5e80613e09f9e9d71258a78b1de",
-    "OPR14/Hardness.lean": "2c0b1bce653ae1e4031cd29e33e24332bbeea9e8f90e34f3854e15b4b577fb4c",
+    "OPR14/Geometric.lean": "04001f36ac26497d1c2d936b11c28818216d328961af4b030d08d4bcffa5972a",
+    "OPR14/Hardness.lean": "362b79ddae5d7bbd776eee03b0fe92d8e7b88ad4a6118750e1b2c32d822e151d",
     "OPR14/Intervals.lean": "9ab6e323babe034f51e6bdeea6c3fbcdf02a4f7bbcde1fdd90e13b95df26dbbf",
-    "OPR14/Joint.lean": "eee93ca81599a9c24419d29324edafaa81a0d7c15c64bd80f864b2ed7239e2e4",
+    "OPR14/Joint.lean": "3754913786af7acecf094d52c3f9a2ee2e4fc78cae14651a5e899c05a3616a4f",
     "OPR14/Labels.lean": "8d9a2305141504f6837342ff115f5c4a46f19a44e3ab122e337204b1db964cca",
     "OPR14/Model.lean": "740b86755c06651f27401fb5d3aa25c82c63c8cd94d803b60d0ec6a197303bde",
     "OPR14/Options.lean": "84a0390acd90fb8728de9fb8fa66420542e0d16268bc89b6889d690dc806b947",
@@ -161,8 +185,8 @@
     "OPR14/Projection.lean": "ca9f57d8beab2b52a8192611343f3bff3f6f4d9951a8939eb08e6ef03e700609",
     "OPR14/Purchase.lean": "930a312548718c5338767c991da3d0a1bd030b057423db62f1cb0e4642db4fba",
     "OPR14/Refill.lean": "b4368a426a944b7bbef9e26c2f2fcd4767a5613e337b6fabf37a193b29e8f4aa",
-    "OPR14/Relabel.lean": "01479e9f90ddab28e3e43ccb57f9d174acdf2d88601d5f9070a0ae131349afdb",
-    "OPR14/Relaxed.lean": "69ed1c86c0d0eeda72d0307cd3727b6720da59d657d87ff64eeb5112426c4ebf",
+    "OPR14/Relabel.lean": "e8ce63d9a97b76ac9dc79ce5ad4ac149b867a6228c4a909ecce2f459b08c56b1",
+    "OPR14/Relaxed.lean": "ba5cc6d086a2672cd9424e9cdf5ea45b9d581978ea0fca9b41ceeff5427bf73f",
     "OPR14/Saddle.lean": "92f2186dcbd8681d5699ad368573a6815235cf42d4c32a7bc7749907a8f2d896",
     "OPR14/Scan.lean": "fe8b58cc69d8bdc47a687c7ebbc768532f9c749a7062db0fc4be9c7cf0c8814f",
     "OPR14/Scheme.lean": "b44c4a4fcc53bf4cfeedc1f7ead9b8dfe589e589fccbedffa8810453dc01875c",
@@ -171,12 +195,26 @@
     "OPR14/Static.lean": "a26ea56949d9ee56e9c0a5250327f37b469e26b0c0254e26ef254f6c2326009c",
     "OPR14/Stride.lean": "f33dc6ae06ee6173b6142906d8ace67dcdfb57c7a83888b910de827949e703c1",
     "OPR14/Support.lean": "c410b042af44548e367cd7c3cecfa136aeac61fcfefd22d41ece4979b98aa7bb",
-    "OPR14/Threshold.lean": "66fbe3e20fa9d0230f3dd2b4c98eb0a3ffa99921b5ca3a20fcec795e5e036c8a",
+    "OPR14/Threshold.lean": "cb28fcca0af4be1c414b07afc8f7a8b70954b520a1b3928e9be4f220bbfaa0c8",
     "OPR14/Triples.lean": "62e88d2167bc70ed74ae542e25ddc7738e508df0c40ad8120d7f7d1b30914a36",
     "OPR14/Vectors.lean": "f8aeda06a6d15f9e37554b3192efe59d5d6759a38ed27feef127317d8bbb5712",
-    "check.py": "f4f0409018273372bc924dc95c09f1b4e33af2b35bfb6479031ffc981d9df9d5",
+    "check.py": "b2f7b4f0c42b148e6b52e68ac64dcee76bfe2e56d38ea4b81f9744806e8d61cb",
+    "controls/Vacuity.lean": "cc9b693ceb77aacdf4ee7a2dd0a17a56987b365f7ebef3d171faedf092fc6850",
+    "lake-manifest.json": "bdc142a903c6bafb0e0231a2b842d9798e82db7ac31757039d8ecbb8dfb1ed26",
+    "lakefile.toml": "49726f74c8c7cb3996aaf8317a0dbfac38d881289105b48b27b7d872c883e8d6",
     "lean-toolchain": "8dc8d6f560141069d9073e370611716ef77ada0da8ffa37e2149f44b2e63ac7a"
   },
-  "theorem_count": 288,
-  "toolchain": "leanprover/lean4:v4.35.0-rc2"
+  "theorem_count": 304,
+  "toolchain": "leanprover/lean4:v4.35.0-rc2",
+  "vacuity_control": {
+    "fixed_instances": [
+      "integer_reduction",
+      "joint"
+    ],
+    "legacy_singleton_proof": "accepted",
+    "probe_sha256": "0b2458ce7f6a09716fea275876ecdfc9f025fa216d6fc0c8e49f44f9705c1318",
+    "proof_line": 77,
+    "required_output": "let z := w.encode a b",
+    "singleton_substitution": "rejected"
+  }
 }

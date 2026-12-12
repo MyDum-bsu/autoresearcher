@@ -1,5 +1,6 @@
 import OPR14.Gadget
 import Mathlib.Algebra.Order.Archimedean.Real.Basic
+import Mathlib.Algebra.Order.Floor.Div
 
 /-! The explicit many-one equivalence and polynomial output bounds.
 The Turing-machine time analysis and NP-completeness of X3C are external. -/
@@ -8,10 +9,19 @@ namespace OPR14.Encoding
 noncomputable section
 open Finset
 
-def anchors (a b : ℕ) := range ⌈(a:ℝ) / b⌉₊
+def anchors (a b : ℕ) := range (a ⌈/⌉ b)
+
+theorem anchor_count (a b : ℕ) : (anchors a b).card = ⌈(a:ℝ) / b⌉₊ := by
+  rw [anchors,card_range]
+  rcases b.eq_zero_or_pos with rfl|hb
+  · simp
+  apply eq_of_forall_ge_iff
+  intro k
+  rw [ceilDiv_le_iff_le_mul hb,Nat.ceil_le,div_le_iff₀ (by positivity),mul_comm (k:ℝ)]
+  norm_cast
 
 theorem covers_budget (a b : ℕ) : (a:ℝ) / b ≤ (anchors a b).card := by
-  rw [anchors,card_range]
+  rw [anchor_count]
   exact Nat.le_ceil _
 
 theorem anchor_size {a b : ℕ} (ha : 0 < a) (hb : 0 < b) :
@@ -19,7 +29,7 @@ theorem anchor_size {a b : ℕ} (ha : 0 < a) (hb : 0 < b) :
   have pos := (show (0:ℝ) < (a:ℝ)/b by positivity).trans_le (covers_budget a b)
   have one : (1:ℝ) ≤ b := by exact_mod_cast hb
   refine ⟨by exact_mod_cast pos,?_⟩
-  rw [anchors,card_range]
+  rw [anchor_count]
   exact Nat.ceil_le.mpr ((div_le_iff₀ (by positivity)).mpr
     (le_mul_of_one_le_right (Nat.cast_nonneg _) one))
 
@@ -75,7 +85,9 @@ theorem common_cost {b : ℕ} (hb : 0 < b) :
   exact ⟨by omega,by omega,by rw [Nat.cast_sub (by omega),Nat.cast_one]⟩
 
 theorem local_cost {b : ℕ} (hb : 0 < b) {t : Tag ν ε} (ht : t ∈ w.items) :
-    ∃ c D : ℕ, 0 < c ∧ c ≤ maxLevel X.u b ∧ 0 < D ∧ D ≤ maxScale X.u b*denBound X.u ∧
+    let c := w.level b-flagNat t*w.den t
+    let D := w.scale b*w.den t
+    0 < c ∧ c ≤ maxLevel X.u b ∧ 0 < D ∧ D ≤ maxScale X.u b*denBound X.u ∧
       (c:ℝ) = (w.level b:ℝ)-flag t*w.d t ∧ (D:ℝ) = (w.scale b:ℝ)*w.d t := by
   have hl := w.level_range hb
   have hs := w.scale_range hb
@@ -85,7 +97,8 @@ theorem local_cost {b : ℕ} (hb : 0 < b) {t : Tag ν ε} (ht : t ∈ w.items) :
     have small := Nat.mul_le_mul flag2 (le_sup (f:=w.den) ht)
     unfold level
     omega
-  refine ⟨w.level b-flagNat t*w.den t,w.scale b*w.den t,by omega,by omega,
+  dsimp only
+  refine ⟨by omega,by omega,
     Nat.mul_pos hs.1 (by omega),Nat.mul_le_mul hs.2 hd.2,?_,?_⟩
   · rw [Nat.cast_sub product.le,Nat.cast_mul,cast_flag]; rfl
   · rw [Nat.cast_mul];rfl

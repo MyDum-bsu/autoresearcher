@@ -99,16 +99,22 @@ theorem game_single (u : Group) (g C B : ℝ) (h : ∀ i : Index u, (u.items.get
     rw [fees,result]
     exact cost
 
+def listGroup (I : Finset ι) (p C : ℕ) (c D : ι → ℕ) : Group :=
+  let costs := fun i : ι =>
+    Item.mk C (c i) (D i) (Nat.cast_nonneg _) (Nat.cast_nonneg _) (Nat.cast_nonneg _)
+  ⟨List.ofFn (fun i : Fin I.card => costs (I.equivFin.symm i)),p⟩
+
 theorem group_of_single (I : Finset ι) (p C : ℕ) (c D : ι → ℕ) :
-    ∃ (u : Group) (e : Index u ↪ ι), u.quota = p ∧ u.items.length = I.card ∧
+    let u := listGroup I p C c D
+    ∃ e : Index u ↪ ι, u.quota = p ∧ u.items.length = I.card ∧
       univ.map e = I ∧
       (∀ i : Index u, (u.items.get i).early = C ∧
         (u.items.get i).nominal = c (e i) ∧ (u.items.get i).width = D (e i)) ∧
       ∀ g B : ℝ, Single I g C B p (fun i => c i) (fun i => D i) ↔ Game [u] g B := by
+  intro u
   let costs := fun i : ι =>
     Item.mk C (c i) (D i) (Nat.cast_nonneg _) (Nat.cast_nonneg _) (Nat.cast_nonneg _)
   let enumerate := fun i : Fin I.card => costs (I.equivFin.symm i)
-  let u : Group := ⟨List.ofFn enumerate,p⟩
   have len : u.items.length = I.card := List.length_ofFn
   let f : Index u ≃ I := (finCongr len).trans I.equivFin.symm
   let e : Index u ↪ ι := f.toEmbedding.trans (Function.Embedding.subtype (· ∈ I))
@@ -117,9 +123,9 @@ theorem group_of_single (I : Finset ι) (p C : ℕ) (c D : ι → ℕ) :
     rw [← map_map,map_univ_equiv,← attach_eq_univ,attach_map_val]
   have row (i : Index u) : u.items.get i = costs (e i) := by
     change (List.ofFn enumerate).get i = _
-    rw [List.get_ofFn]
+    erw [List.get_ofFn]
     rfl
-  refine ⟨u,e,rfl,len,onto,fun i => by rw [row]; exact ⟨rfl,rfl,rfl⟩,?_⟩
+  refine ⟨e,rfl,len,onto,fun i => by rw [row]; exact ⟨rfl,rfl,rfl⟩,?_⟩
   intro g B
   have rel := single_map univ e g C B p (fun i => (c i:ℝ)) (fun i => (D i:ℝ))
   rw [onto] at rel

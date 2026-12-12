@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from fractions import Fraction as Q
+from math import prod
 from random import Random
 
 import pytest
@@ -81,6 +82,20 @@ def test_bucket_backtracking_and_saturation():
     assert _group_dp(g, Q(1), Q(2), 0, recover=True) == (0, (), (Q(2, 3), Q(1, 3)))
     assert _group_dp(g, Q(1), Q(0), 2) is None
     assert _group_dp(g, Q(1), Q(0), 3) == 3
+
+
+def test_shared_mass_denominator():
+    # At zero local spend the first seven masses are theta/p. Trimming the
+    # last item retains the common denominator once and every local prime.
+    primes = (11, 13, 17, 19, 23, 29, 31)
+    q = 1 << 256
+    theta = Q(q + 1, q)
+    g = Group(tuple((10, 0, d) for d in (*primes, 1)), 1)
+    used, picked, mass = _group_dp(g, theta, theta, 0, recover=True)
+    assert used == 0 and picked == ()
+    assert mass[:-1] == tuple(theta / p for p in primes)
+    assert sum(mass) == 1
+    assert mass[-1].denominator == q * prod(primes)
 
 
 def test_flag_and_anchor():

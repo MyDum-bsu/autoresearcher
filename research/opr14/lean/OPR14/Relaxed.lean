@@ -130,12 +130,30 @@ theorem twice (lp : LP us g B) : Game us g (2*B) := by
   rw [show Late us g t y / (1-1/2) = 2 * Late us g t y by ring] at ub
   exact ⟨T,hT,by linarith⟩
 
-/-- A sharp lower bound against the original binary game, for every
-fractional certificate. No input is assumed to be in refilled form. -/
-theorem gap (ok : WellFormed us) (size : 1 ≤ count us) (hg : 0 ≤ g)
-    (hv : 0 ≤ V) (best : ∀ b, Game us g b → V ≤ b) (lp : LP us g B) :
-    keep (count us) * V ≤ B := by
-  obtain ⟨t,ht,x,y,h,slim,le⟩ := repack lp
+variable {x y : Buckets.Vector us} {W T : ℝ}
+
+def thresholds (us : List Group) (x : Buckets.Vector us) :=
+  cuts univ (fun a : Sigma (Loc us) => x a.1 a.2)
+
+def thresholdCost (us : List Group) (x : Buckets.Vector us) (T r : ℝ) :=
+  (∑ j, threshold (us.get j) (x j) r) + T/(1-r)
+
+theorem threshold_range (h : ∀ j, Row (x j) (y j) (us.get j).quota)
+    (mem : r ∈ thresholds us x) : 0 ≤ r ∧ r < 1 :=
+  cut_range (fun a _ => ((h a.1).1 a.2).1) mem
+
+theorem late_total_nonneg (hg : 0 ≤ g) (ht : 0 ≤ θ)
+    (h : ∀ j, Row (x j) (y j) (us.get j).quota) : 0 ≤ Late us g θ y :=
+  add_nonneg (mul_nonneg hg ht)
+    (sum_nonneg fun j _ => sum_nonneg fun i _ => late_nonneg _ _ ((h j).1 i).2.1)
+
+/-- Any nonnegative W below the finite threshold bounds (16) satisfies
+the sharp inequality. W need not lower-bound all feasible game values. -/
+theorem policy_gap (size : 1 ≤ count us) (hg : 0 ≤ g) (ht : 0 ≤ θ)
+    (h : ∀ j, Row (x j) (y j) (us.get j).quota) (hw : 0 ≤ W)
+    (atCut : ∀ r ∈ thresholds us x, W ≤ thresholdCost us x (Late us g θ y) r)
+    (last : (∀ j i, 0 < x j i) → W ≤ ∑ j, ∑ i, first (us.get j) i) :
+    keep (count us) * W ≤ Early us x + Late us g θ y := by
   let F : Sigma (Loc us) → ℝ := fun a => first (us.get a.1) a.2
   let z : Sigma (Loc us) → ℝ := fun a => x a.1 a.2
   have card : (univ : Finset (Sigma (Loc us))).card = count us := by
@@ -144,18 +162,69 @@ theorem gap (ok : WellFormed us) (size : 1 ≤ count us) (hg : 0 ≤ g)
   have hx (a) (_ : a ∈ univ) : 0 ≤ z a ∧ z a ≤ 1 := by
     obtain ⟨xn,yn,cap⟩ := (h a.1).1 a.2
     exact ⟨xn,by unfold z; linarith⟩
-  have lt : 0 ≤ Late us g t y := add_nonneg (mul_nonneg hg ht)
-    (sum_nonneg fun j _ => sum_nonneg fun i _ => late_nonneg _ _ ((h j).1 i).2.1)
-  have cv : Curve univ z F (Late us g t y) V := by
-    constructor
-    · intro r lo hi
+  have lt := late_total_nonneg hg ht h
+  have cv : Curve univ z F (Late us g θ y) W := by
+    apply curve_of_cuts lt
+    · intro r mem
       rw [Fintype.sum_sigma]
-      exact best _ (feasible_threshold ht h slim lo hi)
-    · intro _
+      exact atCut r mem
+    · intro pos
       rw [Fintype.sum_sigma]
-      exact best _ (all_early ok _)
-  have key := curve_bound ne (fun _ _ => Item.early_nonneg _) hx lt hv cv
+      exact last fun j i => pos ⟨j,i⟩ (mem_univ _)
+  have key := curve_bound ne (fun _ _ => Item.early_nonneg _) hx lt hw cv
   rw [card,Fintype.sum_sigma] at key
+  exact key
+
+/-- A sweep may charge less than (16) after trimming. If every early
+coordinate is positive, the certificate at zero uses price zero. -/
+def Sweep (us : List Group) (g : ℝ) (x : Buckets.Vector us) (T : ℝ) (cost : ℝ → ℝ) : Prop :=
+  (∀ r ∈ thresholds us x, Game us g (cost r) ∧ cost r ≤ thresholdCost us x T r) ∧
+  ((∀ j i, 0 < x j i) → cost 0 ≤ ∑ j, ∑ i, first (us.get j) i)
+
+theorem sweep_exists (ok : WellFormed us) (hg : 0 ≤ g) (ht : 0 ≤ θ)
+    (h : ∀ j, Row (x j) (y j) (us.get j).quota)
+    (thin : ∀ j, (loose (x j) (y j)).card ≤ 1) :
+    ∃ cost, Sweep us g x (Late us g θ y) cost := by
+  classical
+  let T := Late us g θ y
+  let cost := fun r => if r = 0 ∧ ∀ j i, 0 < x j i then ∑ j, ∑ i, first (us.get j) i
+    else thresholdCost us x T r
+  refine ⟨cost,?_,fun pos => by simp [cost,pos]⟩
+  intro r mem
+  unfold cost
+  split
+  · rename_i all
+    obtain ⟨rfl,pos⟩ := all
+    refine ⟨all_early ok g,?_⟩
+    simp only [thresholdCost,threshold,pos,ite_true,sub_zero,div_one]
+    exact le_add_of_nonneg_right (late_total_nonneg hg ht h)
+  · obtain ⟨lo,hi⟩ := threshold_range h mem
+    exact ⟨feasible_threshold ht h thin lo hi,le_rfl⟩
+
+/-- The least certificate of any such sweep is itself feasible and
+satisfies the bound used for the incumbent in Proposition 10. -/
+theorem sweep_bound (size : 1 ≤ count us) (hg : 0 ≤ g) (ht : 0 ≤ θ)
+    (h : ∀ j, Row (x j) (y j) (us.get j).quota) (le : Early us x + Late us g θ y ≤ B)
+    {cost : ℝ → ℝ} (sweep : Sweep us g x (Late us g θ y) cost) :
+    ∃ r ∈ thresholds us x, (∀ s ∈ thresholds us x, cost r ≤ cost s) ∧
+      Game us g (cost r) ∧ cost r ≤ B / keep (count us) := by
+  have zero : (0:ℝ) ∈ thresholds us x := mem_insert_self _ _
+  obtain ⟨r,mem,best⟩ := (thresholds us x).exists_min_image cost ⟨0,zero⟩
+  have win := (sweep.1 r mem).1
+  have key := policy_gap size hg ht h ((achieve_of_game hg win).nonneg hg)
+    (fun s hs => (best s hs).trans (sweep.1 s hs).2)
+    (fun pos => (best 0 zero).trans (sweep.2 pos))
+  exact ⟨r,mem,best,win,(le_div_iff₀' (keep_pos size)).mpr (key.trans le)⟩
+
+/-- A sharp lower bound against the original binary game, for every
+fractional certificate. No input is assumed to be in refilled form. -/
+theorem gap (ok : WellFormed us) (size : 1 ≤ count us) (hg : 0 ≤ g)
+    (hv : 0 ≤ V) (best : ∀ b, Game us g b → V ≤ b) (lp : LP us g B) :
+    keep (count us) * V ≤ B := by
+  obtain ⟨t,ht,x,y,h,slim,le⟩ := repack lp
+  have key := policy_gap size hg ht h hv (fun r mem => by
+    obtain ⟨lo,hi⟩ := threshold_range h mem
+    exact best _ (feasible_threshold ht h slim lo hi)) (fun _ => best _ (all_early ok g))
   exact key.trans le
 
 end

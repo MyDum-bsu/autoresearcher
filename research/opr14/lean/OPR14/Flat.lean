@@ -82,37 +82,58 @@ theorem single_congr {I : Finset ι} {c D c' D' : ι → ℝ} {g C B : ℝ} {p :
 namespace Encoding
 open Code
 
-/-- One binary early set, one relative budget and one adaptive subset.
-All numerical inputs other than the fixed budget are explicitly natural.
-Each bound is a polynomial in the larger of the two X3C cardinalities for
-fixed a and b. -/
-theorem integer_reduction (X : X3C ι κ)
+structure IntegerGame (α : Type) where
+  items : Finset α
+  quota : ℕ
+  first : ℕ
+  bound : ℕ
+  nominal : α → ℕ
+  width : α → ℕ
+
+/-- Equation (7) on the tagged disjoint union. Only the code and the
+budget determine the output, including the costs of every copy. -/
+def Code.encode {X : X3C ι κ} (w : Code X) (a b : ℕ) : IntegerGame (Tag ι κ ⊕ ℕ) where
+  items := w.items.disjSum (anchors a b)
+  quota := w.demand + (anchors a b).card
+  first := w.level b - 1
+  bound := w.threshold a b
+  nominal := Sum.elim (fun i => w.level b - flagNat i * w.den i) (fun _ => 0)
+  width := Sum.elim (fun i => w.scale b * w.den i) (fun _ => w.scale b)
+
+/-- Both the ordinary part and the anchor part are nonempty. -/
+theorem Code.one_lt_size {X : X3C ι κ} (w : Code X)
     {a b : ℕ} (ha : 0 < a) (hb : 0 < b) :
-    ∃ (I : Finset (Tag ι κ ⊕ ℕ)) (p C B : ℕ) (c D : (Tag ι κ ⊕ ℕ) → ℕ),
-      1 ≤ p ∧ p ≤ I.card ∧ I.card ≤ itemBound X.u + a ∧
-      0 < C ∧ C ≤ maxLevel X.u b ∧ B ≤ maxThreshold X.u a b ∧
-      (∀ i ∈ I, c i ≤ maxLevel X.u b ∧ 0 < D i ∧ D i ≤ maxScale X.u b*denBound X.u) ∧
-      ((∃ Y ⊆ X.E, ∀ j ∈ X.V, (Y.filter fun e => j ∈ X.triple e).card = 1) ↔
-        ∃ S ⊆ I, S.card ≤ p ∧
-          ∀ δ : (Tag ι κ ⊕ ℕ) → ℝ, (∀ i ∈ I, 0 ≤ δ i ∧ δ i ≤ 1) →
-            ∑ i ∈ I, δ i ≤ (a:ℝ)/b →
-            ∃ T ⊆ I \ S, S.card + T.card = p ∧
-              (S.card:ℝ)*C + ∑ i ∈ T, ((c i:ℝ) + D i * δ i) ≤ B) := by
-  obtain ⟨w⟩ := code_exists X
+    1 < (w.encode a b).items.card := by
+  have := card_pos.mpr w.nonempty
+  have := (anchor_size ha hb).1
+  simp only [encode,card_disjSum]
+  omega
+
+/-- For every valid code, the specified integer game has polynomially
+bounded data and the same answer as the indexed exact-cover question. -/
+theorem integer_reduction (X : X3C ι κ) (w : Code X)
+    {a b : ℕ} (ha : 0 < a) (hb : 0 < b) :
+    let z := w.encode a b
+    1 ≤ z.quota ∧ z.quota ≤ z.items.card ∧ z.items.card ≤ itemBound X.u + a ∧
+    0 < z.first ∧ z.first ≤ maxLevel X.u b ∧ z.bound ≤ maxThreshold X.u a b ∧
+    (∀ i ∈ z.items, z.nominal i ≤ maxLevel X.u b ∧ 0 < z.width i ∧
+      z.width i ≤ maxScale X.u b * denBound X.u) ∧
+    ((∃ Y ⊆ X.E, ∀ j ∈ X.V, (Y.filter fun e => j ∈ X.triple e).card = 1) ↔
+      ∃ S ⊆ z.items, S.card ≤ z.quota ∧
+        ∀ δ : (Tag ι κ ⊕ ℕ) → ℝ, (∀ i ∈ z.items, 0 ≤ δ i ∧ δ i ≤ 1) →
+          ∑ i ∈ z.items, δ i ≤ (a:ℝ)/b →
+          ∃ T ⊆ z.items \ S, S.card + T.card = z.quota ∧
+            (S.card:ℝ)*z.first + ∑ i ∈ T, ((z.nominal i:ℝ) + z.width i * δ i) ≤ z.bound) := by
+  intro z
   obtain ⟨h1,h2,h3⟩ := w.well_sized ha hb
   obtain ⟨hc,hc',castC⟩ := w.common_cost hb
   obtain ⟨hm,hm'⟩ := w.scale_range hb
-  choose! c D _ cheap pos cap nom wid using fun i (hi : i ∈ w.items) => w.local_cost hb hi
-  let I := w.items.disjSum (anchors a b)
-  let p := w.demand + (anchors a b).card
-  let costs := Sum.elim c (fun _ : ℕ => 0)
-  let widths := Sum.elim D (fun _ : ℕ => w.scale b)
-  refine ⟨I,p,w.level b-1,w.threshold a b,costs,widths,h1,
-    by unfold I; rwa [card_disjSum],by unfold I; rwa [card_disjSum],
+  have card : z.items.card = w.items.card + (anchors a b).card := card_disjSum _ _
+  refine ⟨h1,by rw [card]; exact h2,by rwa [card],
     hc,hc',w.threshold_bound _ hb,?_,?_⟩
   · rintro (i|j) hi
-    · have hi' := inl_mem_disjSum.mp hi
-      exact ⟨cheap i hi',pos i hi',cap i hi'⟩
+    · obtain ⟨_,cheap,pos,cap,_⟩ := w.local_cost hb (inl_mem_disjSum.mp hi)
+      exact ⟨cheap,pos,cap⟩
     · have hp : 0 < denBound X.u := by unfold denBound;omega
       exact ⟨Nat.zero_le _,hm,hm'.trans (Nat.le_mul_of_pos_right _ hp)⟩
   · have source : (∃ Y ⊆ X.E, ∀ j ∈ X.V, (Y.filter fun e => j ∈ X.triple e).card = 1) ↔
@@ -127,14 +148,14 @@ theorem integer_reduction (X : X3C ι κ)
         exact ⟨Y,hy,fun j hj => by rw [← aux Y hy j]; exact hit j hj⟩
       · rintro ⟨Y,hy,hit⟩
         exact ⟨Y,hy,fun j hj => by rw [aux Y hy j]; exact hit j hj⟩
-    change _ ↔ Single I ((a:ℝ)/b) ((w.level b-1:ℕ):ℝ) (w.threshold a b) p
-      (fun i => costs i) (fun i => widths i)
+    change _ ↔ Single z.items ((a:ℝ)/b) ((w.level b-1:ℕ):ℝ) (w.threshold a b) z.quota
+      (fun i => z.nominal i) (fun i => z.width i)
     rw [source,← w.correct ha hb,castC,w.threshold_cast ha hb,decision,Reduction,wins_single]
     apply single_congr
     rintro (i|j) hi
-    · have hi' := inl_mem_disjSum.mp hi
-      exact ⟨(nom i hi').symm,(wid i hi').symm⟩
-    · simp [costs,widths]
+    · obtain ⟨_,_,_,_,nom,wid⟩ := w.local_cost hb (inl_mem_disjSum.mp hi)
+      exact ⟨nom.symm,wid.symm⟩
+    · simp [z,encode]
 
 end Encoding
 end

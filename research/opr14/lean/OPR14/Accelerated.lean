@@ -61,5 +61,38 @@ theorem accelerated (ok : WellFormed us) (size : 1 ≤ count us) (hg : 0 ≤ g) 
     · rwa [h]
     · exact feasible size pos he hl h
 
+/-- Finite-size upper bounds in Proposition 10. The incumbent is the
+cheaper of the static charge and the least charge in a threshold sweep
+of an optimal LP point. Both bounds apply to the returned charge. -/
+theorem accelerated_sweep (ok : WellFormed us) (size : 1 ≤ count us)
+    (hg : 0 ≤ g) (he : 0 < ε) :
+    ∃ L U, Estimate us g L ∧ Static g us U ∧
+      ∀ (θ : ℝ) (x y : Buckets.Vector us) (cost : ℝ → ℝ), 0 ≤ θ →
+        (∀ j, Row (x j) (y j) (us.get j).quota) → Early us x + Late us g θ y ≤ L →
+        Sweep us g x (Late us g θ y) cost →
+        ∃ r ∈ thresholds us x, (∀ s ∈ thresholds us x, cost r ≤ cost s) ∧
+          Game us g (cost r) ∧ cost r ≤ L / keep (count us) ∧
+          let I := min U (cost r)
+          ∃ A ∈ outcomes us g ε L I, (∀ a ∈ outcomes us g ε L I, A ≤ a) ∧
+            Game us g A ∧ A ≤ I ∧
+            ∀ B, Game us g B → A ≤ min ((1+ε)*B) (B / keep (count us)) := by
+  obtain ⟨L,U,est,init,solve⟩ := accelerated ok size hg he
+  refine ⟨L,U,est,init,?_⟩
+  intro θ x y cost ht h le sweep
+  obtain ⟨r,mem,best,win,bound⟩ := sweep_bound size hg ht h le sweep
+  refine ⟨r,mem,best,win,bound,?_⟩
+  intro I
+  have good : Game us g I := by
+    unfold I
+    rcases min_choice U (cost r) with eq|eq
+    · exact eq.symm ▸ game_of_achieve (init.attain hg)
+    · exact eq.symm ▸ win
+  obtain ⟨A,ha,least,sol,ratio⟩ := solve I good (min_le_left _ _)
+  have improve := least I (by unfold outcomes; split <;> simp)
+  refine ⟨A,ha,least,sol,improve,fun B hb => le_min (ratio B hb) ?_⟩
+  have low := est.2.2 B (of_game hg hb)
+  exact improve.trans ((min_le_right _ _).trans (bound.trans
+    (div_le_div_of_nonneg_right low (keep_pos size).le)))
+
 end
 end OPR14.Fast

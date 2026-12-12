@@ -11,6 +11,16 @@ open Finset
 
 def keep (n : ℕ) : ℝ := 1 - (((n : ℝ)-1)/n)^n
 
+theorem ratio_range {n : ℕ} (hn : 1 ≤ n) :
+    0 ≤ ((n:ℝ)-1)/n ∧ ((n:ℝ)-1)/n < 1 := by
+  have one : 1 ≤ (n:ℝ) := by exact_mod_cast hn
+  have pos : 0 < (n:ℝ) := by linarith
+  exact ⟨div_nonneg (by linarith) pos.le,(div_lt_one pos).mpr (by linarith)⟩
+
+theorem keep_pos {n : ℕ} (hn : 1 ≤ n) : 0 < keep n := by
+  obtain ⟨lo,hi⟩ := ratio_range hn
+  exact sub_pos.mpr (pow_lt_one₀ lo hi (by omega))
+
 theorem product_bound (q : List ℝ) (h : ∀ a ∈ q, 0 ≤ a)
     (hn : 0 < q.length) :
     q.prod ≤ (q.sum / (q.length : ℝ)) ^ q.length := by
@@ -31,6 +41,39 @@ def Curve (s : Finset ι) (x C : ι → ℝ) (T V : ℝ) : Prop :=
   (∀ r : ℝ, 0 ≤ r → r < 1 →
     V ≤ (∑ i ∈ s, if r < x i then C i else 0) + T/(1-r)) ∧
   ((∀ i ∈ s, 0 < x i) → V ≤ ∑ i ∈ s, C i)
+
+/-- Left endpoints of the intervals on which the strict early set is fixed. -/
+def cuts (s : Finset ι) (x : ι → ℝ) : Finset ℝ :=
+  insert 0 ((s.image x).filter (· < 1))
+
+theorem cut_range (hx : ∀ i ∈ s, 0 ≤ x i) {r : ℝ} (h : r ∈ cuts s x) :
+    0 ≤ r ∧ r < 1 := by
+  rcases mem_insert.mp h with rfl|mem
+  · exact ⟨le_rfl,zero_lt_one⟩
+  obtain ⟨hit,lt⟩ := mem_filter.mp mem
+  obtain ⟨i,hi,rfl⟩ := mem_image.mp hit
+  exact ⟨hx i hi,lt⟩
+
+/-- A comparison at the finite sweep suffices for every real threshold.
+The all-early comparison is needed only when every early mass is positive. -/
+theorem curve_of_cuts (ht : 0 ≤ T)
+    (atCut : ∀ r ∈ cuts s x, V ≤ (∑ i ∈ s, if r < x i then C i else 0) + T/(1-r))
+    (last : (∀ i ∈ s, 0 < x i) → V ≤ ∑ i ∈ s, C i) :
+    Curve s x C T V := by
+  refine ⟨?_,last⟩
+  intro r lo hi
+  let left := (cuts s x).filter (· ≤ r)
+  have nz : left.Nonempty := ⟨0,mem_filter.mpr ⟨mem_insert_self _ _,lo⟩⟩
+  obtain ⟨t,mem,top⟩ := left.exists_max_image id nz
+  obtain ⟨hit,le⟩ := mem_filter.mp mem
+  refine (atCut t hit).trans (add_le_add ?_
+    (div_le_div_of_nonneg_left ht (sub_pos.mpr hi) (sub_le_sub_left le 1)))
+  refine le_of_eq (sum_congr rfl fun i hi' => ?_)
+  have eq : t < x i ↔ r < x i := by
+    refine ⟨fun h => lt_of_not_ge fun bad => h.not_ge (top _ ?_),lt_of_le_of_lt le⟩
+    exact mem_filter.mpr ⟨mem_insert_of_mem (mem_filter.mpr
+      ⟨mem_image_of_mem _ hi',bad.trans_lt hi⟩),bad⟩
+  simp only [eq]
 
 theorem top_bound (ht : 0 ≤ T) (hv : T < V) (h : Curve s x C T V)
     {i : ι} (hi : i ∈ s) (mx : ∀ j ∈ s, x j ≤ x i)

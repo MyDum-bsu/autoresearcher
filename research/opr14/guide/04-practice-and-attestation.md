@@ -80,6 +80,7 @@ assert paired(2, Q(1, 3), reverse=True)["J/V"] == "1"
 ## Review status
 
 This is a local reading pack. A reader can reconstruct the decision
-order, replay the two bounds, inspect the five failed mutations and
-compare the paper statements to the Lean inventory. Independent review
-and owner attestation have not occurred.
+order, replay the two bounds, inspect the singleton control and seven
+rejected mutations, and compare the paper statements to the Lean
+inventory. The independent review covered `881203e`. The revised
+candidate still requires independent review and owner attestation.

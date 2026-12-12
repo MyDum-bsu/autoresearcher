@@ -37,7 +37,7 @@ two. Reversing the tied pair lets the LP fill the alternative and the
 algorithm returns the exact value. This uses the actual tie order in
 [relaxation.py](../relaxation.py).
 
-The [proof in Appendix A](../paper/main.pdf#page=22) gives the worst
+The [proof in Appendix A](../paper/main.pdf#page=23) gives the worst
 ratios over all input sizes. At fixed tolerance the basic scheme can
 approach $1+\epsilon$. The accelerated one has supremum
 $\min(1+\epsilon,e/(e-1))$. Its worse examples can have only unit quotas,

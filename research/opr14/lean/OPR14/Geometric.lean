@@ -174,29 +174,31 @@ theorem ladder_fraction (k : ℕ) (pos : k = 0 ∨ 0 < r) (d : 0 < D) :
     unfold t
     ring
 
-/-- For any positive number of items choose the geometric ratio
-(n-1)/n. Both the relaxed and original decision thresholds are exact. -/
-theorem sharp {n : ℕ} (hn : 1 ≤ n) (d : 0 < D) :
-    ∃ u : Group, u.items.length = n ∧ u.quota = n ∧
+def geometric {n : ℕ} (hn : 1 ≤ n) (D : ℝ) (d : 0 < D) :=
+  full (ladder (((n:ℝ)-1)/n) (ratio_range hn) (n-1) D d.le)
+
+/-- Exact decision thresholds on the specified geometric list. -/
+theorem sharp_ladder {n : ℕ} (hn : 1 ≤ n) (d : 0 < D) :
+    let u := geometric hn D d
+    u.items.length = n ∧ u.quota = n ∧
       (∀ B, Game [u] 1 B ↔ D ≤ B) ∧ (∀ B, LP [u] 1 B ↔ keep n * D ≤ B) := by
+  intro u
   let k := n-1
   have size : k+1 = n := by unfold k; omega
   have one : 1 ≤ (n:ℝ) := by exact_mod_cast hn
   have pos : 0 < (n:ℝ) := by linarith
   let r := ((n:ℝ)-1)/n
-  have hr : 0 ≤ r ∧ r < 1 := ⟨div_nonneg (by linarith) pos.le,
-    (div_lt_one pos).mpr (by linarith)⟩
+  have hr : 0 ≤ r ∧ r < 1 := ratio_range hn
   have rp : k = 0 ∨ 0 < r := by
     by_cases a : k = 0
     · exact Or.inl a
     have two : 1 < (n:ℝ) := by exact_mod_cast (show 1 < n by omega)
     exact Or.inr (div_pos (by linarith) pos)
-  let u := full (ladder r hr k D d.le)
-  have len : u.items.length = n := (ladder_size _).trans size
-  have ok : WellFormed [u] := by simp [WellFormed,u,full]
+  have len : u.items.length = n := (ladder_size (hr:=hr) (hd:=d.le) k).trans size
+  have ok : WellFormed [u] := by simp [WellFormed,u,geometric,full]
   have ct : count [u] = n := by rw [count,count,len,add_zero]
   have val (b : ℝ) : Game [u] 1 b ↔ D ≤ b := ladder_value k b
-  refine ⟨u,len,len,val,fun b => ⟨fun h => ?_,fun h => ?_⟩⟩
+  refine ⟨len,len,val,fun b => ⟨fun h => ?_,fun h => ?_⟩⟩
   · rw [← ct]
     exact gap ok (ct.symm ▸ hn) zero_le_one d.le (fun c h => (val c).mp h) h
   · have pack := ladder_fraction (hr:=hr) (hd:=d.le) k rp d
@@ -216,6 +218,90 @@ theorem sharp {n : ℕ} (hn : 1 ≤ n) (d : 0 < D) :
     rw [eq] at lp
     obtain ⟨t,ht,x,y,row,cost⟩ := lp
     exact ⟨t,ht,x,y,row,cost.trans h⟩
+
+theorem sharp {n : ℕ} (hn : 1 ≤ n) (d : 0 < D) :
+    ∃ u : Group, u.items.length = n ∧ u.quota = n ∧
+      (∀ B, Game [u] 1 B ↔ D ≤ B) ∧ (∀ B, LP [u] 1 B ↔ keep n * D ≤ B) :=
+  ⟨geometric hn D d,sharp_ladder hn d⟩
+
+theorem ladder_row (k j : ℕ) (h : j < (ladder r hr k D hd).length) :
+    let i := (ladder r hr k D hd)[j]
+    i.nominal = 0 ∧ i.width = D*r^j ∧
+      i.early = D*r^j - (if j = k then 0 else D*r^(j+1)) := by
+  induction k generalizing D j with
+  | zero =>
+    have zero : j = 0 := by rw [ladder_size] at h; omega
+    subst j
+    simp [ladder]
+  | succ k ih =>
+    cases j with
+    | zero =>
+      simp [ladder]
+      ring
+    | succ j =>
+      have next : j < (ladder r hr k (D*r) (mul_nonneg hd hr.1)).length := by
+        simpa only [ladder,List.length_cons,Nat.succ_lt_succ_iff] using h
+      have step (m : ℕ) : D*r^(m+1) = D*r*r^m := by rw [pow_succ',mul_assoc]
+      simp only [ladder,List.getElem_cons_succ,Nat.succ.injEq,step]
+      exact ih j next
+
+/-- D_(n-j) in (17), including the terminal D_0 = 0. -/
+def integerWidth (n j : ℕ) : ℕ := if j < n then n^(n-1-j)*(n-1)^j else 0
+
+theorem integer_width {n j : ℕ} (hn : 1 ≤ n) (hj : j < n) :
+    0 < integerWidth n j ∧
+    (integerWidth n j : ℝ) = (n:ℝ)^(n-1) * (((n:ℝ)-1)/n)^j := by
+  rw [integerWidth,ite_eq_left hj]
+  have pos : 0 < n := hn
+  constructor
+  · apply Nat.mul_pos (pow_pos pos _)
+    rcases j.eq_zero_or_pos with rfl|jp
+    · simp
+    · exact pow_pos (by omega) _
+  · rw [Nat.cast_mul,Nat.cast_pow,Nat.cast_pow,Nat.cast_sub hn,Nat.cast_one,div_pow,
+      ← mul_div_assoc,eq_div_iff (by positivity),mul_right_comm,← pow_add,
+      Nat.sub_add_cancel (by omega : j ≤ n-1)]
+
+/-- Integer attainment for every n, including n=1. The list runs from
+D_n down to D_1. The real game uses the casts of the natural differences
+and widths, with zero nominal prices and a full quota at budget one. -/
+theorem sharp_integer {n : ℕ} (hn : 1 ≤ n) :
+    let M := n^(n-1)
+    0 < M ∧ ∃ u : Group, u.items.length = n ∧ u.quota = n ∧
+      (∀ j : Index u, 0 < integerWidth n j.val ∧
+        (u.items.get j).nominal = 0 ∧ (u.items.get j).width = (integerWidth n j.val : ℝ) ∧
+        (u.items.get j).early = ((integerWidth n j.val - integerWidth n (j.val+1) : ℕ) : ℝ)) ∧
+      (∀ B, Game [u] 1 B ↔ (M:ℝ) ≤ B) ∧
+      (∀ B, LP [u] 1 B ↔ keep n * M ≤ B) := by
+  intro M
+  have pos : 0 < M := pow_pos hn _
+  have d : 0 < (M:ℝ) := by exact_mod_cast pos
+  let u := geometric hn M d
+  obtain ⟨len,quota,game,lp⟩ := sharp_ladder hn d
+  refine ⟨pos,u,len,quota,?_,game,lp⟩
+  intro j
+  have hj : j.val < n := j.isLt.trans_eq len
+  let r := ((n:ℝ)-1)/n
+  obtain ⟨nom,wid,early⟩ := ladder_row (hr:=ratio_range hn) (hd:=d.le) (n-1) j.val j.isLt
+  obtain ⟨positive,width⟩ := integer_width hn hj
+  have cast : (M:ℝ) = (n:ℝ)^(n-1) := Nat.cast_pow _ _
+  have next : (integerWidth n (j.val+1):ℝ) =
+      if j.val = n-1 then 0 else (M:ℝ)*r^(j.val+1) := by
+    split
+    · rename_i last
+      simp [integerWidth,show ¬j.val+1 < n by omega]
+    · rw [cast]
+      exact (integer_width hn (by omega : j.val+1 < n)).2
+  rw [← cast] at width
+  have price : (u.items.get j).early =
+      (integerWidth n j.val:ℝ) - integerWidth n (j.val+1) := by
+    rw [width,next]
+    exact early
+  have mono : integerWidth n (j.val+1) ≤ integerWidth n j.val := by
+    have nn := (u.items.get j).early_nonneg
+    rw [price,sub_nonneg] at nn
+    exact_mod_cast nn
+  exact ⟨positive,nom,wid.trans width.symm,by rw [Nat.cast_sub mono,price]⟩
 
 end
 end OPR14.Relax

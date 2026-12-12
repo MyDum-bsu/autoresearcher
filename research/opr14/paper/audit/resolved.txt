@@ -109,6 +109,7 @@ num-grid-h
 num-grid-pa
 num-hits
 num-hulls
+num-incumbent
 num-instances
 num-isolated
 num-large-1
@@ -120,6 +121,7 @@ num-large-6
 num-lean
 num-limit
 num-lp
+num-model
 num-modules
 num-multi
 num-named
@@ -148,6 +150,7 @@ num-relaxation-counts-scan
 num-relaxation-counts-strict_relaxation
 num-relaxation-counts-zero
 num-replay
+num-scale
 num-separate
 num-share-A-bound
 num-share-A-policy
@@ -164,6 +167,7 @@ num-sharp-ratio
 num-sharp-six
 num-sharp-small
 num-sharp-three
+num-singleton
 num-slack
 num-slope
 num-strict

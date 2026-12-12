@@ -11,11 +11,19 @@ and two numerical discrepancies. None of H, P or A failed an exact test.
 
 | Claim | Conclusion | Where to check |
 |---|---|---|
-| H | Strong NP-completeness for every fixed positive rational budget, one group, a common first price and integer data | [§3](paper/main.pdf#page=3), [reduction](lean/OPR14/Flat.lean) |
+| H | Strong NP-completeness for every fixed positive rational budget, one group with the quota in the input, a common first price and integer data | [§3](paper/main.pdf#page=3), [code correctness](lean/OPR14/Hardness.lean), [integer game](lean/OPR14/Flat.lean) |
 | P | Polynomial time for bounded local quotas, with the degree depending on the quota bound | [§4](paper/main.pdf#page=5), [price scan](algorithms.py), [exactness](lean/OPR14/Exact.lean) |
 | P′ | A group with few distinct positive widths can instead use exact mass tables | [§4.1](paper/main.pdf#page=7), [implementation](widths.py) |
 | A | Binary policies within $1+\epsilon$ for arbitrary quotas, accelerated to $O(n^2/\epsilon^2)$ arithmetic operations | [§5](paper/main.pdf#page=8), [basic DP](algorithms.py), [accelerated DP](relaxation.py), [bound](lean/OPR14/Accelerated.lean) |
-| R | The sharp worst-case ratio of binary optimum to fractional LP at size $n$ is $1/(1-(1-1/n)^n)$ | [§5.4](paper/main.pdf#page=9), [upper bound](lean/OPR14/Relaxed.lean), [attainment](lean/OPR14/Geometric.lean) |
+| R | The sharp worst-case ratio of binary optimum to fractional LP at size $n$ is $1/(1-(1-1/n)^n)$ | [§5.4](paper/main.pdf#page=10), [threshold policy](lean/OPR14/Relaxed.lean), [integer attainment](lean/OPR14/Geometric.lean) |
+
+The [cost model](paper/main.pdf#page=2) counts exact rational operations,
+comparisons, rounding, gcd, lcm and indexing at unit cost. For costs and
+budget with at most $\ell$ bits per numerator or denominator and a tolerance
+encoded in $\ell_\epsilon$ bits, put
+$\mathcal L=n\ell+\ell_\epsilon+\log(2n/\epsilon)$. The accelerated
+scheme operates on $O(\mathcal L)$-bit numbers. With schoolbook arithmetic
+it uses $O(n^2\mathcal L^2/\epsilon^2)$ bit operations.
 
 Integer input data can give policy costs separated by a fraction with
 exponentially large denominator. [Proposition 8](paper/main.pdf#page=12)
@@ -56,7 +64,7 @@ on 1,803 cases. The timings and ratios describe these inputs only.
 
 ## Actual worst-case ratios
 
-[Appendix A](paper/main.pdf#page=22) proves that, over all sizes at fixed
+[Appendix A](paper/main.pdf#page=23) proves that, over all sizes at fixed
 rational $0<\epsilon\le1$, the supremum of the returned policy ratio
 $J/V$ for $V>0$ is $1+\epsilon$ for the basic scheme and
 $\min(1+\epsilon,e/(e-1))$ for the accelerated one. The proof uses the
@@ -110,7 +118,7 @@ python -B -m research.opr14.benchmark --check
   bytes, including the floating diagnostics. Use the pinned environment
   for that comparison. [modes.json](receipts/modes.json) is a historical
   record at the original falsification commit. The expanded suite has
-  740 pytest cases.
+  744 pytest cases.
 * For a single run use `python -B -m research.opr14.falsify_opr14 --scipy --output tmp/opr14.json --csv tmp/opr14.csv`.
   The [scenario oracle](oracle.py) and a rational LP check the policy.
   The SciPy LP and MILP serve as diagnostics on 608 cases. The exact
@@ -129,21 +137,32 @@ package revisions and compiles the local sources in a fresh directory.
 
 ```sh
 python -B research/opr14/lean/check.py --list
-python -B research/opr14/lean/check.py
+python -B research/opr14/lean/check.py --lake-only
 ```
 
 The first command prints the [inventory](lean/Inventory.lean). The second
-runs Lean, `leanchecker` and five targeted proof mutations. Compare the
-[receipt](receipts/lean.json) and [raw axiom output](receipts/axioms.txt).
-The local development has 43 modules and 288 named theorems. The only
-reported axioms are `propext`, `Classical.choice` and `Quot.sound`.
+runs `lake build OPR14`, checks `#print axioms` and tests the statements.
+The [receipt](receipts/lean.json) and [raw output](receipts/axioms.txt)
+cover 43 modules and 304 named theorems. The only reported axioms are
+`propext`, `Classical.choice` and `Quot.sound`. The `--lake-only` run
+excludes the separate `leanchecker` replay.
+
+The [singleton control](lean/controls/Vacuity.lean) proves the former
+existential claim by choosing a one-item game after deciding exact cover.
+It checks both current statements against (7). Lean must reject the old
+proof for `Encoding.integer_reduction`. Seven further controls change
+individual conclusions and check where and why each proof fails.
 
 [§8](paper/main.pdf#page=17) maps the formal statements to the paper.
 The [game](lean/OPR14/Game.lean) has binary decisions with observation
 of prices. The repository's frozen linear-control model is separate.
-The reduction equivalence and size inequalities are formalized. NP
-membership, the complexity of constructing the reduction, the operation
-and bit bounds, P′ and correspondence with Python are paper arguments.
+For every valid code, `Code.encode` fixes the integer game used by both
+`integer_reduction` and [`joint`](lean/OPR14/Joint.lean). The sweep bound
+applies to its own least certificate, even when its charge exceeds the
+binary optimum. `Relax.sharp_integer` verifies every row of (17) and
+both optimal values for all $n\ge1$. NP membership, construction time,
+operation and bit bounds, P′, the limiting ratio and correspondence
+with Python are paper arguments.
 
 ## Check the paper
 
@@ -161,7 +180,7 @@ python -B -m learn.build_pack guide --track opr-14 --guides-root research/opr14 
 ```
 
 The [ledger](paper/audit/ledger.csv) and [layout check](paper/audit/visual.md)
-identify 239 rendered anchors and describe each page. For an optional
+identify 243 rendered anchors and describe each page. For an optional
 rehash of the twelve cited external PDFs pass `--sources DIR` to `audit.py`.
 The filenames in source-ledger order are `ghw.pdf`, `pw1.pdf`, `journal.pdf`,
 `two.pdf`, `prior.pdf`, `rec.pdf`, `tcs.pdf`, `rats.pdf`, `x3c.pdf`, `note.pdf`,
@@ -170,8 +189,9 @@ this work.
 
 ## Status
 
-Local candidate as of 12 December 2026. [§9](paper/main.pdf#page=19)
+Local candidate as of 12 December 2026. [§9.1](paper/main.pdf#page=20)
 compares the decision orders in GHW and the 3 December commitment paper.
 The [search record](receipts/priority.json) documents the finite literature
-screen and the supplied starting arguments. Priority, independent review
-and owner attestation remain open.
+screen and the supplied starting arguments. The independent review of
+`881203e` predates this revision. Priority, independent review of the
+revised candidate and owner attestation remain open.

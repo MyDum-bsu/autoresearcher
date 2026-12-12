@@ -19,13 +19,15 @@ and gives a fully polynomial approximation scheme (FPTAS) for binary
 adaptive policies. We prove that the worst possible ratio between the
 binary optimum and the fractional first-stage LP at size $n$ equals
 $1/[1-(1-1/n)^n]$. The LP supplies a single scale for an FPTAS using
-$O(n^2/\epsilon^2)$ arithmetic operations. We derive sharp worst-case ratios for both
+$O(n^2/\epsilon^2)$ unit-cost operations on exact rationals. The operation
+count is independent of the bit lengths of the costs and budget.
+We derive sharp worst-case ratios for both
 implemented schemes as functions of the tolerance. Two families of integer
 instances exhibit superpolynomially small gaps, including a gap between distinct
-first decisions. The mathematical results include Lean 4 proofs of the
-reduction equivalence, finite search, sharp LP gap and approximation
-inequalities. The complexity analysis and the correspondence with
-Python are paper arguments.
+first decisions. Lean 4 proofs cover the explicit reduction for every
+valid code, finite search, the threshold policy bound, integer attainment
+of the LP gap and approximation inequalities. The complexity analysis
+and the correspondence with Python are paper arguments.
 
 ## 1. Model and results
 
@@ -66,8 +68,8 @@ Throughout, page references count PDF pages from one. Source identities,
 page ranges and full digests are in the source ledger.
 
 **Theorem H.** Fix any rational $g>0$ and set $\Gamma=g$. Deciding (1) is
-strongly NP-complete even with one group, one common positive integer
-first price, nonnegative integer nominal prices, strictly positive integer
+strongly NP-complete even with one group whose quota $p$ is part of the
+input, one common positive integer first price, nonnegative integer nominal prices, strictly positive integer
 widths and a nonnegative integer threshold. Consequently a pseudopolynomial
 exact algorithm on this subfamily would imply $\mathrm P=\mathrm{NP}$.
 
@@ -91,8 +93,18 @@ The accelerated scheme uses $O(n^2/\epsilon^2)$ arithmetic operations
 and $O(n^2/\epsilon)$ working entries. It uses the sharp LP comparison
 of Theorem R in §5.4. The basic scheme of §§5.1–5.3 needs no auxiliary
 LP and takes $O(nK^2\log(2n))$ operations and $O(nK)$ entries, for
-$K=\lceil 2(n+1)/\epsilon\rceil+n+1$. Both schemes use exact rational
-comparisons and masses.
+$K=\lceil 2(n+1)/\epsilon\rceil+n+1$.
+
+**Cost model.** We count each exact rational addition, subtraction,
+multiplication, division and comparison at unit cost, as well as integer
+rounding, gcd, lcm and index operations. Space counts entries. Let $\ell$
+bound the bit length of each input cost or budget numerator and denominator,
+and let $\ell_\epsilon$ count the bits of both parts of the rational tolerance.
+The LP scan and rounding use $O(n\ell)$-bit numbers. For both schemes in A
+the bit length per entry or operand is
+$O(n\ell+\ell_\epsilon+\log(2n/\epsilon))$. The arithmetic counts at fixed
+$\epsilon$ are independent of numerical precision. Sections 4 and 5 give
+the separate bit analysis.
 
 **Scope.** [GHW, §7, p. 24](https://arxiv.org/pdf/2602.16465v1#page=24)
 asks about pseudopolynomial time, conjectures polynomial solvability for
@@ -427,15 +439,19 @@ For a supplied early set there is just one local list per group, which
 gives $H=n$. The bound in (9) also covers the direct single-list
 verification used for membership in NP.
 
-For bit complexity, between widths every prefix is an integer plus
-$\theta$ times a sum of at most $n_j$ reciprocal positive widths.
-Clearing the local denominators costs at most their summed bit lengths.
-A crossing is one ratio of these coefficients. Evaluating a fill uses
-differences of prefix sums at this one rational price. The global
-objective adds at most $2n$ such terms plus fees and the shared charge.
-All numbers have polynomial bit length. Each candidate is evaluated
-from the input, so no chain of intersections accumulates across
-candidates. This proves the polynomial claim in the binary model. $\square$
+For bit complexity, write $\operatorname{num}$ and $\operatorname{den}$
+for the reduced numerator and positive denominator. Between widths every
+prefix is an integer plus $\theta$ times a sum of at most $n_j$ reciprocal
+positive widths. Clearing with $P_D=\prod_{D_i>0}\operatorname{num}(D_i)$
+gives $O(n\ell)$ bits for these coefficients and hence for each crossing.
+At a fixed candidate $\theta$, $Q=\operatorname{den}(\theta)P_D$ clears
+all segment lengths, prefix sums and fill amounts. Multiplying $Q$ by
+the product of all input price, width and budget denominators clears
+the entire objective. Its terms sum to at most $O(n)$ times the largest
+price plus the shared charge. Thus numerators and denominators use
+$O(n\ell)$ bits, also for the constant number of products and differences
+in each interpolation. Each trial starts from the input. This proves
+the polynomial claim in the binary model. $\square$
 
 Lean uses the slightly larger grid obtained by dividing at every global
 width before taking roots. It proves a binomial bound per group, at most
@@ -653,23 +669,37 @@ indices are discarded. The front is a maximizer. Each index enters
 and leaves at most once per run. Maximize over the constant number
 of runs, keeping an attaining split. This proves the bound. $\square$
 
-**Bit and time bounds.** At a fixed price and bucket size, multiply masses
-within each group by the LCM of the denominators of the defined coefficients
-$\tau/c_i,\tau/(c_i+D_i),\theta/(c_i+D_i)$. Include one as a constant.
-This clears all mass denominators for all integer indices. Absent lines
-in (10) require no division. A scaled entry lies between zero and the
-group size times this scale. Deque scores and intercepts use only a
-further polynomial-size index factor and signed arithmetic. The LCM has
-bit length at most the sum of the coefficient bit lengths. Those are
-polynomial in the input size, the bit length of $\epsilon$ and $\log K$,
-since $U$ is a sum of input-derived rationals, the guess only shifts by
-$O(\log n)$ bits and the bucket price divides by the original positive
-budget. There is no propagation of denominators between guesses. Exact
-integer operations, including gcd and ceiling, consequently have polynomial
-bit cost. Evaluating $K+1$ trials per guess proves the arithmetic bound
-for the basic scheme. Storage of all backtracking choices takes $O(nK)$ entries, and
-two rows suffice during the search. Sorting the initial costs is absorbed
-by this bound. This completes the basic version of A.
+**Bit and time bounds.** The static sum $U$ has $O(n\ell)$ bits by clearing
+the input denominators once. A guess shifts by $O(\log(2n))$ bits.
+Hence $\tau$ and $\theta=k\tau/\Gamma$ use
+$O(\mathcal L)$ bits for $\mathcal L=n\ell+\ell_\epsilon+\log(2n/\epsilon)$.
+In each trial the routine `_group_dp` scales masses by the LCM of up to
+$3n_j$ denominators, those of $\tau/c_i,\tau/(c_i+D_i),\theta/(c_i+D_i)$
+within group $j$. Omit quotients with zero divisor. This LCM divides
+$$
+  \operatorname{den}(\tau)\operatorname{den}(\theta)
+  \prod_{i\in G_j:\ c_i>0}\operatorname{num}(c_i)
+  \prod_{i\in G_j:\ c_i+D_i>0}\operatorname{num}(c_i+D_i).
+$$
+Indeed each quotient denominator divides the denominator of its dividend
+times the numerator of its divisor. The two shared denominators therefore
+enter this product only once. Each local factor has $O(\ell)$ bits.
+The scale has $O(\mathcal L)$ bits and clears (10) for every bucket index.
+Every scaled entry lies between zero and $n_j$ times the scale. Signed
+deque scores, intercepts and products by indices still use $O(\mathcal L)$ bits.
+Trimming preserves the group denominator. Trials never accumulate scales.
+
+Each guess takes $K+1$ trials of $O(nK)$ arithmetic operations. Two rows
+suffice for the search and the backtracking choices take $O(nK)$ entries.
+This includes initial sorting and proves the basic version of A.
+
+For a conservative bit bound one can charge $O(\mathcal L^2)$ elementary bit
+operations per arithmetic operation with schoolbook arithmetic. In a gcd,
+long division of $s$ bits by $t\le s$ bits costs $O((s-t+1)t)$. Successive
+length drops telescope and two Euclidean steps at least halve the larger
+argument. The same quadratic bound thus covers gcd, lcm and reduction of
+fractions. This accounts for the cost of exact arithmetic separately from
+the number of table updates.
 
 ### 5.4. One estimate from a sharp LP bound
 
@@ -688,8 +718,8 @@ represented by linear inequalities.
 $$
                        a_n V\le L_*\le V.                            \tag{15}
 $$
-The left inequality holds with equality for some $V>0$ at each $n$,
-even with integer data, a single full quota and $\Gamma=1$.
+The integer instance (17) attains the left inequality with equality
+at every $n$, with $V=n^{n-1}>0$, a single full quota and $\Gamma=1$.
 A feasible binary policy with a price
 certificate of cost at most $L_*/a_n$ is computable in $O(n^2)$ arithmetic
 operations. In particular $V\le2L_*$.
@@ -712,7 +742,7 @@ There is just one sorted list per group and every prefix has the
 structure of Lemma 4. Freeze these lists and repeat the price scan with
 quota $p_j$. A price above $D_{\max}$ can again be lowered to that width.
 Equation (9) applies with $H=n$. This computes an attained LP optimum
-in $O(n^2)$ arithmetic operations with polynomial bit lengths. The
+in $O(n^2)$ unit-cost rational operations on $O(n\ell)$-bit numbers. The
 one-item example O14-C10 in the Graveyard explains why the widths
 themselves cannot be clipped.
 
@@ -749,10 +779,11 @@ nondecreasing. Thus the least actual certificate cost $W$ found satisfies
 $V\le W\le H(r)$ for **every** $0\le r<1$. If all $x_i>0$, the quota
 argument above forces every group to be full. At zero threshold buy
 everything and set the price to zero. Then $W\le\sum_i C_i$. All thresholds
-can be evaluated in $O(n^2)$ operations. The prices, refilled masses,
-ratios and charges in this step still have polynomial bit length, since
-each stage uses sums of input-derived rationals and only a constant
-number of successive scalings.
+can be evaluated in $O(n^2)$ arithmetic operations. The common denominator
+$Q$ of §4 still clears the refilled masses and every listed threshold.
+At such an $r$, the positive integer $Q-Qr$ clears the scaled price and
+all scaled, capped and trimmed late masses. Clearing input prices as
+in §4 again gives $O(n\ell)$ bits per number.
 
 **The sharp factor.** Order the $n$ items by decreasing refilled $x_i$,
 ignoring group boundaries, and let $S_i=\sum_{j\le i} C_j$, $S_0=0$.
@@ -783,7 +814,7 @@ $$
 $$
 Thus $a_n W\le L_*$, proving the asserted policy bound.
 
-**Attainment.** For $n=1$ use a single item $(1,0,1)$. For $n\ge2$ take
+**Attainment.** Use $0^0=1$ so that $n=1$ gives the single item $(1,0,1)$. Take
 one group with $p=n$, budget one, nominal prices zero, and
 $$
       D_0=0,\qquad D_i=n^{i-1}(n-1)^{n-i},\qquad
@@ -845,11 +876,13 @@ and at most $2L_*+\epsilon L_*\le K'\tau$. The proof of (12) otherwise
 applies verbatim, including strict improvement pruning. In particular
 an incumbent can win without any new DP solution.
 
-There are $O(1/\epsilon)$ trial prices. Lemma 7 costs $O(nK')$ operations
-per trial, giving $O(n^2/\epsilon^2)$ overall with $O(n^2/\epsilon)$
-working entries. The initial scan and threshold sweep fit these bounds.
-As $L_*$ has polynomial bit length, the common-denominator argument of
-§5.3 still applies. This proves the accelerated bound in A.
+There are $O(1/\epsilon)$ trial prices. Lemma 7 costs $O(nK')$ arithmetic
+operations per trial, giving $O(n^2/\epsilon^2)$ such operations overall
+with $O(n^2/\epsilon)$ working entries. The initial scan and threshold
+sweep fit these bounds. Since $L_*$ uses $O(n\ell)$ bits, §5.3 applies
+with the same $\mathcal L$ to (18). In the binary model this gives, for example,
+$O(n^2\mathcal L^2/\epsilon^2)$ bit operations and $O(n^2\mathcal L/\epsilon)$ working
+bits. This proves the accelerated bound in A.
 
 ## 6. Why strong hardness and an FPTAS coexist
 
@@ -1237,12 +1270,15 @@ threshold. Its proof preserves the chosen early sets through the
 comparison with the saddle point and the binary response.
 
 For H, `Single` uses a finite ground set, a common first cost and the
-same ordering of quantifiers. `integer_reduction` expands the game
-directly in the conclusion, starting only from indexed three-element
-subsets and a positive numerator and denominator. `group_of_single`
-constructs one list of equal cardinality and proves equivalence at
-**every** budget and threshold. `Encoding.joint` instantiates P and A on
-the very games constructed in H. It supplies a price cell and winner
+same ordering of quantifiers. Given indexed triples $X$, `code_exists`
+supplies a code of primes, multipliers and copy counts. For **every**
+such $w$ and positive $a,b$, `Code.encode` fixes all the data in (7)
+using integer arithmetic, including $\lceil a/b\rceil$ anchors.
+`integer_reduction` proves the size bounds and expands the binary game
+for that output in its conclusion. `group_of_single` proves that
+`listGroup` preserves every row and the decision at every budget and
+threshold. `Encoding.joint` instantiates P and A on this enumeration
+of the same output. It supplies a price cell and winner
 $V$ satisfying $Game(B)\Longleftrightarrow V\le B$ for all $B$, an
 exact cover equivalence at the integer threshold, and an attained DP
 bound in $[V,(1+\epsilon)V]$ for every positive $\epsilon$. Exhausting
@@ -1251,9 +1287,11 @@ the exact scan on these instances can take exponential time.
 ### 8.2. Declaration map
 
 All names are relative to `OPR14`. The main entry points are
-`Encoding.integer_reduction` and `Encoding.joint` for H,
+`Encoding.Code.correct`, `Encoding.fixed_budget` and
+`Encoding.integer_reduction` for H,
 `Scan.game_exact` for P, `Buckets.game_approximation` and
-`Fast.accelerated` for A, `Relax.gap` and `Relax.sharp` for R, and
+`Fast.accelerated` for A, `Relax.gap`, `Relax.sweep_bound` and
+`Relax.sharp_integer` for R, and
 `exact_and_approximate` for the common optimum. The following map uses
 the module basenames under `lean/OPR14/`. `lean/Inventory.lean` contains
 every fully qualified theorem name.
@@ -1272,8 +1310,9 @@ every fully qualified theorem name.
   `Code.blocks`, `Code.den_bounds` and `Code.item_bounds`.
 * **Lemma 3 and H.** `Anchors` proves `attack_bound`, `signed_attack`,
   `first_iff`, `reduction_iff` and `rational_budget`. `Hardness` and `Flat`
-  discharge the input, cost and size hypotheses via `Encoding.Code.correct`,
-  `Encoding.fixed_budget` and the integer reduction. `Relabel` proves
+  give the equivalence for every code, existence for every input and
+  the bounds on the explicit integer game. `Code.one_lt_size` excludes
+  a singleton output. `Relabel` proves
   `single_map`, `Buckets.game_single` and `Buckets.group_of_single`.
   `Joint` combines the three main results.
 * **Lemma 4 and P.** In `Scan`, `Segments`, `Cells` and `Scan` establish
@@ -1290,13 +1329,22 @@ every fully qualified theorem name.
   `round_all`, `good_guess`, `dyadic`, `scheme`, `approximation` and
   the ratio against every feasible binary threshold.
 * **Theorem R.** In `Relax`, `Refill` gives `exchange`, `refill`
-  and `coverage`. `Threshold` gives `ratios`, `product_bound` and
-  `curve_bound`. `Relaxed` establishes `of_game`, `gap` and `twice`.
-  The gap holds for any nonnegative lower bound on all binary game
-  thresholds and any feasible LP bound. In `Geometric`, `sharp` realizes
-  the two threshold predicates at $D$ and $a_nD$ for every $D>0$ in
-  a single full group of size $n$ at budget one. It lists the items in
-  decreasing order of width. `Polyhedral` proves `uniform_gap` for the
+  and `coverage`. `Threshold` extends the finite comparisons to every
+  $r$ by `curve_of_cuts` and proves `ratios`, `product_bound` and
+  `curve_bound`. In `Relaxed`, `policy_gap` needs only $W\ge0$,
+  $W\le H(r)$ at the listed thresholds and $W\le\sum_i C_i$ when
+  all $x_i>0$. A `Sweep` assigns each listed threshold a feasible
+  game bound at most (16) and satisfies the last comparison at zero.
+  `sweep_exists` constructs one after refill. For **any** such sweep,
+  `sweep_bound` gives a minimizing threshold and proves $W\le L_*/a_n$
+  at an LP optimum. `gap` specializes the comparison to a lower bound
+  on all feasible games. `of_game` and `twice` give the other inequalities.
+  In `Geometric`, `sharp` gives thresholds $D,a_nD$ for any real $D>0$.
+  `sharp_integer` takes $D=n^{n-1}$ and verifies each integer width
+  $D_{n-j}$ and first price $D_{n-j}-D_{n-j-1}$ at list position
+  $j=0,\ldots,n-1$, including the singleton case. Both thresholds
+  hold on this same full group at budget one.
+  `Polyhedral` proves `uniform_gap` for the
   two simultaneous late-cost programs over arbitrary nonnegative price
   sets. This last theorem concerns their inequalities directly.
 * **Accelerated A.** `Relax.Clipped.encode` and `Relax.Clipped.decode`
@@ -1306,6 +1354,8 @@ every fully qualified theorem name.
   `Stride` gives `menu_size`, `witness` and `positive`.
   `Accelerated` proves `accelerated` for every feasible incumbent
   bounded by the static certificate, including the stopping cases.
+  `accelerated_sweep` uses $I=\min(U,W)$ and bounds the winning charge
+  by both $(1+\epsilon)V$ and $V/a_n$.
 * **Proposition 8.** Under `Gap`, the modules `Gap`, `CRT`, `Family` and
   `Separation` give `policy_value`, `fractions`, `Family.integer_bounds`,
   `Family.game`, `no_instance` and `yes_instance`. The last two construct
@@ -1319,33 +1369,39 @@ every fully qualified theorem name.
 
 ### 8.3. Verification boundary
 
-Lean 4 version 4.35.0-rc2 and the pinned Mathlib revision were used.
-`lean/check.py` builds the sources in import order in a fresh directory,
-without project objects in the search path. It runs `#print axioms` on
-each named theorem, checks the complete output against an allowlist and
-runs `leanchecker` on the local modules. The external packages and Lean
-binaries remain trusted. The completed check covered 43 modules and
-288 named theorems. The only reported axioms were `propext`, `Classical.choice` and `Quot.sound`.
-The receipts contain package revisions, source digests, the raw axiom
-output and the inventory order.
+Using Lean 4.35.0-rc2 and the pinned Mathlib revision,
+`lean/check.py --lake-only` runs `lake build OPR14` in a fresh directory
+and checks `#print axioms` for every inventoried theorem. The external
+packages and Lean binaries remain trusted. The check covered 43 modules
+and 304 named theorems. The only reported axioms were `propext`,
+`Classical.choice` and `Quot.sound`. The receipts record the package
+revisions, source digests, raw axiom output and statement controls.
+This run excludes a separate `leanchecker` replay.
 
-Five controls each change one conclusion in memory. H adds one to the
+The singleton control proves the former existential claim by splitting
+on exact cover and choosing one item with a yes or no answer. It then
+checks both current statements against the formulas in (7). Applying
+the singleton proof to `integer_reduction` must fail at the output fixed by `Code.encode`.
+
+Seven controls each change one conclusion in memory. H adds one to the
 required quota. P demands feasibility one unit below the attained value.
-A replaces $1+\epsilon$ by $1-\epsilon$. The gap control adds one to
-the left side of (15), and the accelerated scheme control subtracts
+A replaces $1+\epsilon$ by $1-\epsilon$. Three controls add one to
+the left side of (15), the chosen sweep charge or an integer width in
+(17), respectively. The accelerated scheme control subtracts
 $\epsilon L_*$ instead of adding it to the charge bound. Each altered
 proof must fail at a specific step with the changed target in its
 diagnostic. The last change also invalidates two subsequent uses.
 
 The reduction equivalence and explicit bounds do not encode a machine
-model, the NP-completeness of X3C or a class separation. Polynomial time,
+model, the NP-completeness of X3C or a class separation. Operation counts,
 bit lengths, the finer prefix count, Corollary P′, pruning, Lemmas 7 and
-9, the integer scaling and limiting ratio of (17), and the link between
-the general polyhedral programs and adaptive decisions are paper
-arguments. The formal searches use finite sets, real operations and
-classical choice. Python implements the algorithms separately. This is
-a local kernel check. Code extraction, independent semantic review,
-priority certification and attestation are outside it.
+9, the limit $e/(e-1)$ and the link between the general polyhedral
+programs and adaptive decisions are paper arguments. The formal searches
+use finite sets, real operations and classical choice. The Python
+implementation of the sweep, its trimming and tie rules, and the
+lower examples for Proposition 10 are analyzed on paper. This local
+check excludes code extraction, independent semantic review, priority
+certification and attestation.
 
 ## 9. Priority and applicability
 
@@ -1563,11 +1619,14 @@ The same suprema hold for the respective charged bounds. For both
 lower bounds one can require integer costs, strictly positive widths
 and budget one. The second lower bound uses only unit quotas.
 
-*Upper bounds.* Apply (2) to both schemes. In the accelerated scheme
-the threshold sweep of Theorem R also gives a feasible incumbent
-costing at most $L_*/a_n\le V/a_n$. The subsequent search keeps or
-improves its bound. Since $1/a_n\le e/(e-1)$ this proves both upper
-bounds, even for the charged amounts.
+*Upper bounds.* Apply (2) to both schemes. At zero budget the static
+charge equals $V$. Otherwise the accelerated scheme starts with
+$I=\min(U,W)$, where $W$ is the least trimmed certificate charge in
+§5.4. Each charge satisfies (16) at its threshold and the all-positive
+case uses price zero at $r=0$. Theorem R gives $I\le W\le L_*/a_n\le V/a_n$.
+The search keeps or improves $I$, as in `Fast.accelerated_sweep`.
+Since $1/a_n\le e/(e-1)$ this proves both upper bounds, even for the
+charged amounts.
 
 ### A.1. Basic scheme and the last admissible bucket
 

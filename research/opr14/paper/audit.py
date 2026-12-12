@@ -113,9 +113,17 @@ def inventory():
     data = receipt("lean")
     index = (ROOT / "lean/Inventory.lean").read_text()
     names = re.findall(r"^#print axioms (OPR14\.\S+)$", index, re.M)
-    require(len(set(names)) == len(names) == data["theorem_count"] == 288, "Lean inventory")
-    require(len(data["leanchecker_modules"]) == 43, "Kernel module count")
-    require(set(data["rejected_mutations"]) == set("HPAGF"), "Mutation list")
+    require(len(set(names)) == len(names) == data["theorem_count"] == 304, "Lean inventory")
+    modules = re.findall(r"^import (OPR14\.\S+)$", index, re.M)
+    require(len(modules) == 43 and sorted(data["lake_modules"]) == modules, "Lake modules")
+    require(set(data["rejected_mutations"]) == set("HPAGWRF"), "Mutation list")
+    control = data["vacuity_control"]
+    require(
+        control["legacy_singleton_proof"] == "accepted"
+        and control["singleton_substitution"] == "rejected"
+        and control["fixed_instances"] == ["integer_reduction", "joint"],
+        "Singleton substitution control",
+    )
     for path, sha in data["source_sha256"].items():
         require(digest(ROOT / "lean" / path) == sha, "Changed Lean source", path)
     log = RECEIPTS / "axioms.txt"
@@ -132,10 +140,17 @@ def inventory():
 
 # Only cite verified subclaims. In particular no machine model is attributed to Lean.
 STATEMENTS = {
-    "H": ("Encoding.integer_reduction Encoding.joint", "§3.2 for the complexity reduction"),
+    "H": (
+        "Encoding.Code.correct Encoding.fixed_budget Encoding.integer_reduction Encoding.joint",
+        "§3.2 for the complexity reduction",
+    ),
     "P": ("Scan.game_exact Scan.knots_count Scan.option_count", "§4 for XP and bit costs"),
     "A": ("Buckets.game_approximation Fast.accelerated", "§5 for runtime and bit costs"),
-    "R": ("Relax.gap Relax.sharp Relax.uniform_gap", "§5.4 for scaling, limit and runtime"),
+    "R": (
+        "Relax.gap Relax.policy_gap Relax.sweep_exists Relax.sweep_bound "
+        "Relax.sharp_integer Relax.uniform_gap",
+        "§5.4 for limit and runtime",
+    ),
     "Pprime": ("", "§4.1, widths.py and receipts/widths.json"),
     "1": ("Buckets.game_iff_price Buckets.observation_policy", "§2, GHW p. 5"),
     "2": ("game_iff_cover Encoding.code_exists Encoding.Code.den_bounds", "§3.1"),
@@ -145,7 +160,10 @@ STATEMENTS = {
     "6": ("Buckets.dp_attained Buckets.dp_dominates Buckets.Packed.trim", "§5.2"),
     "7": ("", "§5.3 and test_opr14.py/test_fast_transition_against_definition"),
     "8": ("Gap.no_instance Gap.yes_instance", "§6 for prime choice and asymptotics"),
-    "10": ("", "Appendix A, sharpness.py and receipts/sharpness.json"),
+    "10": (
+        "Fast.accelerated_sweep",
+        "Finite-size upper bound only. Appendix A, sharpness.py and receipts/sharpness.json",
+    ),
     "9": ("", "§7.1, oracle.py and receipts/falsification.json"),
 }
 EQUATIONS = [
@@ -155,7 +173,7 @@ EQUATIONS = [
     "support_equal",
     "game_iff_cover",
     "Encoding.triple_inverse",
-    "Encoding.fixed_budget",
+    "Encoding.integer_reduction",
     "signed_attack",
     "paper §4, algorithms.py/exact",
     "Buckets.offer_spec",
@@ -165,7 +183,7 @@ EQUATIONS = [
     "Relax.estimate_exists",
     "Relax.gap",
     "Relax.feasible_threshold",
-    "Relax.sharp",
+    "Relax.sharp_integer",
     "Fast.witness",
     "paper §7.1, oracle.py",
     "paper Appendix A, algorithms.py and relaxation.py",
@@ -200,9 +218,13 @@ def proofs(book):
         book.resolve("result-" + label, " | ".join([*parts, explanation]))
     for i, item in enumerate(EQUATIONS, 1):
         book.resolve(f"eq-{i}", item if item.startswith("paper ") else lean(item))
-    book.number("lean", "288 named theorems", "receipts/axioms.txt")
-    book.number("modules", "43 modules", "receipts/lean.json, leanchecker_modules")
-    book.number("controls", "Five controls", "receipts/lean.json, rejected_mutations")
+    book.number("lean", "304 named theorems", "receipts/axioms.txt")
+    book.number("modules", "43 modules", "receipts/lean.json, lake_modules")
+    book.number("controls", "Seven controls", "receipts/lean.json, rejected_mutations")
+    book.number("singleton", "The singleton control proves", "receipts/lean.json, vacuity_control")
+    book.number("model", "Cost model.", "§§1, 4, 5.3–5.5, algorithms.py and relaxation.py")
+    book.number("scale", "This LCM divides", "§5.3 and algorithms.py/_group_dp")
+    book.number("incumbent", "The search keeps or improves", lean("Fast.accelerated_sweep"))
     book.number("common", "Encoding.joint instantiates", lean("Encoding.joint"))
 
 

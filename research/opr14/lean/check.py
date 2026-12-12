@@ -1,4 +1,4 @@
-"""Rebuild every OPR14 source offline, replay its kernel declarations and audit axioms.
+"""Rebuild OPR14 offline with Lake, audit axioms and test the statement controls.
 
 Use an existing checkout of the exact package manifest. Nothing from a
 precompiled project library is added to LEAN_PATH. This is a local check,
@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from graphlib import TopologicalSorter
@@ -27,6 +28,7 @@ KEYS = {
     "OPR14.Encoding.fixed_budget",
     "OPR14.Encoding.integer_reduction",
     "OPR14.Encoding.Code.correct",
+    "OPR14.Encoding.Code.one_lt_size",
     "OPR14.Encoding.joint",
     "OPR14.exact_and_approximate",
     "OPR14.Gap.Family.game",
@@ -34,11 +36,16 @@ KEYS = {
     "OPR14.Gap.yes_instance",
     "OPR14.Scan.game_exact",
     "OPR14.Relax.gap",
+    "OPR14.Relax.policy_gap",
+    "OPR14.Relax.sweep_exists",
+    "OPR14.Relax.sweep_bound",
     "OPR14.Relax.sharp",
+    "OPR14.Relax.sharp_integer",
     "OPR14.Relax.uniform_gap",
     "OPR14.Relax.estimate_exists",
     "OPR14.Fast.witness",
     "OPR14.Fast.accelerated",
+    "OPR14.Fast.accelerated_sweep",
     "OPR14.Buckets.observation_policy",
     "OPR14.Buckets.game_iff_price",
     "OPR14.Buckets.game_approximation",
@@ -46,6 +53,8 @@ KEYS = {
 RECEIPTS = HERE.parent / "receipts"
 ELAN = Path.home() / ".elan/bin"
 INVENTORY = HERE / "Inventory.lean"
+VACUITY = HERE / "controls/Vacuity.lean"
+LAKE_FILES = (HERE / "lakefile.toml", HERE / "lake-manifest.json", HERE / "lean-toolchain")
 
 
 def require(condition, message):
@@ -57,14 +66,27 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def run(argv, env=None):
-    result = subprocess.run(argv, env=env, cwd=HERE, text=True, capture_output=True)
+def run(argv, env=None, *, cwd=HERE):
+    result = subprocess.run(argv, env=env, cwd=cwd, text=True, capture_output=True)
     output = result.stdout + result.stderr
     require(result.returncode == 0, f"{argv[0]} exited with {result.returncode}\n{output}")
     return output
 
 
+def check_shortcuts(source, label):
+    require(
+        not re.search(
+            r"\b(sorry|sorryAx|admit|axioms?|unsafe|implemented_by|native_decide|"
+            r"run_tac|run_cmd|elab|extern|opaque|partial|macro|trustCompiler)\b|^\s*#",
+            source,
+            re.MULTILINE,
+        ),
+        f"Prohibited declaration or proof shortcut in {label}",
+    )
+
+
 def inspect_sources():
+    check_shortcuts(VACUITY.read_text(), VACUITY)
     modules = {}
     names = {}
     edges = {}
@@ -72,15 +94,7 @@ def inspect_sources():
         module = "OPR14." + file.stem
         text = file.read_text()
         modules[module] = file
-        require(
-            not re.search(
-                r"\b(sorry|sorryAx|admit|axioms?|unsafe|implemented_by|native_decide|"
-                r"run_tac|run_cmd|elab|extern|opaque|partial|macro|trustCompiler)\b|^\s*#",
-                text,
-                re.MULTILINE,
-            ),
-            f"Prohibited declaration or proof shortcut in {module}",
-        )
+        check_shortcuts(text, module)
         edges[module] = []
         namespaces = []
         for line in text.splitlines():
@@ -139,6 +153,12 @@ def package_paths():
     require(sha(MANIFEST.read_bytes()) == PIN, "Changed dependency manifest")
     pin = json.loads(MANIFEST.read_text())
     revisions = {p["name"]: p["rev"] for p in pin["packages"]}
+    # Only the local project name and the explicit input revision differ.
+    pin["name"] = "opr14"
+    for p in pin["packages"]:
+        if p["name"] == "mathlib":
+            p["inputRev"] = p["rev"]
+    require(json.loads((HERE / "lake-manifest.json").read_text()) == pin, "Changed Lake pins")
     source = os.environ.get("ARO_LEAN_LAKE_DIR")
     roots = (
         [Path(source).expanduser()]
@@ -156,8 +176,62 @@ def package_paths():
         for name, rev in revisions.items():
             head = run(["git", "--no-optional-locks", "-C", pkg / name, "rev-parse", "HEAD"])
             require(head.strip() == rev, f"Unexpected revision for {name}")
-        return [str(p) for p in libs if p.is_dir()], revisions
+        return [str(p) for p in libs if p.is_dir()], revisions, pkg
     raise FileNotFoundError("Set ARO_LEAN_LAKE_DIR to a hydrated, pinned .lake directory")
+
+
+def rejected(source, env, label):
+    result = subprocess.run(
+        [ELAN / "lean", "-j2", "--json", "--stdin"],
+        text=True,
+        input=source,
+        capture_output=True,
+        env=env,
+        cwd=HERE,
+    )
+    require(result.returncode == 1 and not result.stderr, f"{label} control: {result.stderr}")
+    return sorted(map(json.loads, result.stdout.splitlines()), key=lambda d: d["pos"]["line"])
+
+
+def vacuity_probe(modules):
+    """Try the calibrated one-item proof against the actual public type of H."""
+    source = modules["OPR14.Flat"].read_text()
+    start = source.index("theorem integer_reduction ")
+    statement = source[start : source.index(":= by", start)]
+    example = statement.replace("theorem integer_reduction", "example", 1)
+    control = VACUITY.read_text()
+    end = "end OPR14.Encoding"
+    require(control.count(end) == 1, "Expected a single control namespace")
+    return control.replace(end, example + ":= by\n  exact singleton_answer X ha hb\n\n" + end)
+
+
+def challenge_vacuity(modules, env):
+    print("Checking the singleton proof and the two encoded games", flush=True)
+    # Missing dependencies or a broken singleton proof must never count as rejection.
+    report = run([ELAN / "lean", "-j2", VACUITY.relative_to(HERE)], env)
+    require(not report.strip(), f"Vacuity calibration diagnostics: {report}")
+    attempt = vacuity_probe(modules)
+    errors = rejected(attempt, env, "singleton substitution")
+    require(len(errors) == 1, f"Unexpected singleton diagnostics: {errors}")
+    diagnostic = errors[0]
+    line = diagnostic["pos"]["line"]
+    goal = "let z := w.encode a b"
+    require(
+        diagnostic["severity"] == "error"
+        and attempt.splitlines()[line - 1].strip() == "exact singleton_answer X ha hb"
+        and diagnostic["data"].startswith("Type mismatch\n  singleton_answer X ha hb")
+        and "∃ I p C B c D," in diagnostic["data"]
+        and "but is expected to have type\n  " + goal in diagnostic["data"],
+        f"Singleton substitution failed for a different reason: {diagnostic}",
+    )
+    return {
+        "legacy_singleton_proof": "accepted",
+        "fixed_instances": ["integer_reduction", "joint"],
+        "singleton_substitution": "rejected",
+        "required_output": goal,
+        "proof_line": line,
+        "probe_sha256": sha(attempt.encode()),
+    }
 
 
 def challenge_proofs(modules, env):
@@ -167,11 +241,11 @@ def challenge_proofs(modules, env):
             "H",
             "Flat",
             "integer_reduction",
-            "S.card + T.card = p ∧",
-            "S.card + T.card = p + 1 ∧",
-            "change _ ↔ Single I",
+            "S.card + T.card = z.quota ∧",
+            "S.card + T.card = z.quota + 1 ∧",
+            "change _ ↔ Single z.items",
             "is not definitionally equal to target",
-            "#S + #T = p + 1",
+            "#S + #T = z.quota + 1",
         ),
         (
             "P",
@@ -204,6 +278,26 @@ def challenge_proofs(modules, env):
             "keep (count us) * V + 1 ≤ B",
         ),
         (
+            "W",
+            "Relaxed",
+            "sweep_bound",
+            "cost r ≤ B / keep (count us)",
+            "cost r + 1 ≤ B / keep (count us)",
+            "(le_div_iff₀' (keep_pos size)).mpr",
+            "Application type mismatch",
+            "keep (count us) * (cost r + 1) ≤ B",
+        ),
+        (
+            "R",
+            "Geometric",
+            "sharp_integer",
+            "(u.items.get j).width = (integerWidth n j.val : ℝ) ∧",
+            "(u.items.get j).width = (integerWidth n j.val : ℝ) + 1 ∧",
+            "wid.trans width.symm",
+            "Application type mismatch",
+            "= ↑(integerWidth n ↑j) + 1",
+        ),
+        (
             "F",
             "Stride",
             "witness",
@@ -222,18 +316,7 @@ def challenge_proofs(modules, env):
         end = source.index(":= by", start)
         require(source[start:end].count(old) == 1, f"Changed statement of {theorem}")
         changed = source[:start] + source[start:end].replace(old, new) + source[end:]
-        result = subprocess.run(
-            [ELAN / "lean", "-j2", "--json", "--stdin"],
-            text=True,
-            input=changed,
-            capture_output=True,
-            env=env,
-            cwd=HERE,
-        )
-        require(result.returncode == 1 and not result.stderr, f"{key} control: {result.stderr}")
-        diagnostics = sorted(
-            map(json.loads, result.stdout.splitlines()), key=lambda d: d["pos"]["line"]
-        )
+        diagnostics = rejected(changed, env, key)
         # F also changes the two uses of the altered bound in the next proof.
         require(len(diagnostics) == (3 if key == "F" else 1), f"{key} unexpected diagnostics")
         diagnostic, *downstream = diagnostics
@@ -266,9 +349,29 @@ def challenge_proofs(modules, env):
     return outcomes
 
 
-def check_kernel(modules, order):
+def build_library(modules, packages, folder, env):
+    """Only the verified dependency cache is shared with the fresh Lake project."""
+    (folder / ".lake").mkdir()
+    (folder / ".lake/packages").symlink_to(packages, target_is_directory=True)
+    (folder / "OPR14").mkdir()
+    for path in (*LAKE_FILES, *modules.values()):
+        shutil.copyfile(path, folder / path.relative_to(HERE))
+    print("Building OPR14 in a fresh Lake project", flush=True)
+    build = run(
+        [ELAN / "lake", "--no-cache", "--wfail", "build", "OPR14"],
+        {**env, "GIT_ALLOW_PROTOCOL": ""},
+        cwd=folder,
+    )
+    print(build, end="", flush=True)
+    library = folder / ".lake/build/lib/lean"
+    compiled = {"OPR14." + p.stem for p in (library / "OPR14").glob("*.olean")}
+    require(compiled == modules.keys(), f"Unexpected module set: {compiled ^ modules.keys()}")
+    return library
+
+
+def check_kernel(modules, order, *, lake_only):
     require((HERE / "lean-toolchain").read_text().strip() == TOOLCHAIN, "Changed toolchain")
-    libraries, revisions = package_paths()
+    libraries, revisions, packages = package_paths()
     env = {**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2"}
     for key in ("LEAN_PATH", "LEAN_SRC_PATH", "LEAN_SYSROOT"):
         env.pop(key, None)
@@ -276,29 +379,28 @@ def check_kernel(modules, order):
     require(LEAN_COMMIT in version, f"Unexpected compiler {version}")
     (ROOT / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="opr14-lean-", dir=ROOT / "tmp") as tmp:
-        env["LEAN_PATH"] = os.pathsep.join([tmp, *libraries])
-        (Path(tmp) / "OPR14").mkdir()
-        for m in order:
-            print("Building", m, flush=True)
-            path = modules[m].relative_to(HERE)
-            out = Path(tmp) / path.with_suffix(".olean")
-            result = run([ELAN / "lean", "-j2", "-o", out, path], env)
-            require(not result.strip(), f"Unexpected diagnostics from {m}\n{result}")
+        library = build_library(modules, packages, Path(tmp), env)
+        env["LEAN_PATH"] = os.pathsep.join([str(library), *libraries])
         log = run([ELAN / "lean", "-j2", INVENTORY.name], env)
-        print("Replaying all local modules with leanchecker", flush=True)
-        replay = run([ELAN / "leanchecker", "-v", "OPR14"], {**env, "LEAN_NUM_THREADS": "1"})
-        require(
-            sorted(replay.splitlines()) == sorted(f"replaying {m}" for m in order),
-            f"Unexpected kernel replay output\n{replay}",
-        )
+        if not lake_only:
+            print("Replaying all local modules with leanchecker", flush=True)
+            replay = run([ELAN / "leanchecker", "-v", "OPR14"], {**env, "LEAN_NUM_THREADS": "1"})
+            require(
+                sorted(replay.splitlines()) == sorted(f"replaying {m}" for m in order),
+                f"Unexpected kernel replay output\n{replay}",
+            )
+        vacuity = challenge_vacuity(modules, env)
         controls = challenge_proofs(modules, env)
-    return version, revisions, log, controls
+    return version, revisions, log, controls, vacuity
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--write", action="store_true", help="regenerate inventory and receipts")
     cli.add_argument("--list", action="store_true", help="show the inventory without compiling")
+    cli.add_argument(
+        "--lake-only", action="store_true", help="build, audit and run controls without leanchecker"
+    )
     args = cli.parse_args()
     modules, names, order = inspect_sources()
     contents = inventory_text(modules, names)
@@ -308,9 +410,11 @@ def main():
     if args.write:
         INVENTORY.write_text(contents)
     require(INVENTORY.read_text() == contents, "Inventory is stale or incomplete")
-    files = [*modules.values(), INVENTORY, HERE / "lean-toolchain", Path(__file__).resolve()]
+    files = [*modules.values(), INVENTORY, VACUITY, *LAKE_FILES, Path(__file__).resolve()]
     hashes = {str(p.relative_to(HERE)): sha(p.read_bytes()) for p in files}
-    version, revisions, log, controls = check_kernel(modules, order)
+    version, revisions, log, controls, vacuity = check_kernel(
+        modules, order, lake_only=args.lake_only
+    )
     found = check_output(log, names)
     require(
         hashes == {str(p.relative_to(HERE)): sha(p.read_bytes()) for p in files},
@@ -323,11 +427,12 @@ def main():
         "packages": revisions,
         "source_sha256": hashes,
         "print_axioms_sha256": sha(log.encode()),
-        "leanchecker_modules": list(order),
+        "lake_modules": list(order),
         "theorem_count": len(found),
         "axioms_used": sorted(set().union(*map(set, found.values()))),
         "rejected_mutations": controls,
-        "scope": "local Lean rebuild, per-module kernel replay and axiom inventory",
+        "vacuity_control": vacuity,
+        "scope": "fresh lake build OPR14, axiom inventory and statement controls",
     }
     receipts = {"lean.json": json.dumps(record, indent=2, sort_keys=True) + "\n", "axioms.txt": log}
     for name, text in receipts.items():
@@ -335,7 +440,7 @@ def main():
         if args.write:
             target.write_text(text)
         require(target.read_bytes() == text.encode(), f"Stale receipt {name}")
-    print(f"OK. {len(order)} modules replayed, {len(found)} axiom lists checked.")
+    print(f"OK. {len(order)} modules built, {len(found)} axiom lists checked.")
 
 
 if __name__ == "__main__":

@@ -87,7 +87,7 @@ def manuscript() -> str:
         (r"\textbf{Table 1.", 14),
         (r"\textbf{Table 2.", 15),
         (r"\textbf{Table 3.", 14),
-        (r"\section{10.", 22),
+        (r"\section{10.", 38),
     ):
         body = body.replace(marker, rf"\Needspace{{{lines}\baselineskip}}" + "\n" + marker)
     body = re.sub(
