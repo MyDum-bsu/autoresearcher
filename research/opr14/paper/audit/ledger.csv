@@ -1,0 +1,219 @@
+id,pdf_page,rendered_anchor,evidence
+cite-1,1,https://arxiv.org/pdf/2602.16465v1#page=2,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 2"
+cite-10,12,https://folk.idi.ntnu.no/mlh/algkon/complexity.pdf#page=1,HET PDF pp. 1 | 8c7602f7b33c5a3b87c284070743ffda399495c69e082a218e39fbc04112d15b | link p. 1
+cite-11,13,https://arxiv.org/pdf/1802.09465v1#page=5,"W PDF pp. 5, 8–11 | cd16c7dc320034a5c18322b591bcf6167748ea3bc880c3cf99a94257d8d2f7a0 | link p. 5"
+cite-12,19,https://arxiv.org/pdf/2602.16465v1#page=2,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 2"
+cite-13,19,https://arxiv.org/pdf/2602.16465v1#page=11,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 11"
+cite-14,19,https://arxiv.org/pdf/2602.16465v1#page=12,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 12"
+cite-15,19,https://arxiv.org/pdf/2602.16465v1#page=24,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 24"
+cite-16,19,https://mdpi-res.com/d_attachment/algorithms/algorithms-19-01070/article_deploy/algorithms-19-01070.pdf#page=5,"PW PDF pp. 1–2, 5, 14, 34 | 3fc8fad3ec7c700def10675e9e98872ae8720ed98d0b1c1ace0cac4bb5869719 | link p. 5"
+cite-17,19,https://arxiv.org/pdf/2104.03043v3#page=2,GLW PDF pp. 2–4 | b34635654c8a12f4279d6c88f2f52779a0ddb6651a9e023e7847c1708814222d | link p. 2
+cite-18,19,https://mdpi-res.com/d_attachment/algorithms/algorithms-19-01070/article_deploy/algorithms-19-01070.pdf#page=14,"PW PDF pp. 1–2, 5, 14, 34 | 3fc8fad3ec7c700def10675e9e98872ae8720ed98d0b1c1ace0cac4bb5869719 | link p. 14"
+cite-19,19,https://doi.org/10.3390/a19121070,"PW PDF pp. 1–2, 5, 14, 34 | 3fc8fad3ec7c700def10675e9e98872ae8720ed98d0b1c1ace0cac4bb5869719"
+cite-2,2,https://arxiv.org/pdf/2602.16465v1#page=24,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 24"
+cite-20,19,https://arxiv.org/pdf/1701.06064v2#page=2,CGKZ PDF pp. 2–5 | dba63fe7727f2c5e4d4b7de2a711d8f6b44b7762181873ca5ab4cda88b01b453 | link p. 2
+cite-21,20,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=5,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 5"
+cite-22,20,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=15,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 15"
+cite-23,20,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=20,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 20"
+cite-24,20,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=29,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 29"
+cite-25,20,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=18,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 18"
+cite-26,20,https://pagesperso.ls2n.fr/~gurevsky-e/articles/TCS2026.pdf#page=1,"LBGKP PDF pp. 1–3, 10 | 3c097b10fe92b8cb2cf52bcddc9ab584db4b4a1903ecb9854f65e566092a728b | link p. 1"
+cite-27,20,https://arxiv.org/pdf/2608.15836v1#page=1,JKZ PDF pp. 1–2 | 77012800fab291d82bcbcf99038b83a4a9eff33d13a39f9247b22b292a3348b1 | link p. 1
+cite-28,20,"https://api.openalex.org/works?filter=cites:W7130550428&select=id,title,doi,publication_date","receipts/priority.json, metadata only"
+cite-29,20,"https://api.semanticscholar.org/graph/v1/paper/ARXIV:2602.16465?fields=title,year,citations.title,citations.externalIds","receipts/priority.json, metadata only"
+cite-3,3,https://arxiv.org/pdf/2602.16465v1#page=5,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 5"
+cite-30,20,"https://api.openalex.org/works?filter=cites:W3191883188&per_page=200&select=id,title,doi,publication_date","receipts/priority.json, metadata only"
+cite-31,20,"https://api.semanticscholar.org/graph/v1/paper/DOI:10.1007/s10878-021-00776-4?fields=title,year,citations.title,citations.externalIds","receipts/priority.json, metadata only"
+cite-32,20,https://doi.org/10.1007/978-3-031-61261-9_6,"receipts/priority.json, metadata only"
+cite-33,22,https://arxiv.org/pdf/2602.16465v1,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f"
+cite-34,22,https://mdpi-res.com/d_attachment/algorithms/algorithms-19-01070/article_deploy/algorithms-19-01070.pdf,"PW PDF pp. 1–2, 5, 14, 34 | 3fc8fad3ec7c700def10675e9e98872ae8720ed98d0b1c1ace0cac4bb5869719"
+cite-35,22,https://doi.org/10.3390/a19121070,"PW PDF pp. 1–2, 5, 14, 34 | 3fc8fad3ec7c700def10675e9e98872ae8720ed98d0b1c1ace0cac4bb5869719"
+cite-36,22,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895"
+cite-37,22,https://doi.org/10.1007/s10878-021-00776-4,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895"
+cite-38,22,https://arxiv.org/pdf/2104.03043v3,GLW PDF pp. 2–4 | b34635654c8a12f4279d6c88f2f52779a0ddb6651a9e023e7847c1708814222d
+cite-39,22,https://arxiv.org/pdf/1701.06064v2,CGKZ PDF pp. 2–5 | dba63fe7727f2c5e4d4b7de2a711d8f6b44b7762181873ca5ab4cda88b01b453
+cite-4,3,https://www.ias.edu/sites/default/files/math/wam/2011/AGlect2.pdf#page=4,X3C PDF pp. 4 | 5b0b683694e0f80d514ae25822d8e92de73605f7837e269b16ee0f6ac4e78709 | link p. 4
+cite-40,22,https://arxiv.org/pdf/2608.15836v1,JKZ PDF pp. 1–2 | 77012800fab291d82bcbcf99038b83a4a9eff33d13a39f9247b22b292a3348b1
+cite-41,22,https://pagesperso.ls2n.fr/~gurevsky-e/articles/TCS2026.pdf,"LBGKP PDF pp. 1–3, 10 | 3c097b10fe92b8cb2cf52bcddc9ab584db4b4a1903ecb9854f65e566092a728b"
+cite-42,22,https://doi.org/10.1016/j.tcs.2026.116269,"LBGKP PDF pp. 1–3, 10 | 3c097b10fe92b8cb2cf52bcddc9ab584db4b4a1903ecb9854f65e566092a728b"
+cite-43,22,https://arxiv.org/pdf/1802.09465v1,"W PDF pp. 5, 8–11 | cd16c7dc320034a5c18322b591bcf6167748ea3bc880c3cf99a94257d8d2f7a0"
+cite-44,22,https://www.ias.edu/sites/default/files/math/wam/2011/AGlect2.pdf,X3C PDF pp. 4 | 5b0b683694e0f80d514ae25822d8e92de73605f7837e269b16ee0f6ac4e78709
+cite-45,22,https://folk.idi.ntnu.no/mlh/algkon/complexity.pdf,HET PDF pp. 1 | 8c7602f7b33c5a3b87c284070743ffda399495c69e082a218e39fbc04112d15b
+cite-5,5,https://arxiv.org/pdf/2602.16465v1#page=14,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 14"
+cite-6,6,https://arxiv.org/pdf/2602.16465v1#page=12,"GHW PDF pp. 2–5, 11–20, 24 | 3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f | link p. 12"
+cite-7,10,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=18,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 18"
+cite-8,11,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=18,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 18"
+cite-9,12,https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=19,"GKZ PDF pp. 5, 15–16, 18–22, 28–29 | ebf0958e1bf42b81faaac6c25edaa5767ed9e733c4283da6346c77dd70ed0895 | link p. 19"
+eq-1,1,(1),OPR14.Buckets.observation_policy
+eq-10,8,(10),OPR14.Buckets.offer_spec
+eq-11,8,(11),OPR14.Buckets.dp_attained
+eq-12,9,(12),OPR14.Buckets.round_all
+eq-13,9,(13),"paper §5.3, algorithms.py/_convolve"
+eq-14,9,(14),OPR14.Relax.estimate_exists
+eq-15,10,(15),OPR14.Relax.gap
+eq-16,10,(16),OPR14.Relax.feasible_threshold
+eq-17,11,(17),OPR14.Relax.sharp
+eq-18,12,(18),OPR14.Fast.witness
+eq-19,13,(19),"paper §7.1, oracle.py"
+eq-2,2,(2),OPR14.exact_and_approximate
+eq-3,2,(3),OPR14.Buckets.game_iff_price
+eq-4,3,(4),OPR14.support_equal
+eq-5,3,(5),OPR14.game_iff_cover
+eq-6,4,(6),OPR14.Encoding.triple_inverse
+eq-7,4,(7),OPR14.Encoding.fixed_budget
+eq-8,5,(8),OPR14.signed_attack
+eq-9,6,(9),"paper §4, algorithms.py/exact"
+figure-1,2,Figure 1,fig_phase_map.pdf 35013ae23a492216fe3afab2fb608a9411dc50a37c44597777b0e7acabfb77bf | phase.csv bad278afad41b5672f704d0151559e2a40cd68a89859e42a79546aa421db5d01
+figure-2,11,Figure 2,fig_gap.pdf 9c60b3d5ab0a995256f8a68ed8cd6e609c3dd4c4c9ad188c58225d4795e57040 | receipts/relaxation.json
+num-LP_checks,14,"H2 LP_checks = 1,086",receipts/falsification.json H2.LP_checks
+num-MILP_and_LP_checks,15,On 608 cases SciPy,receipts/falsification.json PA.MILP_and_LP_checks
+num-adversary,14,1/2. This follows,receipts/falsification.json negative_controls
+num-bought_anchor,14,"H2 bought_anchor = 17,132",receipts/falsification.json H2.bought_anchor
+num-bought_forced,14,"H2 bought_forced = 13,290",receipts/falsification.json H2.bought_forced
+num-branches,15,110 static cases and 500,receipts/timing.json fast_branches
+num-common,17,Encoding.joint instantiates,OPR14.Encoding.joint
+num-controls,18,Five controls,"receipts/lean.json, rejected_mutations"
+num-covers,14,H1 covers = 131,receipts/falsification.json H1.covers
+num-deque,15,on 888 arrays,"test_opr14.py, 37 times 24"
+num-duplicates,14,H1 duplicates = 48,receipts/falsification.json H1.duplicates
+num-early_choices,14,"H2 early_choices = 26,702",receipts/falsification.json H2.early_choices
+num-empty,14,H1 empty = 12,receipts/falsification.json H1.empty
+num-enumerated,15,"32,743 early sets",receipts/falsification.json PA.enumerated
+num-eps-1,15,1/6 4 0 1 385/384 7/6,receipts/benchmark.csv
+num-eps-2,15,1/5 103 8 130/127 615/581 6/5,receipts/benchmark.csv
+num-eps-3,15,1/4 108 8 23/22 1675/1568 5/4,receipts/benchmark.csv
+num-eps-4,15,2/7 97 11 22/21 325/301 9/7,receipts/benchmark.csv
+num-eps-5,15,1/3 105 13 4350/4187 172/153 4/3,receipts/benchmark.csv
+num-eps-6,15,1/2 103 8 3344/3029 433854575/366214512 3/2,receipts/benchmark.csv
+num-eps-7,15,1 93 9 2132/1663 11164/8315 2,receipts/benchmark.csv
+num-equal,14,H2 equal = 230,receipts/falsification.json H2.equal
+num-example,11,19/3,"check_relaxation.py, sharp(3)"
+num-expanded_multiplicities,14,"H1 expanded_multiplicities = 8,510",receipts/falsification.json H1.expanded_multiplicities
+num-families,14,H1 families = 96,receipts/falsification.json H1.families
+num-fast_policy,17,652093/599936 at random-0524,receipts/relaxation.json maxima.fast_policy
+num-fast_upper,17,31/26 at random-0400,receipts/relaxation.json maxima.fast_upper
+num-float,15,1.14 · 10−13,receipts/falsification.json PA.max_abs_float_error_after_replay
+num-full,21,largest permitted deferred width,"§10, full quota at budget one"
+num-geometric,17,every size through 32,"check_relaxation.py, sharp"
+num-ghw-search,20,first ten results,receipts/priority.json Crossref_title_screen
+num-gkz-search,20,13 and 11 records,receipts/priority.json GKZ_forward_search
+num-grid-h,14,seed 1702602,falsify_opr14.py
+num-grid-pa,15,seed 260216465,cases.py
+num-hits,20,matched 28 records,receipts/priority.json arxiv_oai_screen.hits
+num-hulls,17,240 seeded convex hulls,"check_polytopes.py, instances"
+num-instances,14,"H2 instances = 1,495",receipts/falsification.json H2.instances
+num-isolated,14,H1 isolated = 45,receipts/falsification.json H1.isolated
+num-large-1,16,36 12 2 1/7 1/3 0 1.0281,receipts/scaling.json many-small
+num-large-2,16,63 21 2 1 1/2 0 1.0261,receipts/scaling.json many-ties
+num-large-3,16,96 32 2 43/7 1 0 1.1336,receipts/scaling.json many-fractional
+num-large-4,16,49 1 25 1 1/3 — 1.0048,receipts/scaling.json one-large
+num-large-5,16,70 6 14 15/2 1/2 — 1.0088,receipts/scaling.json mixed
+num-large-6,16,99 3 18 10−45 1 — 1.0081,receipts/scaling.json large-tiny-budget
+num-lean,18,288 named theorems,receipts/axioms.txt
+num-limit,11,1.582,"§5.4 and gap-data.tex, rounded e/(e−1)"
+num-lp,14,180 two-item,receipts/boundaries.json
+num-modules,18,43 modules,"receipts/lean.json, leanchecker_modules"
+num-multi,15,295 multigroup,receipts/falsification.json PA.multi
+num-named,15,37 named,cases.py and receipts/benchmark.csv
+num-negative,21,V = −1,"§10, one item with negative first price"
+num-negative_k,14,"H2 negative_k = 5,806",receipts/falsification.json H2.negative_k
+num-oracle,15,absolute policy residual 67/36,receipts/benchmark.csv random-0205
+num-outside_prime_conflicts,14,H1 outside_prime_conflicts = 119,receipts/falsification.json H1.outside_prime_conflicts
+num-policy,15,1/50708377254535,receipts/policy_gap.json t=12
+num-polytopes-counts-early_sets,17,"early_sets = 3,750",receipts/polytopes.json counts.early_sets
+num-polytopes-counts-instances,17,instances = 247,receipts/polytopes.json counts.instances
+num-polytopes-counts-strict,17,strict = 21,receipts/polytopes.json counts.strict
+num-polytopes-counts-thresholds,17,thresholds = 280,receipts/polytopes.json counts.thresholds
+num-polytopes-counts-zero,17,zero = 27,receipts/polytopes.json counts.zero
+num-priority,20,"20,804 distinct identifiers",receipts/priority.json arxiv_oai_screen
+num-random,15,576 seeded cases,receipts/falsification.json PA.random
+num-random-0132,15,random-0132,receipts/falsification.json PA.replayed_float_disagreements
+num-random-0431,15,random-0431,receipts/falsification.json PA.replayed_float_disagreements
+num-relaxation-arbitrary-noninteger_early,17,noninteger_early = 954,receipts/relaxation.json arbitrary.noninteger_early
+num-relaxation-arbitrary-rounds,17,"rounds = 6,830",receipts/relaxation.json arbitrary.rounds
+num-relaxation-arbitrary-vectors,17,"vectors = 1,200",receipts/relaxation.json arbitrary.vectors
+num-relaxation-counts-fast,16,"fast = 3,178",receipts/relaxation.json counts.fast
+num-relaxation-counts-fast_strict,17,fast_strict = 30,receipts/relaxation.json counts.fast_strict
+num-relaxation-counts-grid,16,"grid = 2,565",receipts/relaxation.json counts.grid
+num-relaxation-counts-rounds,16,"rounds = 3,438",receipts/relaxation.json counts.rounds
+num-relaxation-counts-scan,17,"scan = 1,803",receipts/relaxation.json counts.scan
+num-relaxation-counts-strict_relaxation,16,strict_relaxation = 167,receipts/relaxation.json counts.strict_relaxation
+num-relaxation-counts-zero,16,"zero = 1,115",receipts/relaxation.json counts.zero
+num-replay,14,14 registered witnesses,receipts/modes.json and replay.py
+num-separate,20,respective optima are 2/3 and 1/2,"§9.2, explicit equal-price witnesses"
+num-share-A-bound,16,19/51,receipts/bounds.csv random-0036 A-bound
+num-share-A-policy,16,469/1663,receipts/bounds.csv random-0205 A-policy
+num-share-fast-bound,16,2132/4023,receipts/bounds.csv anchors-3-1 fast-bound
+num-share-fast-policy,16,52157/149984,receipts/bounds.csv random-0524 fast-policy
+num-slack,16,random-0036,"receipts/bounds.csv, A_J-L = 0"
+num-slope,16,O14-C7 and a grid,GRAVEYARD.md and check_widths.py
+num-strict,15,"35, 216 and 232",receipts/benchmark.csv
+num-threshold,15,2/50708377254535,receipts/falsification.json t=12
+num-time-A,15,20.42 s for,receipts/timing.json A
+num-time-P,15,9.22 s for,receipts/timing.json P
+num-time-fast,15,0.74 s for,receipts/timing.json fast
+num-triple_choices,14,"H1 triple_choices = 8,160",receipts/falsification.json H1.triple_choices
+num-widths-checks-fixed_prices,16,"fixed_prices = 8,164",receipts/widths.json checks.fixed_prices
+num-widths-checks-grid,16,"grid = 1,008",receipts/widths.json checks.grid
+num-widths-checks-group_knot_sets,16,"group_knot_sets = 2,062",receipts/widths.json checks.group_knot_sets
+num-widths-checks-local_choices,16,"local_choices = 19,061",receipts/widths.json checks.local_choices
+num-widths-checks-solutions,16,"solutions = 3,244",receipts/widths.json checks.solutions
+num-widths-checks-using_both,16,using_both = 81,receipts/widths.json checks.using_both
+num-z3,14,Four real-arithmetic,receipts/boundaries.json
+num-zero,15,57 zero optima,receipts/falsification.json PA.zero
+num-zero_budget,15,77 zero budgets,receipts/falsification.json PA.zero_budget
+phase-A,2,Unrestricted quotas,"phase.csv row A | §§1, 3–5"
+phase-E,2,Endpoint budgets,"phase.csv row E | §§1, 3–5"
+phase-H,2,Fixed positive budget,"phase.csv row H | §§1, 3–5"
+phase-P,2,Bounded quotas,"phase.csv row P | §§1, 3–5"
+phase-W,2,Local quota or width bound,"phase.csv row W | §§1, 3–5"
+point-1,11,"n=1, V/LP=1",receipts/relaxation.json sharp_by_n and equation (17)
+point-10,11,"n=10, V/LP=10000000000/6513215599",receipts/relaxation.json sharp_by_n and equation (17)
+point-11,11,"n=11, V/LP=285311670611/185311670611",receipts/relaxation.json sharp_by_n and equation (17)
+point-12,11,"n=12, V/LP=8916100448256/5777672071535",receipts/relaxation.json sharp_by_n and equation (17)
+point-13,11,"n=13, V/LP=302875106592253/195881901213181",receipts/relaxation.json sharp_by_n and equation (17)
+point-14,11,"n=14, V/LP=11112006825558016/7174630439858727",receipts/relaxation.json sharp_by_n and equation (17)
+point-15,11,"n=15, V/LP=437893890380859375/282325794823047151",receipts/relaxation.json sharp_by_n and equation (17)
+point-16,11,"n=16, V/LP=18446744073709551616/11878335717996660991",receipts/relaxation.json sharp_by_n and equation (17)
+point-17,11,"n=17, V/LP=827240261886336764177/532092356706983938321",receipts/relaxation.json sharp_by_n and equation (17)
+point-18,11,"n=18, V/LP=39346408075296537575424/25283323623228812584415",receipts/relaxation.json sharp_by_n and equation (17)
+point-19,11,"n=19, V/LP=1978419655660313589123979/1270184310304975912766347",receipts/relaxation.json sharp_by_n and equation (17)
+point-2,11,"n=2, V/LP=4/3",receipts/relaxation.json sharp_by_n and equation (17)
+point-20,11,"n=20, V/LP=104857600000000000000000000/67267626542454041806644399",receipts/relaxation.json sharp_by_n and equation (17)
+point-21,11,"n=21, V/LP=5842587018385982521381124421/3745435018385982521381124421",receipts/relaxation.json sharp_by_n and equation (17)
+point-22,11,"n=22, V/LP=341427877364219557396646723584/218733549978113924447643110743",receipts/relaxation.json sharp_by_n and equation (17)
+point-23,11,"n=23, V/LP=20880467999847912034355032910567/13369054697835081771628804991719",receipts/relaxation.json sharp_by_n and equation (17)
+point-24,11,"n=24, V/LP=1333735776850284124449081472843776/853485012853782147658915715900735",receipts/relaxation.json sharp_by_n and equation (17)
+point-25,11,"n=25, V/LP=88817841970012523233890533447265625/56808183325605704247112578099015001",receipts/relaxation.json sharp_by_n and equation (17)
+point-26,11,"n=26, V/LP=6156119580207157310796674288400203776/3935673530956844229949410952218563151",receipts/relaxation.json sharp_by_n and equation (17)
+point-27,11,"n=27, V/LP=443426488243037769948249630619149892803/283367379157651679867536099120744594627",receipts/relaxation.json sharp_by_n and equation (17)
+point-28,11,"n=28, V/LP=33145523113253374862572728253364605812736/21173007930691355073969988226647558707055",receipts/relaxation.json sharp_by_n and equation (17)
+point-29,11,"n=29, V/LP=2567686153161211134561828214731016126483469/1639611505990116638409791823636807163726861",receipts/relaxation.json sharp_by_n and equation (17)
+point-3,11,"n=3, V/LP=27/19",receipts/relaxation.json sharp_by_n and equation (17)
+point-30,11,"n=30, V/LP=205891132094649000000000000000000000000000000/131428233652973877097706981772800532331979399",receipts/relaxation.json sharp_by_n and equation (17)
+point-31,11,"n=31, V/LP=17069174130723235958610643029059314756044734431/10892440167883765958610643029059314756044734431",receipts/relaxation.json sharp_by_n and equation (17)
+point-32,11,"n=32, V/LP=1461501637330902918203684832716283019655932542976/932357239278482603486754898815444262218545775615",receipts/relaxation.json sharp_by_n and equation (17)
+point-4,11,"n=4, V/LP=256/175",receipts/relaxation.json sharp_by_n and equation (17)
+point-5,11,"n=5, V/LP=3125/2101",receipts/relaxation.json sharp_by_n and equation (17)
+point-6,11,"n=6, V/LP=46656/31031",receipts/relaxation.json sharp_by_n and equation (17)
+point-7,11,"n=7, V/LP=823543/543607",receipts/relaxation.json sharp_by_n and equation (17)
+point-8,11,"n=8, V/LP=16777216/11012415",receipts/relaxation.json sharp_by_n and equation (17)
+point-9,11,"n=9, V/LP=387420489/253202761",receipts/relaxation.json sharp_by_n and equation (17)
+result-1,3,Lemma 1,"OPR14.Buckets.game_iff_price | OPR14.Buckets.observation_policy | §2, GHW p. 5"
+result-2,3,Lemma 2,OPR14.game_iff_cover | OPR14.Encoding.code_exists | OPR14.Encoding.Code.den_bounds | §3.1
+result-3,4,Lemma 3,OPR14.signed_attack | OPR14.first_iff | OPR14.rational_budget | §3.2
+result-4,5,Lemma 4,OPR14.Scan.greedy_optimal | OPR14.Scan.greedy_affine | §4
+result-5,8,Lemma 5,OPR14.Buckets.Static.lower | OPR14.Buckets.Static.attain | §5.1
+result-6,8,Lemma 6,OPR14.Buckets.dp_attained | OPR14.Buckets.dp_dominates | OPR14.Buckets.Packed.trim | §5.2
+result-7,9,Lemma 7,§5.3 and test_opr14.py/test_fast_transition_against_definition
+result-8,12,Proposition 8,OPR14.Gap.no_instance | OPR14.Gap.yes_instance | §6 for prime choice and asymptotics
+result-9,13,Lemma 9,"§7.1, oracle.py and receipts/falsification.json"
+result-A,2,Theorem A,OPR14.Buckets.game_approximation | OPR14.Fast.accelerated | §5 for runtime and bit costs
+result-H,2,Theorem H,OPR14.Encoding.integer_reduction | OPR14.Encoding.joint | §3.2 for the complexity reduction
+result-P,2,Theorem P,OPR14.Scan.game_exact | OPR14.Scan.knots_count | OPR14.Scan.option_count | §4 for XP and bit costs
+result-Pprime,7,Corollary P′,"§4.1, widths.py and receipts/widths.json"
+result-R,10,Theorem R,"OPR14.Relax.gap | OPR14.Relax.sharp | OPR14.Relax.uniform_gap | §5.4 for scaling, limit and runtime"
+table-1,14,Table 1,receipts/falsification.json H1 and H2
+table-2,15,Table 2,Recomputed from 0caea8fa4fca578a1b86cd08cb0399d2755bf9eb9eb4485b3e5a060cb097c347
+table-3,16,Table 3,receipts/scaling.json and analytical witnesses in §7.4
+table-4,21,Table 4,"§§1–7, 9 and GRAVEYARD.md"
