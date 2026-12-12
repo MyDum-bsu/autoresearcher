@@ -1,0 +1,85 @@
+{
+  "measurements": {
+    "cpu": "AMD EPYC 7B12",
+    "machine": "x86_64",
+    "median_seconds": {
+      "A": 20.42235953,
+      "P": 9.222207979,
+      "fast": 0.736100332
+    },
+    "method": "Three process_time_ns trials. Rotate P, A, fast. Plan construction only.",
+    "python": "3.12.3",
+    "seconds": {
+      "A": [
+        20.42235953,
+        19.773432142,
+        28.901087677
+      ],
+      "P": [
+        9.054041566,
+        9.222207979,
+        10.299840779
+      ],
+      "fast": [
+        0.770247181,
+        0.736100332,
+        0.729808836
+      ]
+    }
+  },
+  "results": {
+    "cases": 613,
+    "fast_branches": {
+      "DP": 3,
+      "static_exact": 110,
+      "within_tolerance": 500
+    },
+    "input_receipt_sha256": "0caea8fa4fca578a1b86cd08cb0399d2755bf9eb9eb4485b3e5a060cb097c347",
+    "maxima": {
+      "A_bound": {
+        "epsilon": "1",
+        "id": "random-0205",
+        "ratio": "11164/8315"
+      },
+      "A_policy": {
+        "epsilon": "1",
+        "id": "random-0205",
+        "ratio": "2132/1663"
+      },
+      "P_bound": {
+        "epsilon": "1/2",
+        "id": "single",
+        "ratio": "1"
+      },
+      "P_policy": {
+        "epsilon": "1/2",
+        "id": "single",
+        "ratio": "1"
+      },
+      "fast_bound": {
+        "epsilon": "1",
+        "id": "random-0400",
+        "ratio": "31/26"
+      },
+      "fast_policy": {
+        "epsilon": "1/4",
+        "id": "random-0524",
+        "ratio": "652093/599936"
+      }
+    },
+    "plans_sha256": "d6d15d124feafe940a0a2ba72bcd075a231c832b3305a12f0f3153f7718a51b1",
+    "source_sha256": {
+      "algorithms.py": "7c8ae57d4d19bf2b6ca56c99bc6a0770aed2b1d9dcd7f38654f247e7623e3a38",
+      "benchmark.py": "75dfc87f67789b17e66bebc30ef7f100038abc968a0b11df5c55f511e0c5f4d7",
+      "cases.py": "050b9e9ecc04dbacb33f8ec3a5a76ac89b3c76bb12f9d051d6e048fb154dd296",
+      "game.py": "635104123df8e03e9c3a601f1ea2b4e73844a6c3605756d08e09dacc8b2b2674",
+      "oracle.py": "41a3bd9d2fe842080f23e33402952b624dfbe0c13d353d54612a1cfc3bbc75df",
+      "relaxation.py": "50ea2a000c64cb0aaf5bbac2d8378cbec6206b1fe7ee0be3b4ca016d758c7d81"
+    },
+    "strict_policy": {
+      "A": 35,
+      "P": 0,
+      "fast": 30
+    }
+  }
+}
