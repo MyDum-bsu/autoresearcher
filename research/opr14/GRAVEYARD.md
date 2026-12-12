@@ -50,3 +50,46 @@ P1 and P5 motivate the explicit observation check. T2–T5 are warnings about
 restricting recourse. The present game uses scenario-wise binary recourse
 without an affine restriction. The other geometric, scheduling and lifting
 examples have different assumptions. See [mode digests](receipts/modes.json).
+
+## Follow-up to P · 12 December, after the original test series
+
+**O14-C7.** A proposed additional search by distinct widths would restrict
+each remaining item to a late mass of $0$, $u_i=\min(1,\theta/D_i)$ or $1$.
+This restriction is false. It is absent from the original P.
+
+Take three items of first price 9 and nominal zero, widths $(1,3,3)$,
+quota 2 and budget $5/2$. Any early purchase costs at least 9. For the
+empty early set the greedy optimum at price $\theta$ including the price
+charge equals
+$$
+  5\theta/2+[1-\theta]_+ + [3-2\theta]_+ .
+$$
+This follows by filling the free segments, then the unit-cost segment
+and finally the two cost-three segments. The unique minimizing price is
+1, of cost $7/2$. The attack $(1/2,1,1)$ gives prices $(1/2,3,3)$
+and the same lower bound. At price one the free endpoints are $1,1/3,1/3$.
+A restricted allocation of mass two must use at least one of the last
+two items in full, costing at least 2 plus the shared charge $5/2$.
+The vector $(1,2/3,1/3)$ costs just $7/2$ including that charge.
+
+This uses the minimum number of items. With two items and a nontrivial
+choice the residual quota is one. After ordering segments, either the
+two low segments suffice or they are followed by a high segment. At
+a prefix crossing each mass is an endpoint. At an isolated width where
+one low segment becomes length one, an interior marginal segment could
+only be part of that just-saturated low segment or of the other item.
+In the former case its length is slack on both sides, giving an affine
+interval through that price. In the latter case the unit-length low
+segment is unused and does not affect the optimum locally. In either
+case a neighboring event also attains the minimum. Full and empty
+residual quotas need only endpoints.
+
+The repaired candidate enumerates one possible exceptional late item per
+group, keeping exact mass on the others. Before proof, test the fixed-price
+recurrence and the candidate prices on the original 613 labeled cases,
+the example above, all unordered three-item multisets with common first
+price 3, nominal in {0,1} and width in {0,1,3}, quotas 1–3 and budgets
+0, 1/2, 1, 3/2, 5/2, 3. This gives 1,008 grid cases. Check the charged
+certificate and the cost against the adverse-scenario oracle. Also test
+a mixed choice of local algorithm at each common price. A single exact
+mismatch rejects the extension.
