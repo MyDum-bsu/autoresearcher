@@ -1,0 +1,5 @@
+# Python 3.12. The algorithms and the scenario oracle use only the standard library.
+numpy==2.5.5
+scipy==1.17.1
+pytest==8.4.2
+z3-solver==5.5.0.0
