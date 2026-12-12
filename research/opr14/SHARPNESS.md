@@ -53,3 +53,17 @@ at and above the unshifted transition. Reverse the within-pair order to
 expose dependence on ties. Also measure cases just below the stopping
 boundary where the DP must run. The formula concerns the public solver
 with its original order of arguments and tie rules.
+
+## Two controls registered after the initial S1 and S2 runs
+
+* **S1, adjacent cap.** Replace $H$ by $(n+1)/\epsilon+1$ and
+  $H-6$ in the first price by $H-4$ at this new $H$. Predict the
+  half-sized bucket grid now fits with one bucket to spare. All items
+  should be deferred, giving exact policy cost.
+* **S2, strict segment order.** Add $\eta=1/(2k)$ to each secondary
+  nominal price before integer scaling and put the secondary item
+  first. Predict the same returned cost $D_k+z$ before scaling, with
+  optimum increased by $\eta\sum_{i=2}^k(1-D_1/D_i)$. Check the
+  matching attack and binary upper certificate. This tests whether
+  strict order of the critical marginal costs preserves the limiting
+  ratio. Run separately from the exact tie and reversed tie.
