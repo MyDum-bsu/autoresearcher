@@ -93,3 +93,47 @@ price 3, nominal in {0,1} and width in {0,1,3}, quotas 1–3 and budgets
 certificate and the cost against the adverse-scenario oracle. Also test
 a mixed choice of local algorithm at each common price. A single exact
 mismatch rejects the extension.
+
+## Follow-up to A · relaxation and separation of the two scales
+
+The supplementary construction in §1 of the starting matrix already
+suggests different step sizes for the common charge and the individual
+charges, and the sliding maximum. Test an additional way to remove the
+search over initial scales. Keep Theorem A and its original experiment
+unchanged.
+
+Relax early purchases to $x_i\ge0$ with $x_i+y_i\le1$ and
+$\sum_{i\in G_j}(x_i+y_i)=p_j$, keeping the same charge (3) in the report
+and replacing the early cost by $\sum_i C_i x_i$. Call the minimum $L_*$
+and the binary optimum $V$. The related single-group relaxation is in
+[GKZ, Theorems 12–14, physical pp. 18–20](https://link.springer.com/content/pdf/10.1007/s10878-021-00776-4.pdf#page=18).
+Before testing, predict the following.
+
+* Clip both marginal prices to the first price, keeping the original
+  width in every segment length. The resulting scan should match a
+  separate rational LP. A direct replacement of the width by the
+  difference of the clipped prices is suspect.
+* Refill early mass by increasing first price, respecting the fixed late
+  mass. For each common threshold $0\le r<1$, buy early where $x_i>r$.
+  In the remaining slots the capped late vector $y/(1-r)$ should reach
+  every residual quota. Try to remove the refill step.
+* Put $a_n=1-(1-1/n)^n$. Predict $a_n V\le L_*\le V$ and a rounded
+  feasible certificate of cost at most $L_*/a_n$. Try to beat this
+  bound with equal items, split groups, quota endpoints and tiny charges.
+  Also test a proposed matching family at $\Gamma=1$, one full group,
+  nominal zero, geometric widths of ratio $n/(n-1)$ and first prices
+  equal to successive differences starting from zero. Test the stronger
+  guess $V\le4L_*/3$ on the same family.
+* With $L_*>0$ and positive budget, try a single scale
+  $\tau=\epsilon L_*/(2n)$, cap $\lceil4n/\epsilon\rceil+2n$, and only
+  common charges in multiples of $n\tau$. Demand the original A guarantee
+  for the returned binary policy and charged bound, including at zero.
+
+Replay the 613 labeled instances, checking the new lower value by exact
+LP, every distinct rounded policy at its threshold, and the binary
+objective by the scenario oracle. Require exact comparisons with all
+six larger reference values, a grid including ties and fractional
+budgets, and the geometric family through at least $n=32$. Test the
+continuous threshold argument on feasible fractional vectors with
+nonintegral early totals. Any exact disagreement blocks the affected
+claim. Treat the finite search and the claim about all $n$ separately.
