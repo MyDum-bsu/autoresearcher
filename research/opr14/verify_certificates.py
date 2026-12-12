@@ -5,7 +5,9 @@ Items are numbered consecutively starting at zero, group by group. The one
 bits in a mask are early purchases. Each attack covers a list of legal masks.
 """
 
+import argparse
 import csv
+import io
 import json
 from fractions import Fraction as Q
 from pathlib import Path
@@ -106,7 +108,13 @@ def check(data, ref):
     return len(lower), optimum, results
 
 
-def verify():
+def verify(*, write_bounds=False):
+    table = io.StringIO()
+    bounds = csv.writer(table, lineterminator="\n")
+    fields = ["id", "epsilon", "L", "tolerance"]
+    for key in ("P", "A", "fast"):
+        fields.extend(f"{key}_{field}" for field in ("J", "F", "U", "J-L", "U-L"))
+    bounds.writerow(fields)
     with (HERE / "benchmark.csv").open(encoding="utf8", newline="") as csv_file:
         rows = list(csv.DictReader(csv_file))
     require(len(rows) == len({r["id"] for r in rows}) == 613, "benchmark population")
@@ -123,7 +131,9 @@ def verify():
             masks, v, results = check(d, row)
             count += masks
             zeros += v == 0
-            for label, (j, _, u) in results.items():
+            amounts = [d["id"], d["epsilon"], v, Q(d["epsilon"]) * v]
+            for label, (j, charge, u) in results.items():
+                amounts.extend((j, charge, u, j - v, u - v))
                 strict[label] += j > v
                 if v:
                     for measure, cost in (("policy", j), ("bound", u)):
@@ -134,9 +144,14 @@ def verify():
                                 "id": d["id"],
                                 "epsilon": d["epsilon"],
                             }
+            bounds.writerow(amounts)
     require((count, zeros) == (32743, 57), "population totals")
     timed = json.loads((HERE / "timing.json").read_text())["results"]
     require(ratios == timed["maxima"] and strict == timed["strict_policy"], "aggregate mismatch")
+    target = HERE / "bounds.csv"
+    if write_bounds:
+        target.write_bytes(table.getvalue().encode())
+    require(target.read_bytes() == table.getvalue().encode(), "stale per-policy bounds")
     return {
         "instances": len(seen),
         "early_sets": count,
@@ -147,4 +162,8 @@ def verify():
 
 
 if __name__ == "__main__":
-    print(json.dumps(verify(), indent=2, sort_keys=True))
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument(
+        "--write-bounds", action="store_true", help="refresh bounds.csv after all rational checks"
+    )
+    print(json.dumps(verify(write_bounds=cli.parse_args().write_bounds), indent=2, sort_keys=True))
