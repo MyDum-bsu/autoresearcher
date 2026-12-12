@@ -1,0 +1,13 @@
+{
+  "checks": {
+    "C7": 1,
+    "corpus": 613,
+    "fixed_prices": 8164,
+    "grid": 1008,
+    "group_knot_sets": 2062,
+    "local_choices": 19061,
+    "solutions": 3244,
+    "using_both": 81
+  },
+  "solution_sha256": "1e951ad76a5bddcf7910370226b689596f16d8defffe842fbbe9df3ac5c63103"
+}
