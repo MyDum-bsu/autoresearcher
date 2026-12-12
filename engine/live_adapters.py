@@ -1,7 +1,7 @@
 """Modular live provider runners for Autoresearcher v4 heavy discovery tasks (D-76).
 
 Implements strict typed interfaces and dependency-injected runners for:
-  - OpenAI ``gpt-6.2-astra`` (``high``) via ``pi`` CLI: conjecture proposal,
+  - OpenAI ``gpt-6.3-astra`` (``high``) via ``pi`` CLI: conjecture proposal,
     Lean 4 proof synthesis, benchmark synthesis, and OpenAI seat in 3-family review.
   - Google ``gemini-4-neon`` (``high``/``xhigh``) via ``agy`` CLI or Gemini API:
     grounded literature novelty check, hostile mathematical formalist audit,
@@ -10,7 +10,7 @@ Implements strict typed interfaces and dependency-injected runners for:
     referee/arbiter inside ``live_3family`` audits (standalone use forbidden).
 
 Invariants enforced fail-closed:
-  - Explicit ban on deprecated ``gemini-4-carbon`` and forbidden ``zcode``.
+  - Reject deprecated ``gemini-4-carbon`` and engineering-only ``zcode`` on science adapters.
   - Process-group isolation (``start_new_session=True`` + ``os.killpg(..., SIGKILL)``),
     GNU ``timeout`` backstop, monotonic wall-clock deadlines, and stdout/stderr byte ceilings.
   - Zero secret leakage in logs, errors, argv records, or checkpoints.
@@ -37,7 +37,7 @@ from typing import Any, Protocol
 REPO = Path(__file__).resolve().parents[1]
 STATE = Path.home() / ".local/state/autoresearcher"
 
-MODEL_OPENAI_ASTRA = "gpt-6.2-astra"
+MODEL_OPENAI_ASTRA = "gpt-6.3-astra"
 MODEL_GOOGLE_NEON = "gemini-4-neon"
 MODEL_ANTHROPIC_OPUS = "claude-opus-5.5"
 
@@ -85,7 +85,7 @@ SENSITIVE_ENV_VARS: tuple[str, ...] = (
 )
 
 _BANNED_CARBON_RE = re.compile(r"gemini-4-carbon", re.IGNORECASE)
-_BANNED_ZCODE_RE = re.compile(r"zcode", re.IGNORECASE)
+_ENGINEERING_ZCODE_RE = re.compile(r"zcode", re.IGNORECASE)
 
 # Assemble secret-detection regexes via concatenation so repo public-hygiene scanners
 # never mistake the detector patterns themselves for leaked credentials.
@@ -126,7 +126,7 @@ class LiveAdapterError(RuntimeError):
 
 
 class BannedModelError(LiveAdapterError):
-    """Raised fail-closed when a banned model (e.g. gemini-4-carbon or zcode) is requested."""
+    """Raised when an identifier is excluded from the live science adapters."""
 
 
 class AdapterPolicyError(LiveAdapterError):
@@ -265,7 +265,7 @@ def sanitize_checkpoint_data(value: Any, *, extra_secrets: Sequence[str] = ()) -
 
 
 def assert_not_banned_model(model: str) -> None:
-    """Reject deprecated gemini-4-carbon and forbidden zcode fail-closed."""
+    """Reject deprecated models and unsupported engineering routes before live calls."""
     if not isinstance(model, str) or not model.strip():
         raise AdapterPolicyError("model identifier must be a non-empty string")
     raw = model.strip()
@@ -273,9 +273,10 @@ def assert_not_banned_model(model: str) -> None:
         raise BannedModelError(
             f"Policy violation (D-76): deprecated/banned model 'gemini-4-carbon' is rejected fail-closed ({raw!r})"
         )
-    if _BANNED_ZCODE_RE.search(raw):
+    if _ENGINEERING_ZCODE_RE.search(raw):
         raise BannedModelError(
-            f"Policy violation: forbidden provider/model 'zcode' is rejected fail-closed ({raw!r})"
+            "Unconfigured engineering provider 'zcode' is unsupported on live science adapters "
+            f"({raw!r})"
         )
 
 
@@ -628,7 +629,7 @@ class _AstraRefereeClientBridge:
 
 
 class PiAstraAdapter:
-    """OpenAI gpt-6.2-astra (high) subprocess runner via ``pi`` CLI."""
+    """OpenAI gpt-6.3-astra (high) subprocess runner via ``pi`` CLI."""
 
     provider = "openai"
     family = "openai"

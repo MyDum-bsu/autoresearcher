@@ -2,7 +2,7 @@
 """Deterministic verifier & negative self-tests for R12 Long-Horizon Discovery Loop (#1275).
 
 Enforces (zero `assert` — works identically under `python3 -B` and `python3 -B -O`):
-  1. Routing matrix completeness & strict policy audit (zero `zcode`, DeepSeek-only in
+  1. Routing matrix completeness & strict policy audit (opt-in GLM on `zcode`, DeepSeek-only in
      `opencode-go`, `gemini-4-neon (high)` for `creative_math`, cross-family review);
   2. Frozen `AroCore/` + `BridgeFormalV2/` SHA-256 integrity;
   3. Full offline `FALSIFY_FIRST` cycle: refutes candidate at Stage 2 with concrete witness,
@@ -10,9 +10,10 @@ Enforces (zero `assert` — works identically under `python3 -B` and `python3 -B
   4. Full offline `PROVE` cycle with mid-flight `pause` -> `status` -> `resume`: preserves
      intermediate subgoals & lemmas across pause, executes every stage strictly once, and
      produces an unattested 4-file LearnHarness draft pack;
-  5. Negative `--self-test` (10/10 controls): self-acceptance, family-spoofing, banned `zcode`,
+  5. Negative `--self-test` controls include self-acceptance, family-spoofing, invalid `zcode`,
      non-DeepSeek `opencode-go`, unauthorized `opus-5.5`, Lean `sorry`, custom Lean axiom,
-     failed Semantic Alignment Audit, corrupted/tampered state, stale schema/Atlas state.
+     failed Semantic Alignment Audit, corrupted/tampered state, stale schema/Atlas state,
+     and deprecated models.
 """
 
 from __future__ import annotations
@@ -37,8 +38,9 @@ from research.discovery.loop import (  # noqa: E402
 from research.discovery.routing import (  # noqa: E402
     MODEL_CLAUDE_OPUS_5_5,
     MODEL_GEMINI_4_NEON,
-    MODEL_GPT_6_2_ASTRA,
+    MODEL_GPT_6_3_ASTRA,
     MODEL_OPUS_5_5_SURGICAL,
+    MODEL_PI_SOL,
     STAGE_ROUTING_MATRIX,
     FormalGateViolationError,
     ModelSpec,
@@ -69,7 +71,7 @@ def verify_discovery_pipeline(repo_root: pathlib.Path = REPO_ROOT) -> dict[str, 
     """Run routing audit, frozen-core audit, and both end-to-end offline dry-runs."""
     routing_summary = validate_routing_matrix(STAGE_ROUTING_MATRIX)
     validate_three_family_referee_panel(
-        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA, MODEL_CLAUDE_OPUS_5_5)
+        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_3_ASTRA, MODEL_CLAUDE_OPUS_5_5)
     )
 
     frozen_ok, frozen_errors = check_frozen_core_sha256(repo_root)
@@ -189,7 +191,7 @@ def _expect_raises(
 
 
 def run_self_test() -> int:
-    """Negative self-tests (10/10 controls, zero `assert`, works under `-B` and `-B -O`)."""
+    """Negative self-tests using explicit checks under both `-B` and `-B -O`."""
     # 1. Self-acceptance (author_family == reviewer_family) MUST fail
     _expect_raises(
         RoutingPolicyError,
@@ -197,6 +199,13 @@ def run_self_test() -> int:
         "self-acceptance-same-family",
         lambda: validate_review_separation(MODEL_GEMINI_4_NEON, MODEL_GEMINI_4_NEON),
     )
+    _expect_raises(
+        RoutingPolicyError,
+        "self-acceptance forbidden",
+        "self-acceptance-openai-via-pi",
+        lambda: validate_review_separation(MODEL_PI_SOL, MODEL_GPT_6_3_ASTRA),
+    )
+    validate_review_separation(MODEL_PI_SOL, MODEL_GEMINI_4_NEON)
 
     # 2. Family spoofing to bypass self-acceptance MUST fail
     spoofed = ModelSpec(
@@ -212,7 +221,7 @@ def run_self_test() -> int:
         lambda: validate_review_separation(MODEL_GEMINI_4_NEON, spoofed),
     )
 
-    # 3. Banned `zcode` provider/model MUST fail
+    # 3. A non-GLM model on the opt-in engineering provider MUST fail.
     zcode_spec = ModelSpec(
         provider="zcode",
         model="zcode-pro",
@@ -222,7 +231,7 @@ def run_self_test() -> int:
     _expect_raises(
         RoutingPolicyError,
         "zcode",
-        "banned-zcode",
+        "invalid-zcode-model",
         lambda: validate_model_spec(zcode_spec, role="engineering"),
     )
 
@@ -410,8 +419,9 @@ def run_self_test() -> int:
     )
 
     print(
-        "DISCOVERY VERIFIER SELF-TEST OK: 11/11 negative controls rejected "
-        "(self-acceptance / family-spoofing / banned zcode / non-DeepSeek opencode-go / "
+        "DISCOVERY VERIFIER SELF-TEST OK: 11/11 negative control groups passed "
+        "(self-acceptance including Pi aliases / family-spoofing / invalid zcode / "
+        "non-DeepSeek opencode-go / "
         "unauthorized claude-opus-5.5 / Lean sorry / custom Lean axiom / failed semantic alignment / "
         "corrupted+tampered state / stale schema+Atlas / banned gemini-4-carbon)"
     )

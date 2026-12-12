@@ -3,7 +3,7 @@
 Offline deterministic checks always run first and consume zero tokens, emitting
 ``REJECT`` on blocking violations or ``NEEDS_LIVE_REFEREE`` otherwise (never
 ``ACCEPT``). Live ``live_3family`` review executes Google ``gemini-4-neon``
-(with ``grounded_search=True``), OpenAI ``gpt-6.2-astra``, and Anthropic
+(with ``grounded_search=True``), OpenAI ``gpt-6.3-astra``, and Anthropic
 ``claude-opus-5.5`` (reserved strictly as the 3rd independent referee family),
 plus Gemini VLM PDF audit, bounded by a EUR 3/day aggregate ledger.
 Deprecated ``gemini-4-carbon`` is rejected fail-closed.
@@ -42,7 +42,7 @@ DEFAULT_FORMALIST_MODEL = "gemini-4-neon"
 DEFAULT_EDITOR_MODEL = "gemini-4-neon"
 DEFAULT_VLM_MODEL = "gemini-4-neon"
 DEFAULT_GOOGLE_REFEREE_MODEL = "gemini-4-neon"
-DEFAULT_OPENAI_REFEREE_MODEL = "gpt-6.2-astra"
+DEFAULT_OPENAI_REFEREE_MODEL = "gpt-6.3-astra"
 DEFAULT_ANTHROPIC_REFEREE_MODEL = "claude-opus-5.5"
 DEFAULT_REVIEW_TIMEOUT_SEC = 120.0
 HARD_DAILY_BUDGET_EUR = 3.0
@@ -592,7 +592,7 @@ class GeminiReviewClient:
 
 
 class OpenAIReviewClient:
-    """Minimal lazy openai wrapper for live OpenAI gpt-6.2-astra referee calls."""
+    """Minimal lazy openai wrapper for live OpenAI gpt-6.3-astra referee calls."""
 
     def __init__(
         self,

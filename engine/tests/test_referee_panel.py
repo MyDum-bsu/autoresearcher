@@ -122,7 +122,7 @@ def test_default_live_models_purge_carbon_and_enforce_d76_canon():
     assert DEFAULT_EDITOR_MODEL == "gemini-4-neon"
     assert DEFAULT_VLM_MODEL == "gemini-4-neon"
     assert DEFAULT_GOOGLE_REFEREE_MODEL == "gemini-4-neon"
-    assert DEFAULT_OPENAI_REFEREE_MODEL == "gpt-6.2-astra"
+    assert DEFAULT_OPENAI_REFEREE_MODEL == "gpt-6.3-astra"
     assert DEFAULT_ANTHROPIC_REFEREE_MODEL == "claude-opus-5.5"
     assert RefereeReport is RefereeVerdict
 
@@ -209,14 +209,14 @@ def test_banned_carbon_rejected_before_transport_call():
     with pytest.raises(RefereeError):
         OpenAIReviewClient(client=stub_o).review_text("audit", model="gemini-4-carbon")
     with pytest.raises(RefereeError):
-        OpenAIReviewClient(client=stub_o).review_text("audit", model="gpt-4o")
+        OpenAIReviewClient(client=stub_o).review_text("audit", model="unauthorized-openai-model")
     assert stub_o.calls == []
 
     stub_a = _StubAnthropicTransport(_substantive_review())
     with pytest.raises(RefereeError):
         AnthropicReviewClient(client=stub_a).review_text("audit", model="gemini-4-carbon")
     with pytest.raises(RefereeError):
-        AnthropicReviewClient(client=stub_a).review_text("audit", model="claude-sonnet-4")
+        AnthropicReviewClient(client=stub_a).review_text("audit", model="unauthorized-anthropic-model")
     assert stub_a.calls == []
 
 
@@ -225,7 +225,7 @@ def test_prebaked_family_reviews_and_direct_accept_forgery_are_blocked(tmp_path)
     critique = "X" * 240
     prebaked = (
         FamilyReview(family="google", model="gemini-4-neon", grounded_search=True, venue_score=9.0, critique_text=critique),
-        FamilyReview(family="openai", model="gpt-6.2-astra", grounded_search=False, venue_score=9.0, critique_text=critique),
+        FamilyReview(family="openai", model="gpt-6.3-astra", grounded_search=False, venue_score=9.0, critique_text=critique),
         FamilyReview(family="anthropic", model="claude-opus-5.5", grounded_search=False, venue_score=9.0, critique_text=critique),
     )
 
@@ -307,7 +307,7 @@ def test_live_3family_transport_boundary_accepts_only_when_all_invariants_hold(t
     pdf_calls = [c for c in g.calls if isinstance(c["contents"], list)]
     assert len(pdf_calls) == 1
     assert pdf_calls[0]["model"] == "gemini-4-neon"
-    assert len(o.calls) == 1 and o.calls[0]["model"] == "gpt-6.2-astra"
+    assert len(o.calls) == 1 and o.calls[0]["model"] == "gpt-6.3-astra"
     assert len(a.calls) == 1 and a.calls[0]["model"] == "claude-opus-5.5"
 
 
@@ -550,7 +550,7 @@ def test_live_3family_edge_cases_boundaries_linked_manuscript_and_idempotency(tm
     )
     assert v_clean_live.decision == "ACCEPT"
 
-    # 6. OpenAI chat.completions transport fallback also works with gpt-6.2-astra
+    # 6. OpenAI chat.completions transport fallback also works with gpt-6.3-astra
     class _StubOpenAIChatTransport:
         def __init__(self, text_response: str) -> None:
             self.text_response = text_response
@@ -573,4 +573,4 @@ def test_live_3family_edge_cases_boundaries_linked_manuscript_and_idempotency(tm
         anthropic_client=_StubAnthropicTransport(_substantive_review("8.5")),
     )
     assert v_chat.decision == "ACCEPT"
-    assert len(chat_o.calls) == 1 and chat_o.calls[0]["model"] == "gpt-6.2-astra"
+    assert len(chat_o.calls) == 1 and chat_o.calls[0]["model"] == "gpt-6.3-astra"

@@ -1,11 +1,22 @@
 # Running the Autoresearcher v4 Engine
 
+For new work, follow [the v5 engine and migration guide](V5_ENGINE.md).
+Historical v4 checkpoints, proofs and referee reports cannot authorize a v5
+release. Recheck each claim against an independently frozen specification.
+
 The Board assigns the card; `engine/workflow_graph.py` records one bounded, resumable run in the card's worktree. It does not assign work, update the Board, start cloud sessions, publish a study pack, or attest results. Only the human owner may set `attested`.
 
 Two execution modes share the same single-writer durable kernel:
 
 1. **Offline deterministic replay (`--mode replay`, default):** replays the pinned OPR-02 controls, literature checks, `<refuted_priors>` lookup, and Lean 4 axiom verification with zero LLM tokens and zero network egress.
-2. **Live autonomous discovery (`--mode live`):** runs pluggable autonomous discovery stages driven by `openai/gpt-6.2-astra` (`high`) and `google/gemini-4-neon` (`high`/`xhigh`), with `anthropic/claude-opus-5.5` (`high`) reserved strictly as the 3rd independent family referee in `live_3family` cross-family audits (D-76). Deprecated `gemini-4-carbon` and forbidden `zcode` are rejected fail-closed before any subprocess or API call.
+2. **Live autonomous discovery (`--mode live`):** runs pluggable autonomous discovery stages driven by `openai/gpt-6.3-astra` (`high`) and `google/gemini-4-neon` (`high`/`xhigh`), with `anthropic/claude-opus-5.5` (`high`) reserved strictly as the 3rd independent family referee in `live_3family` cross-family audits (D-76). Live science adapters reject deprecated `gemini-4-carbon` and unconfigured engineering provider `zcode` before any subprocess or API call.
+
+In the separate [discovery routing matrix](../research/discovery/routing.py),
+`pi/sol` is an engineering worker in the OpenAI family. Sol cannot review,
+and Astra cannot review Sol's work. A caller may explicitly choose a versioned
+GLM model from `zcode` as the primary for an engineering stage. This validates
+the declared family and route only. It supplies no default, automatic fallback,
+review seat, quota check or live transport for `zcode`.
 
 ## Mode 1: Offline OPR-02 Replay
 
@@ -26,11 +37,20 @@ python3 -B -m engine.workflow_graph --mode replay --run-id opr02-review --sha "$
 
 ## Mode 2: Live Autonomous Discovery (Astra + Neon + 3-Family Referee)
 
+The default live workflow stops at `cross_family_audit` with
+`HOLD_INDEPENDENCE` if it reaches review. Astra authors the proposal and
+proof, so OpenAI cannot vote. The other two families cannot supply three
+independent votes. The proof and prior checks remain available for inspection.
+The `ogu_aro:autonomous-discovery-live:v4.1` recipe rejects earlier live
+checkpoints, including those already past audit. Preserve them for historical
+inspection and reconcile existing budget charges before any new run. The
+offline OPR-02 replay recipe is unchanged.
+
 Live discovery wires modular dependency-injected provider runners (`engine/live_adapters.py`) into the resumable v4 workflow graph (`build_autonomous_discovery`):
 
 | Provider / Adapter | Model & Reasoning | Transport | Authorized Roles (D-76) |
 | --- | --- | --- | --- |
-| `PiAstraAdapter` (`openai`) | `gpt-6.2-astra` (`high`) | `pi` CLI (`--print --no-session --no-tools`) | `conjecture_propose`, `conjecture_refine`, `lean_proof_synthesis`, `benchmark_synthesis`, `live_3family_referee` |
+| `PiAstraAdapter` (`openai`) | `gpt-6.3-astra` (`high`) | `pi` CLI (`--print --no-session --no-tools`) | `conjecture_propose`, `conjecture_refine`, `lean_proof_synthesis`, `benchmark_synthesis`, `live_3family_referee` |
 | `NeonAdapter` (`google`) | `gemini-4-neon` (`high` / `xhigh`) | `agy` CLI (`--print --effort`) or Gemini API (`google_search`) | `literature_novelty_check`, `formalist_audit`, `lean_latex_parity`, `live_3family_referee` (+ VLM PDF audit) |
 | `OpusArbiterAdapter` (`anthropic`) | `claude-opus-5.5` (`high`) | Anthropic API | **Strictly** 3rd independent referee/arbiter (`third_family_referee=True`) inside `live_3family` audits only |
 
@@ -61,7 +81,9 @@ python3 -B -m engine.workflow_graph --mode live --run-id disc-run-01 --sha "$sha
    - Any verified counterexample is atomically persisted into `GraveyardMemory` (`graveyard_runtime.json`, immediately entering `<refuted_priors>` across retries and `--resume` runs), and the run terminates `refuted`.
 4. **`conjecture_refine`**: writes `refuted-priors.xml`, re-verifies against `GraveyardMemory`, and runs hostile mathematical formalist pre-check via `NeonAdapter`.
 5. **`lean_proof` (`lean_prover_loop`)**: bounded iterative Lean 4 proof synthesis (hard cap: max 4 rounds per stage, max 6 compactions per run) synthesizing proofs via `PiAstraAdapter`, kernel-compiling the synthesized source in an isolated run-local scratch module (`engine/lean_verifier.py`: `lake build` for project dependencies + `lean --root=<stage_dir> -o <module>.olean`), running module-local kernel `collectAxioms` verification strictly on declarations defined inside the synthesized module (including `lean_target_decl` when specified) followed by `scripts/verify_lean_axioms.sh`, and checking Lean-vs-LaTeX parity via `NeonAdapter`. `audit_lean_proof_artifacts` fails closed on any active `sorry`, `admit`, `sorryAx`, custom `axiom` declaration, nonstandard axiom outside `{propext, Classical.choice, Quot.sound}` (including `native_decide` / `Lean.ofReduceBool` / `Lean.trustCompiler`), non-measurable `Classical.choose` / `Classical.epsilon` gap, missing target declaration receipt, or compile/axiom nonzero exit (comments and string literals stripped first).
-6. **`cross_family_audit`**: bridges directly to `engine/referee_panel.py` (`RefereePanel.review(..., mode="live_3family")`) using `NeonAdapter` (with `grounded_search=True` + VLM PDF audit), `PiAstraAdapter`, and `OpusArbiterAdapter` (`third_family_referee=True`). Only after authenticating both an exact-SHA offline L1 receipt and a `live_3family` `ACCEPT` with verified HMAC transport receipts does it emit an `AuditReceipt` binding `l1_candidate_sha == l2_candidate_sha == sha`, distinct 64-hex `l1_receipt_sha256 != l2_receipt_sha256`, and strictly disjoint `author_family` vs `reviewer_family`. Missing L1 receipts, missing 3rd-family Opus, `REJECT`, or `NEEDS_LIVE_REFEREE` hold fail-closed at `cross_family_audit`.
+   For a named target, the legacy auditor also rejects compiled theorem types definitionally equal to `True`. This diagnostic covers the same-name substitution. Only v5 compares the full resolved type with an independently frozen proposition. A model's parity verdict cannot authorize release.
+6. **`cross_family_audit`** checks the origin of the proposal and every proof round before selecting reviewers and again at aggregation. Provider metadata overrides worker claims. The legacy bridge only accepts a single, explicit non-model origin from trusted injected proposal and proof callbacks. Both `author_family` and `author_model` must carry the same origin tag (`human` or `deterministic`) throughout. Unknown, composite, inconsistent and model-authored inputs hold. These tags describe controller-supplied fixtures and cannot authenticate provenance for v5.
+   Eligible inputs still require exact-SHA L1 verification and a `live_3family` `ACCEPT` from `RefereePanel.review` with verified HMAC transport receipts. The panel uses grounded Google search and VLM PDF audit, OpenAI and Anthropic. The `AuditReceipt` binds the same candidate SHA, distinct L1 and L2 digests and all three independent reviewers. Missing receipts or seats, `REJECT` and `NEEDS_LIVE_REFEREE` hold at audit.
 7. **`study_guide` → `ready_for_attestation`**: exports local study notes (`study.md`) without setting `attested`.
 
 ## Budget, Isolation & Durability Invariants

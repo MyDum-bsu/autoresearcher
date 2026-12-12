@@ -2,9 +2,43 @@
 
 PYTHON ?= python3
 
+# Keep provider credentials, user tool flags and pytest selectors out of the offline run.
+OFFLINE_PASSTHROUGH = GOCACHE LEAN_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS OMP_NUM_THREADS
+OFFLINE_ENV = env -i HOME="$$HOME" PATH="$$PATH" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 \
+	GOPROXY=off GOTOOLCHAIN=local GOSUMDB=off GOTELEMETRY=off GOENV=off GOWORK=off \
+	ELAN_HOME="$${ELAN_HOME:-$$HOME/.elan}" ELAN_TOOLCHAIN="$$(cat verification/lean/lean-toolchain)" \
+	LAKE_NO_CACHE=true NEXT_TELEMETRY_DISABLED=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+	$(foreach key,$(OFFLINE_PASSTHROUGH),$(if $($(key)),$(key)="$$$(key)"))
+OFFLINE_GO_ENV = $(OFFLINE_ENV) XDG_CONFIG_HOME="$$config"
+OFFLINE_TEST_ENV = $(OFFLINE_ENV) ARO_LH_REPO="$$ARO_LH_REPO" ARO_STYLE_LINTER="$$ARO_STYLE_LINTER"
+OFFLINE_PYTHON = $(if $(findstring /,$(PYTHON)),$(abspath $(PYTHON)),$(PYTHON))
+
 verify: verify-claim
 
 verify-all: verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+
+.PHONY: verify-v5 verify-offline
+# Go 1.27 reads telemetry mode from its configuration directory. Leave the host setting alone.
+verify-v5:
+	@set -eu; config=$$(mktemp -d); \
+		trap 'unlink "$$config/go/telemetry/mode"; rmdir "$$config/go/telemetry" "$$config/go" "$$config"' EXIT; \
+		$(OFFLINE_GO_ENV) go telemetry off; \
+		$(OFFLINE_GO_ENV) go vet ./...; \
+		$(OFFLINE_GO_ENV) go test -count=1 -timeout=40m ./...
+
+verify-offline:
+	@test -f "$$ARO_LH_REPO/.next/standalone/server.js" && \
+		test -f "$$ARO_LH_REPO/skills/learnharness/scripts/graph.py" && command -v node >/dev/null || \
+		{ echo 'Set ARO_LH_REPO to a built LearnHarness v0.7.0 checkout and install Node.js' >&2; exit 1; }
+	@test -f "$$ARO_STYLE_LINTER" || \
+		{ echo 'Set ARO_STYLE_LINTER to the technical style linter' >&2; exit 1; }
+	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -c 'import json, os, pathlib, sys; \
+		root = pathlib.Path(os.environ["ARO_LH_REPO"]); \
+		json.loads((root/"package.json").read_text()).get("version") == "0.7.0" or sys.exit("Expected LearnHarness v0.7.0")'
+	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -m pytest --require-complete -q -rs
+	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -O -m pytest --require-complete -q -rs
+	@$(OFFLINE_TEST_ENV) $(MAKE_COMMAND) PYTHON="$(OFFLINE_PYTHON)" verify-v5 verify-all verify-lean-compile
 
 verify-engine:
 	@$(PYTHON) -B -m pytest -q engine domains

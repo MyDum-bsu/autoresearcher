@@ -15,6 +15,7 @@ from research.atlas.semantic_index import (
     SemanticAtlasIndex,
     SemanticBudgetError,
     SemanticIndexError,
+    _node_document_text,
     estimate_vertex_usd,
     main,
 )
@@ -120,7 +121,42 @@ def test_gemini_embedding_model_respects_batch_size_one(tmp_path: pathlib.Path) 
     assert all(sz == 1 for sz in seen_sizes)
 
 
-def test_vertex_budget_guard_rejects_nan_inf_and_cumulative_overspend() -> None:
+@pytest.fixture
+def budget_atlas(tmp_path: pathlib.Path) -> pathlib.Path:
+    # Each document has a single-digit ID, a newline and 1,882 statement characters.
+    nodes = [{"id": str(i), "statement_en": "x" * 1_882} for i in range(10)]
+    path = tmp_path / "budget-atlas.json"
+    path.write_text(json.dumps({"nodes": nodes}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("max_usd", [0.0005, 0.000491])
+def test_over_budget_atlas_rejected_before_first_request(
+    tmp_path: pathlib.Path, max_usd: float,
+) -> None:
+    path = ATLAS_JSON_DEFAULT
+    atlas = json.loads(path.read_text(encoding="utf-8"))
+    docs = [_node_document_text(node) for node in atlas["nodes"]]
+    # Use the real Atlas directly. If it shrinks below the cap, pad a temporary copy.
+    if estimate_vertex_usd(docs, "text-embedding-005") <= max_usd:
+        atlas["nodes"].append({"id": "budget-padding", "statement_en": "x" * 20_001})
+        path = tmp_path / "over-budget-atlas.json"
+        path.write_text(json.dumps(atlas), encoding="utf-8")
+
+    with pytest.raises(SemanticBudgetError, match="Cumulative embedding cost"):
+        SemanticAtlasIndex(
+            atlas_path=path,
+            backend="vertex",
+            model="text-embedding-005",
+            project="test-proj",
+            max_usd=max_usd,
+            http_requester=lambda _u, _b: pytest.fail("Over-budget build sent a request"),
+        )
+
+
+def test_vertex_budget_guard_rejects_nan_inf_and_cumulative_overspend(
+    budget_atlas: pathlib.Path,
+) -> None:
     assert estimate_vertex_usd(["a" * 10000], "text-embedding-005") > 0.0
     for bad_usd in (0.0, -0.01, float("nan"), float("inf")):
         with pytest.raises(SemanticBudgetError):
@@ -134,19 +170,22 @@ def test_vertex_budget_guard_rejects_nan_inf_and_cumulative_overspend() -> None:
             )
 
     def fake_http(_url: str, body: dict[str, Any]) -> dict[str, Any]:
+        assert all(item["task_type"] == "RETRIEVAL_DOCUMENT" for item in body["instances"])
         return {"predictions": [{"embeddings": {"values": [1.0, 0.0]}} for _ in body["instances"]]}
 
-    # Build uses ~$0.000471; set max_usd to exactly allow build, then a huge query must fail
     idx = SemanticAtlasIndex(
-        atlas_path=ATLAS_JSON_DEFAULT,
+        atlas_path=budget_atlas,
         backend="vertex",
         model="text-embedding-005",
         project="test-proj",
         max_usd=0.0005,
         http_requester=fake_http,
     )
+    assert idx.spent_chars == 18_840
+    assert idx.spent_usd == pytest.approx(0.000471, abs=1e-15)
     with pytest.raises(SemanticBudgetError):
         idx.search("closure " * 5000, top_k=3)
+    assert idx.spent_chars == 18_840
 
 
 def test_short_queries_accumulate_exact_chars_and_cannot_bypass_max_usd(
@@ -183,23 +222,23 @@ def test_short_queries_accumulate_exact_chars_and_cannot_bypass_max_usd(
 
 def test_failed_vertex_query_still_charges_budget_and_gemini_rate_is_0_00015(
     tmp_path: pathlib.Path,
+    budget_atlas: pathlib.Path,
 ) -> None:
     assert estimate_vertex_usd(["a" * 1000], "gemini-embedding-001") == pytest.approx(0.00015)
 
-    calls = 0
+    queries: list[str] = []
 
     def bad_on_query(_url: str, body: dict[str, Any]) -> dict[str, Any]:
-        nonlocal calls
-        calls += 1
         # Return valid embeddings for build, malformed empty predictions for query
         if body["instances"][0]["task_type"] == "RETRIEVAL_DOCUMENT":
             return {
                 "predictions": [{"embeddings": {"values": [1.0, 0.0]}} for _ in body["instances"]]
             }
+        queries.extend(item["content"] for item in body["instances"])
         return {"predictions": []}
 
     idx = SemanticAtlasIndex(
-        atlas_path=ATLAS_JSON_DEFAULT,
+        atlas_path=budget_atlas,
         backend="vertex",
         model="text-embedding-005",
         project="test-proj",
@@ -207,12 +246,20 @@ def test_failed_vertex_query_still_charges_budget_and_gemini_rate_is_0_00015(
         max_usd=0.000491,
         http_requester=bad_on_query,
     )
+    assert idx.spent_chars == 18_840
+    assert idx.spent_usd == pytest.approx(0.000471, abs=1e-15)
     # First query fails on response parsing, but its chars MUST already be charged
-    with pytest.raises(SemanticIndexError):
+    with pytest.raises(SemanticIndexError, match="prediction count mismatch"):
         idx.search("a" * 600, top_k=1)
+    assert queries == ["a" * 600]
+    assert idx.spent_chars == 19_440
+    assert idx.spent_usd == pytest.approx(0.000486, abs=1e-15)
     # Second 600-char query pushes total above $0.000491 -> MUST fail with SemanticBudgetError
     with pytest.raises(SemanticBudgetError):
         idx.search("a" * 600, top_k=1)
+    assert queries == ["a" * 600]
+    assert idx.spent_chars == 19_440
+    assert idx.spent_usd == pytest.approx(0.000486, abs=1e-15)
 
 
 def test_cli_offline_build_and_search(tmp_path: pathlib.Path) -> None:

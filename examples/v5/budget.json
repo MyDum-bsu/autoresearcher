@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "problem_id": "purchase-budget",
+  "scope": "For two independent natural-number purchase limits x0 <= x2 and x1 <= x3, show that the total cost at unit prices 2 and 1 is at most 2*x2 + x3.",
+  "authors": ["openai"],
+  "oracle": "lean",
+  "conditions": {
+    "declaration": "purchase_budget",
+    "hypotheses": [[1, 0, -1, 0, 0], [0, 1, 0, -1, 0]],
+    "conclusion": [2, 1, -2, -1, 0],
+    "witness": [2, 1, 4, 5],
+    "grid_max": 5
+  },
+  "priority": {
+    "query": "natural numbers transitivity weighted budget",
+    "statement_sha256": "668186822be8a56589b2fc96e5fd866ad70af813f2bd8da1e600b74f8dabf499",
+    "comparisons": [
+      {
+        "source": "lean:transitive",
+        "sha256": "823dfacdc7ab121493ffa9d9d209756d4dc2ff1b08f899edd59e014c84f0085a",
+        "assumptions_imply_prior": "no",
+        "prior_implies_conclusion": "no",
+        "separation": "Transitivity on (x0,x2,x3) requires x2 <= x3, which fails at the feasible point (2,1,2,1). Its conclusion x0 <= x3 alone permits (0,1,0,0), which violates the weighted bound. This regression makes no claim of novelty."
+      }
+    ]
+  }
+}

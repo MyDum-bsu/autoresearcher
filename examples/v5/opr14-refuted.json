@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "problem_id": "OPR-14",
+  "scope": "Does this four-item instance admit cost at most 43 with early purchases fixed before a continuous relative attack and binary completion after observing all prices?",
+  "authors": ["openai"],
+  "oracle": "search",
+  "conditions": {
+    "kind": "opr14",
+    "quota": 3,
+    "gamma": "1",
+    "bound": "43",
+    "items": [
+      {"early": "17", "nominal": "14", "deviation": "24"},
+      {"early": "17", "nominal": "16", "deviation": "24"},
+      {"early": "17", "nominal": "16", "deviation": "24"},
+      {"early": "17", "nominal": "0", "deviation": "12"}
+    ]
+  },
+  "priority": {
+    "query": "two-stage robust selection continuous budget fixed quota",
+    "statement_sha256": "d2ef72698d8f4d2c64b57802ef7d38920d0a668094c87538282bc78ab93fff7c",
+    "comparisons": [
+      {
+        "source": "arXiv:2602.16465v1",
+        "sha256": "3711684a3c303b1d00e860ecaf6715a80b60f7aa8888c1190f0f1eb93328283f",
+        "page": 24,
+        "assumptions_imply_prior": "yes",
+        "prior_implies_conclusion": "no",
+        "separation": "This conditional replication checks a single price table. A complexity statement over a family does not decide its threshold."
+      }
+    ]
+  }
+}
