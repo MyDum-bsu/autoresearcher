@@ -1,0 +1,13 @@
+\begin{tikzpicture}\begin{axis}[width=.91\linewidth,height=4.7cm,
+axis lines*=left,ymajorgrids,grid style={black!12},legend columns=2,
+legend style={draw=none,font=\scriptsize,at={(.5,1.02)},anchor=south},
+xlabel={Sites},ylabel={Solve time (ms)},ymode=log]
+\addplot[thick,black,mark=o] coordinates {(20,4.1222) (40,3.38687) (80,7.10309) (120,4.22763) (160,2.46291) (200,2.67389)};
+\addlegendentry{Static}
+\addplot[thick,blue!65!black,mark=triangle] coordinates {(20,10.6368) (40,20.9918) (80,40.2041) (120,55.5759) (160,51.1103) (200,70.8937)};
+\addlegendentry{Lag one}
+\addplot[thick,teal!80!black,mark=square] coordinates {(20,15.9072) (40,30.0189) (80,69.9387) (120,90.0187) (160,81.7311) (200,93.5524)};
+\addlegendentry{Affine}
+\addplot[thick,brown,mark=diamond] coordinates {(20,8.68059) (40,22.6411) (80,75.4452) (120,172.416) (160,185.368) (200,281.139)};
+\addlegendentry{Lifted}
+\end{axis}\end{tikzpicture}
