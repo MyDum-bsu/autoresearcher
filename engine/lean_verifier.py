@@ -263,7 +263,11 @@ def compile_synthesized_module(
 
 
 def build_kernel_axiom_audit_script(module_name: str, *, target_decl: str = "") -> str:
-    """Build a Lean 4 metaprogram auditing ONLY declarations defined in ``module_name``."""
+    """Audit module-local axioms and guard named v4 targets against substitution by True.
+
+    This legacy diagnostic has no independently frozen proposition. Only v5
+    checks full statement parity and can authorize a v5 release.
+    """
     if not _MODULE_NAME_RE.fullmatch(module_name):
         raise ValueError(f"unsafe synthesized Lean module name: {module_name!r}")
     clean_target = target_decl.strip()
@@ -276,6 +280,10 @@ def build_kernel_axiom_audit_script(module_name: str, *, target_decl: str = "") 
             f'  let target : Name := "{clean_target}".toName\n'
             f'  unless thms.contains target do\n'
             f'    throwError m!"missing theorem: {{target}}"\n'
+            '  let some (.thmInfo proof) := env.find? target\n'
+            '    | throwError m!"missing theorem: {target}"\n'
+            '  if ← Elab.Command.liftTermElabM (Meta.isDefEq proof.type (mkConst ``True)) then\n'
+            '    throwError m!"trivial target type: {target} : True"\n'
         )
 
     return (

@@ -1,0 +1,30 @@
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+import Candidate
+
+-- V5Target lives in the independently compiled statement module. This
+-- assignment asks the kernel to check the use site as well as the proof.
+example : V5Target := TARGET_DECL
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let name := "TARGET_DECL".toName
+  let some idx := env.getModuleIdx? `Candidate | throwError "missing proof module"
+  let some frozen := env.getModuleIdx? `Frozen | throwError "missing statement module"
+  unless env.getModuleIdxFor? name == some idx && env.getModuleIdxFor? `V5Target == some frozen do
+    throwError "wrong declaration origin"
+  let some (.thmInfo proof) := env.find? name | throwError "missing theorem"
+  let some (.defnInfo goal) := env.find? `V5Target | throwError "missing frozen proposition"
+  -- Expr's BEq ignores binder names and annotations in the public signature.
+  unless proof.levelParams.isEmpty && Expr.equal proof.type goal.value do
+    throwError "resolved type changed"
+  unless (env.header.moduleData[idx.toNat]!.imports.map (·.module)) == #[`Init, `Init, `Frozen] do
+    throwError "unexpected proof imports"
+  for mod in #[frozen, idx] do
+    for n in env.header.moduleData[mod.toNat]!.constNames do
+      if let some (.axiomInfo _) := env.find? n then throwError "local axiom"
+      if mod == idx && n != name && !n.isInternal then throwError "extra declaration"
+      unless (← collectAxioms n).all (#[`propext, `Classical.choice, `Quot.sound].contains ·) do
+        throwError "unapproved transitive axiom"
+  IO.println ("v5-audit:" ++ String.intercalate "," ((← collectAxioms name).toList.map Name.toString))

@@ -19,7 +19,7 @@ Enforces:
       * Lean 4 v4.35.0-rc2 kernel compilation via native `lake --offline build` (using
         Lake's own content-hash `.trace` verification — zero custom stamp bypasses;
         `--fresh-lean` forces scratch recompile) + ALWAYS-LIVE parallel Lean 4 kernel
-        verification of `AroProofs/Inventory.lean` (19 audited targets) and negative
+        verification of `AroProofs/Inventory.lean` and negative
         controls `C5` & `C6Negative`;
       * Zero `sorry`/`admit`/custom axioms, non-empty inventory, union-on-duplicate +
         duplicate-rejection `#print axioms` parser strictly subset of
@@ -74,6 +74,8 @@ PINNED_FROZEN_CORE_SHA256: dict[str, str] = {
 }
 FROZEN_CORE_FILES = tuple(PINNED_FROZEN_CORE_SHA256.keys())
 
+# Topological order of the two inventory roots. Fresh builds have access
+# to dependency packages and earlier scratch outputs only.
 UNIFIED_COMPILE_ORDER = (
     "BridgeFormalV2/Model.lean",
     "BridgeFormalV2/Goals.lean",
@@ -89,10 +91,28 @@ UNIFIED_COMPILE_ORDER = (
     "AroProofs/BridgeF3Draft.lean",
     "AroProofs/BridgeF4CornerLP.lean",
     "AroProofs/BridgeF4ExtremeLP.lean",
+    "AroProofs/BridgeZonotopeEnvelope.lean",
     "AroProofs/BridgeG2ConicSupport.lean",
     "AroProofs/BridgeO4ClosureValue.lean",
     "AroProofs/BridgeG1Multistage.lean",
     "AroProofs/BridgeO1ADRExactness.lean",
+    "AroProofs/BridgeO8QuantifierGap.lean",
+    "AroProofs/BridgeO4Scheduling.lean",
+    "AroProofs/BridgeO1FullRankRecourse.lean",
+    "AroProofs/BridgeO2LiftedADR.lean",
+    "AroProofs/BridgeG1MarkovSufficiency.lean",
+    "AroProofs/BridgeO4SubmodularSubclass.lean",
+    "AroProofs/BridgeP5CausalLocalAffine.lean",
+    "AroProofs/P5ZonotopeExactness.lean",
+    "AroProofs/BridgeP7CausalLiftingO8.lean",
+    "AroProofs/P6Model.lean",
+    "AroProofs/P6Blind.lean",
+    "AroProofs/P6Upper.lean",
+    "AroProofs/P6Lower.lean",
+    "AroProofs/P6Buffer.lean",
+    "AroProofs/P6BufferSupport.lean",
+    "AroProofs/P6Raw.lean",
+    "AroProofs/P6SupportFrontier.lean",
     "AroProofs/Inventory.lean",
 )
 
@@ -110,7 +130,7 @@ NEGATIVE_CONTROLS = (
     "Controls/Unified/C6Negative.lean",
 )
 
-# Native Lake targets covering all 13 unified modules and all 6 positive controls transitively.
+# Native Lake targets covering the unified modules and positive controls transitively.
 LAKE_BUILD_TARGETS = (
     "BridgeFormalV2.Proofs.Inventory",
     "AroProofs.Inventory",

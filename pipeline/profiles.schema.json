@@ -14,8 +14,8 @@
         "fail_closed": {"const": true}, "network": {"const": "none"}, "read_only_candidate": {"const": true},
         "cloud_default": {"const": "disabled"}, "max_cloud_eur_per_day": {"type": "number", "minimum": 0, "maximum": 3},
         "budget_scope": {"const": "aggregate_all_jobs"}, "on_missing_budget_or_evidence": {"const": "hold"}, "attestation": {"const": "human_only"},
-        "heavy_math_models": {"const": ["google/gemini-4-neon", "openai/gpt-6.2-astra"]},
-        "referee_panel_families": {"const": {"google": "gemini-4-neon", "openai": "gpt-6.2-astra", "anthropic": "claude-opus-5.5"}},
+        "heavy_math_models": {"const": ["google/gemini-4-neon", "openai/gpt-6.3-astra"]},
+        "referee_panel_families": {"const": {"google": "gemini-4-neon", "openai": "gpt-6.3-astra", "anthropic": "claude-opus-5.5"}},
         "offline_referee_accept_allowed": {"const": false}
       }
     },

@@ -412,6 +412,11 @@ class TestPushAndPullUnit(unittest.TestCase):
             self.assertIn("timed out", err_buf.getvalue())
 
     def test_pull_lh_context_reads_isolated_data_dir_without_writes(self) -> None:
+        # Locate the configured checkout before isolating the test's data and settings.
+        try:
+            graph_script = resolve_graph_script()
+        except ContextPullError:
+            self.skipTest("Optional external LearnHarness checkout not installed")
         clean_env = {
             k: v
             for k, v in os.environ.items()
@@ -421,10 +426,6 @@ class TestPushAndPullUnit(unittest.TestCase):
             mock.patch.dict(os.environ, clean_env, clear=True),
             tempfile.TemporaryDirectory(prefix="aro-r5-isolated-pull-") as tmp,
         ):
-            try:
-                graph_script = resolve_graph_script()
-            except ContextPullError:
-                self.skipTest("Optional external LearnHarness checkout not installed")
             data_dir = pathlib.Path(tmp) / "data"
             graph_dir = data_dir / "graph"
             graph_dir.mkdir(parents=True)

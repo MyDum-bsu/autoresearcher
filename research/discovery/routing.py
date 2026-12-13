@@ -1,19 +1,20 @@
 """Declarative and verifiable model & reasoning routing matrix (R12 #1275 / D-76).
 
 Enforces strict routing and separation-of-duties invariants:
-  - Engineering / scripts / tests / builds: `pi/sol (medium)`, `opencode-go/deepseek-v4.1-flash`,
-    `swe-2-1-medium`, or `swe-2-1-high`; strictly ZERO `zcode`, and strictly DeepSeek-only
-    under `opencode-go`.
+  - Engineering / scripts / tests / builds use `pi/sol (medium)` with
+    `swe-2-1-medium` or `swe-2-1-high` fallbacks. This legacy profile permits
+    `opencode-go/deepseek-v4.1-flash` or a versioned GLM model on `zcode`
+    only as an explicitly selected engineering primary.
   - Heavy mathematics (Atlas, conjectures, decomposition, proof, formalist critique &
     grounded literature verification): strictly `google/gemini-4-neon (high/xhigh)` or
-    `openai/gpt-6.2-astra (high)`. Deprecated `gemini-4-carbon` is rejected fail-closed.
+    `openai/gpt-6.3-astra (high)`. Deprecated `gemini-4-carbon` is rejected fail-closed.
   - Hard math review & Semantic Alignment Audit: independent cross-family reviewer
     (`author_family != reviewer_family`, verified against canonical family inference so
     `family` cannot be spoofed) routed strictly to `google/gemini-4-neon (high/xhigh)` or
-    `openai/gpt-6.2-astra (high)`, plus the Lean 4 formal kernel.
+    `openai/gpt-6.3-astra (high)`, plus the Lean 4 formal kernel.
   - Live 3-family referee panels (`siam_referee`): `anthropic/claude-opus-5.5 (high)` is
     reserved strictly as the 3rd independent seat (`third_family_referee=True`) alongside
-    `google/gemini-4-neon` and `openai/gpt-6.2-astra`; standalone Opus routing is forbidden.
+    `google/gemini-4-neon` and `openai/gpt-6.3-astra`; standalone Opus routing is forbidden.
   - Formal kernel verdicts (Lean 4 `0 sorry`, `0 custom axioms`, intact frozen `AroCore/`)
     cannot be bypassed or substituted by LLM approval.
 """
@@ -32,7 +33,8 @@ from research.discovery import (
 )
 
 _DEEPSEEK_MODEL_RE = re.compile(r"^deepseek-[a-z0-9._-]+$", re.IGNORECASE)
-_ZCODE_RE = re.compile(r"zcode", re.IGNORECASE)
+_GLM_MODEL_RE = re.compile(r"glm-[0-9]+(?:\.[0-9]+)*")
+_EXPLICIT_ENGINEERING_PROVIDERS = frozenset({"opencode-go", "zcode"})
 _BANNED_CARBON_RE = re.compile(r"gemini-4-carbon", re.IGNORECASE)
 _HEAVY_MATH_ROLES = frozenset(
     {
@@ -60,21 +62,29 @@ def infer_model_family(provider: str, model: str) -> str:
     mod = model.strip().lower()
     combined = f"{prov}/{mod}"
 
-    if _ZCODE_RE.search(combined):
-        raise RoutingPolicyError(f"Banned provider/model 'zcode' detected in {combined!r}")
     if _BANNED_CARBON_RE.search(combined):
         raise RoutingPolicyError(
             f"Policy violation (D-76): deprecated/banned model 'gemini-4-carbon' is rejected fail-closed ({combined!r})"
         )
 
+    if prov == "zcode":
+        if not _GLM_MODEL_RE.fullmatch(mod):
+            raise RoutingPolicyError(f"zcode requires a versioned GLM model, got {combined!r}")
+        return "glm"
+    if "zcode" in combined or mod.startswith("glm-"):
+        raise RoutingPolicyError(f"Invalid zcode provider/model pair {combined!r}")
+
+    # Pi is a transport. Only its OpenAI aliases are recognized in this profile.
+    if re.fullmatch(r"pi/(?:openai/)?(?:sol|gpt-[a-z0-9._-]+)", combined):
+        return "openai"
+    if prov == "pi" or "/" in prov or "/" in mod or mod == "sol":
+        raise RoutingPolicyError(f"Unsupported provider/model alias {combined!r}")
     if "deepseek" in mod:
         return "deepseek"
     if "gemini" in mod or prov == "google":
         return "gemini"
     if "opus" in mod or "claude" in mod or "sonnet" in mod or prov == "anthropic":
         return "anthropic"
-    if prov == "pi" or mod == "sol":
-        return "pi"
     if mod.startswith("swe-") or prov == "swe":
         return "swe"
     if prov == "openai" or mod.startswith(("gpt-", "o1", "o3", "o4", "codex")):
@@ -141,7 +151,7 @@ MODEL_PI_SOL = ModelSpec(
     provider="pi",
     model="sol",
     reasoning_level="medium",
-    family="pi",
+    family="openai",
 )
 MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH = ModelSpec(
     provider="opencode-go",
@@ -173,9 +183,9 @@ MODEL_GEMINI_4_NEON_XHIGH = ModelSpec(
     reasoning_level="xhigh",
     family="gemini",
 )
-MODEL_GPT_6_2_ASTRA = ModelSpec(
+MODEL_GPT_6_3_ASTRA = ModelSpec(
     provider="openai",
-    model="gpt-6.2-astra",
+    model="gpt-6.3-astra",
     reasoning_level="high",
     family="openai",
 )
@@ -200,43 +210,43 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="SELECT_OPEN_NODE",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
-        fallbacks=(MODEL_GPT_6_2_ASTRA,),
+        fallbacks=(MODEL_GPT_6_3_ASTRA,),
     ),
     "NOVELTY_CHECK": StageRoute(
         stage="NOVELTY_CHECK",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
-        fallbacks=(MODEL_GPT_6_2_ASTRA,),
+        fallbacks=(MODEL_GPT_6_3_ASTRA,),
     ),
     "CONJECTURE_PROPOSAL": StageRoute(
         stage="CONJECTURE_PROPOSAL",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
-        fallbacks=(MODEL_GPT_6_2_ASTRA,),
+        fallbacks=(MODEL_GPT_6_3_ASTRA,),
     ),
     "FALSIFY_FIRST": StageRoute(
         stage="FALSIFY_FIRST",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_MEDIUM, MODEL_SWE_2_1_HIGH),
+        fallbacks=(MODEL_SWE_2_1_MEDIUM, MODEL_SWE_2_1_HIGH),
     ),
     "SUBGOAL_DECOMPOSITION": StageRoute(
         stage="SUBGOAL_DECOMPOSITION",
         role="creative_math",
         primary=MODEL_GEMINI_4_NEON,
-        fallbacks=(MODEL_GPT_6_2_ASTRA,),
+        fallbacks=(MODEL_GPT_6_3_ASTRA,),
     ),
     "LEAN4_BLUEPRINT_VERIFY": StageRoute(
         stage="LEAN4_BLUEPRINT_VERIFY",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH),
+        fallbacks=(MODEL_SWE_2_1_HIGH,),
         requires_lean_kernel=True,
     ),
     "SEMANTIC_ALIGNMENT_AUDIT": StageRoute(
         stage="SEMANTIC_ALIGNMENT_AUDIT",
         role="semantic_alignment_audit",
-        primary=MODEL_GPT_6_2_ASTRA,
+        primary=MODEL_GPT_6_3_ASTRA,
         fallbacks=(MODEL_GEMINI_4_NEON,),
         requires_lean_kernel=True,
         requires_cross_family_review=True,
@@ -245,15 +255,17 @@ STAGE_ROUTING_MATRIX: dict[str, StageRoute] = {
         stage="PACK_FOR_LEARNHARNESS",
         role="engineering",
         primary=MODEL_PI_SOL,
-        fallbacks=(MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH),
+        fallbacks=(MODEL_SWE_2_1_HIGH,),
     ),
 }
+# A caller may supply or modify routes, but cannot reclassify a science stage.
+_STAGE_ROLES = {stage: route.role for stage, route in STAGE_ROUTING_MATRIX.items()}
 
 
 def _is_heavy_neon_or_astra(canonical_id: str, reasoning: str) -> bool:
     return (
         (canonical_id == "google/gemini-4-neon" and reasoning in {"high", "xhigh"})
-        or (canonical_id == "openai/gpt-6.2-astra" and reasoning == "high")
+        or (canonical_id == "openai/gpt-6.3-astra" and reasoning == "high")
     )
 
 
@@ -276,11 +288,6 @@ def validate_model_spec(
 
     if not prov or not mod or not fam:
         raise RoutingPolicyError(f"ModelSpec fields must be non-empty: {spec!r}")
-
-    if _ZCODE_RE.search(prov) or _ZCODE_RE.search(mod) or _ZCODE_RE.search(fam):
-        raise RoutingPolicyError(
-            f"Policy violation: 'zcode' is strictly forbidden ({spec.canonical_id})"
-        )
 
     if (
         _BANNED_CARBON_RE.search(prov)
@@ -309,6 +316,8 @@ def validate_model_spec(
             f"Model family mismatch for {spec.canonical_id!r}: "
             f"declared {fam!r}, canonical {inferred!r}"
         )
+    if prov == "zcode" and role != "engineering":
+        raise RoutingPolicyError("zcode requires explicit selection for engineering")
 
     is_opus = "opus" in mod or fam == "anthropic"
     if is_opus and not spec.surgical_only:
@@ -323,7 +332,7 @@ def validate_model_spec(
             if not _is_heavy_neon_or_astra(spec.canonical_id, reasoning):
                 raise RoutingPolicyError(
                     f"Role {role!r} strictly requires google/gemini-4-neon (high/xhigh) or "
-                    f"openai/gpt-6.2-astra (high) under D-76; got {spec!r}"
+                    f"openai/gpt-6.3-astra (high) under D-76; got {spec!r}"
                 )
         if role in {"fast_extraction", "screening"} and spec.canonical_id != "google/gemini-4-hydrogen":
             raise RoutingPolicyError(
@@ -333,8 +342,9 @@ def validate_model_spec(
             allowed_eng = (
                 (spec.canonical_id == "pi/sol" and reasoning in {"medium", "high"})
                 or (prov == "opencode-go" and mod == "deepseek-v4.1-flash")
-                or (mod == "swe-2-1-medium" and reasoning in {"medium", "high"})
-                or (mod == "swe-2-1-high" and reasoning == "high")
+                or (prov == "zcode" and inferred == "glm")
+                or (spec.canonical_id == "swe/swe-2-1-medium" and reasoning in {"medium", "high"})
+                or (spec.canonical_id == "swe/swe-2-1-high" and reasoning == "high")
             )
             if not allowed_eng:
                 raise RoutingPolicyError(
@@ -405,7 +415,7 @@ def validate_three_family_referee_panel(specs: tuple[ModelSpec, ...] | list[Mode
             raise RoutingPolicyError(f"Duplicate family {fam!r} in 3-family referee panel")
         seen_families.add(fam)
         seen_ids.add(spec.canonical_id)
-    required = {"google/gemini-4-neon", "openai/gpt-6.2-astra", "anthropic/claude-opus-5.5"}
+    required = {"google/gemini-4-neon", "openai/gpt-6.3-astra", "anthropic/claude-opus-5.5"}
     if seen_ids != required:
         raise RoutingPolicyError(
             f"3-family referee panel must contain {sorted(required)}, got {sorted(seen_ids)}"
@@ -433,8 +443,8 @@ def select_reviewer_route(
         validate_review_separation(author, MODEL_GEMINI_4_NEON)
         return MODEL_GEMINI_4_NEON
 
-    validate_review_separation(author, MODEL_GPT_6_2_ASTRA)
-    return MODEL_GPT_6_2_ASTRA
+    validate_review_separation(author, MODEL_GPT_6_3_ASTRA)
+    return MODEL_GPT_6_3_ASTRA
 
 
 def validate_formal_kernel_verdict(verdict: dict[str, Any] | None) -> None:
@@ -497,11 +507,15 @@ def validate_routing_matrix(matrix: dict[str, StageRoute] = STAGE_ROUTING_MATRIX
         route = matrix[stage]
         if route.stage != stage:
             raise RoutingPolicyError(f"Route key {stage!r} != route.stage {route.stage!r}")
-        if route.role not in ALLOWED_ROLES:
+        if route.role != _STAGE_ROLES[stage]:
             raise RoutingPolicyError(f"Stage {stage!r} has invalid role {route.role!r}")
         validate_model_spec(route.primary, role=route.role)
         for fb in route.fallbacks:
             validate_model_spec(fb, role=route.role)
+            if fb.provider.strip().lower() in _EXPLICIT_ENGINEERING_PROVIDERS:
+                raise RoutingPolicyError(
+                    f"{fb.provider} requires explicit selection as engineering primary"
+                )
 
     # Verify Lean 4 kernel mandatory stages
     if not matrix["LEAN4_BLUEPRINT_VERIFY"].requires_lean_kernel:

@@ -3,7 +3,7 @@
 Tests cover:
   - Modular live provider runners (Astra via pi, Neon via agy/Gemini API, Opus 3-family-only arbiter)
   - Process-group isolation, wall-clock timeouts, output byte ceilings, zero secret leakage
-  - Explicit fail-closed ban on deprecated gemini-4-carbon and zcode
+  - Fail-closed rejection of deprecated models and engineering-only providers on science adapters
   - literature_pin novelty screening against the 7 mandatory classic/modern anchors
   - conjecture_propose + falsify_first exact-rational/LP falsification and GraveyardMemory persistence
   - Bounded lean_prover_loop (<=4 rounds/stage, <=6 compactions/run) with fail-closed axiom/choose checks
@@ -216,9 +216,12 @@ class _StubAnthropicSDK:
 
 @pytest.mark.parametrize(
     "banned_model",
-    ["gemini-4-carbon", "GEMINI-4-CARBON", "google/gemini-4-carbon", "zcode", "zcode/pro"],
+    [
+        "gemini-4-carbon", "GEMINI-4-CARBON", "google/gemini-4-carbon",
+        "zcode", "zcode/pro", "ZCODE/glm-0.0",
+    ],
 )
-def test_carbon_and_zcode_ban_enforced_fail_closed(banned_model):
+def test_carbon_and_zcode_rejected_on_live_science_adapters(banned_model):
     with pytest.raises(BannedModelError):
         validate_live_model_policy(
             provider="google",
@@ -232,6 +235,24 @@ def test_carbon_and_zcode_ban_enforced_fail_closed(banned_model):
         NeonAdapter(model=banned_model, backend="agy")
     with pytest.raises(BannedModelError):
         OpusArbiterAdapter(model=banned_model)
+
+
+def test_unconfigured_engineering_provider_cannot_join_live_review():
+    with pytest.raises(
+        BannedModelError, match="engineering provider 'zcode'.*unsupported on live science"
+    ):
+        validate_live_model_policy(
+            provider=" ZCode ",
+            model="glm-0.0",
+            reasoning_level="high",
+            role="live_3family_referee",
+            third_family_referee=True,
+        )
+    for provider, model in (("pi", "sol"), ("openai", "sol"), ("openai", "pi/sol")):
+        with pytest.raises(AdapterPolicyError):
+            validate_live_model_policy(
+                provider=provider, model=model, reasoning_level="high", role="live_3family_referee"
+            )
 
 
 def test_cross_provider_spoofing_and_invalid_reasoning_levels_rejected():
@@ -940,6 +961,33 @@ def test_lean_prover_loop_repairs_on_round_2_and_advances_to_audit(run_store):
 # ---------------------------------------------------------------------------
 
 
+def _external_proposal(origin="deterministic"):
+    return {
+        "conjecture_id": "conj-d40-prefix-exact",
+        "statement": "Parametric prefix-closure causal selector is exact for all d >= 20, T >= 10.",
+        "taxonomy": "exact_reformulation",
+        "assumptions": ["box_uncertainty", "fixed_recourse"],
+        "dimension_regime": "d >= 20, T >= 10",
+        "tested_dimension": 40,
+        "is_parametric": True,
+        "parameter_quantification": "for all d >= 20, T >= 10",
+        "structure_class": "block_zonotope_inventory",
+        "claims_scalability": True,
+        "lean_target_decl": "d40_prefix_exact",
+        "lean_module": "AroProofs.Inventory",
+        "author_family": origin,
+        "author_model": origin,
+    }
+
+
+def _external_proof(origin="deterministic"):
+    return {
+        "lean_source": "theorem d40_prefix_exact (n : Nat) : n + 0 = n := Nat.add_zero n\n",
+        "author_family": origin,
+        "author_model": origin,
+    }
+
+
 def _make_live_3family_bundle(
     *,
     google_score: str = "9.0",
@@ -948,22 +996,8 @@ def _make_live_3family_bundle(
     anthropic_extra: str = "",
     include_opus: bool = True,
 ) -> LiveAdapterBundle:
-    conjecture_json = json.dumps(
-        {
-            "conjecture_id": "conj-d40-prefix-exact",
-            "statement": "Parametric prefix-closure causal selector is exact for all d >= 20, T >= 10.",
-            "taxonomy": "exact_reformulation",
-            "assumptions": ["box_uncertainty", "fixed_recourse"],
-            "dimension_regime": "d >= 20, T >= 10",
-            "tested_dimension": 40,
-            "is_parametric": True,
-            "parameter_quantification": "for all d >= 20, T >= 10",
-            "structure_class": "block_zonotope_inventory",
-            "claims_scalability": True,
-            "lean_target_decl": "d40_prefix_exact",
-            "lean_module": "AroProofs.Inventory",
-        }
-    )
+    # A provider must not be able to declare its own proposal human-authored.
+    conjecture_json = json.dumps(_external_proposal("human"))
 
     def pi_runner(argv, *, cwd, timeout_sec, max_output_bytes, stdin="", scratch=None, env=None):
         joined = " ".join(argv) + " " + stdin
@@ -994,7 +1028,33 @@ def _make_live_3family_bundle(
     )
 
 
-def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(run_store):
+def _assert_independence_hold(state, run_store):
+    assert state["stage"] == Stage.AUDIT
+    assert "HOLD_INDEPENDENCE" in state["history"][-1]["reason"]
+    assert state["artifacts"]["lean_proof"]["passed"] is True
+    assert (run_store.directory / "lean-proof-receipt.json").is_file()
+    assert Stage.GUIDE not in state["ledger"]["rounds"]
+    assert "audit_receipt" not in state and "audit_panel" not in state
+    assert not (run_store.directory / "referee-verdict.json").exists()
+    assert not (run_store.directory / "study.md").exists()
+
+
+@pytest.mark.parametrize(("proposal", "proof", "eligible"), [
+    (None, None, False),  # full automatic flow, both authored by Astra
+    (None, "human", False),
+    ("human", None, False),
+    ("openai", "openai", False),
+    ("google", "google", False),
+    ("anthropic", "anthropic", False),
+    ("human+openai", "human+openai", False),
+    ("unknown", "unknown", False),
+    ("human", "deterministic", False),
+    ("human", "human", True),
+    ("deterministic", "deterministic", True),
+])
+def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(
+    run_store, proposal, proof, eligible
+):
     dossier = _write_valid_dossier(run_store.directory / "dossier")
     bundle = _make_live_3family_bundle()
     l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
@@ -1007,6 +1067,8 @@ def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(run_store
         dossier_dir=dossier,
         runtime_graveyard_path=run_store.directory / "graveyard_runtime.json",
         check_git_clean=False,
+        conjecture_proposer=(lambda: _external_proposal(proposal)) if proposal else None,
+        lean_synthesizer=(lambda: _external_proof(proof)) if proof else None,
         adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(
             survived=True,
             exact_rationals={"gap": "0"},
@@ -1025,6 +1087,20 @@ def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(run_store
         },
     )
     state = graph.execute(run_store, SHA)
+    assert state["ledger"]["compactions"] == 3
+    assert state["ledger"]["tokens"] == 18000
+    assert state["ledger"]["rounds"][Stage.PROOF] == 1
+    if proposal is None:
+        assert state["artifacts"]["conjecture"]["author_family"] == "openai"
+        assert state["artifacts"]["conjecture"]["author_model"] == MODEL_OPENAI_ASTRA
+    if proof is None:
+        assert state["artifacts"]["lean_proof"]["author_family"] == "openai"
+        assert state["artifacts"]["lean_proof"]["author_model"] == MODEL_OPENAI_ASTRA
+    if not eligible:
+        _assert_independence_hold(state, run_store)
+        assert all(event["stage"] != Stage.AUDIT for event in state["commands"])
+        assert state["ledger"]["calls"] == 4 + (proposal is None) + (proof is None)
+        return
     assert state["stage"] == Stage.READY
     assert "audit_receipt" in state
     receipt = AuditReceipt(**state["audit_receipt"])
@@ -1033,24 +1109,24 @@ def test_full_autonomous_live_discovery_and_live_3family_audit_receipt(run_store
     assert receipt.l2_candidate_sha == SHA
     assert receipt.l1_receipt_sha256 == l1_digest
     assert receipt.l1_receipt_sha256 != receipt.l2_receipt_sha256
-    assert receipt.author_family == "openai"
-    assert receipt.reviewer_family == "anthropic+google"
+    assert receipt.author_family == proposal
+    assert receipt.reviewer_family == "anthropic+google+openai"
     assert set(state["audit_panel"]["families"]) == {"anthropic", "google", "openai"}
+    assert state["audit_panel"]["independent_reviewer_families"] == state["audit_panel"]["families"]
     assert state["audit_panel"]["mode"] == "live_3family"
     assert state["audit_panel"]["decision"] == "ACCEPT"
     assert (run_store.directory / "study.md").is_file()
     assert state["ledger"]["compactions"] <= 6
 
 
-def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch(run_store):
-    dossier = _write_valid_dossier(run_store.directory / "dossier")
-    l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
-
-    common_kwargs = dict(
+def _independent_discovery_inputs(run_store):
+    return dict(
         claim_key="conj-d40-prefix-exact",
         mode="live",
-        dossier_dir=dossier,
+        dossier_dir=_write_valid_dossier(run_store.directory / "dossier"),
         check_git_clean=False,
+        conjecture_proposer=lambda: _external_proposal(),
+        lean_synthesizer=lambda: _external_proof(),
         adversarial_falsifier=lambda _c, _cand: FalsificationOutcome(survived=True, oracle_name="exact_lp"),
         lean_verifier=lambda _c, _src, _tgt: {
             "build_exit_code": 0,
@@ -1059,6 +1135,11 @@ def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch
             "axiom_stdout": "standard axioms only",
         },
     )
+
+
+def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch(run_store):
+    common_kwargs = _independent_discovery_inputs(run_store)
+    l1_digest = hashlib.sha256(f"l1-pass:{SHA}".encode()).hexdigest()
 
     # Case 1: Missing 3rd family (Opus) -> holds at AUDIT
     s1 = DurableRunStore("missing-opus", run_store.directory.parent)
@@ -1070,6 +1151,7 @@ def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch
     )
     st1 = g1.execute(s1, SHA)
     assert st1["stage"] == Stage.AUDIT
+    assert "requires live_3family adapters" in st1["history"][-1]["reason"]
     assert Stage.GUIDE not in st1["ledger"]["rounds"]
 
     # Case 2: Anthropic emits P1 blocking finding -> REJECT -> holds at AUDIT
@@ -1101,11 +1183,58 @@ def test_cross_family_audit_fails_closed_on_missing_opus_reject_and_sha_mismatch
     )
     st3 = g3.execute(s3, SHA)
     assert st3["stage"] == Stage.AUDIT
+    assert "l1_verification_failed_or_sha_mismatch" in st3["history"][-1]["reason"]
     assert Stage.GUIDE not in st3["ledger"]["rounds"]
 
     # Case 4: AuditReceipt rejects overlapping composite family (self-review prevention)
     bad_overlap = AuditReceipt(SHA, SHA, "a" * 64, "b" * 64, "openai", "google+openai")
     assert not bad_overlap.matches(SHA)
+
+
+def test_cross_family_audit_rechecks_origin_at_aggregation(monkeypatch, run_store):
+    real_review = workflow_graph_mod.RefereePanel.review
+    pending = []
+
+    def verify_l1(ctx, sha):
+        pending.append(ctx)
+        return {"passed": True, "candidate_sha": sha, "receipt_sha256": "a" * 64}
+
+    def review_then_discover_conflict(*args, **kwargs):
+        verdict = real_review(*args, **kwargs)
+        assert verdict.decision == "ACCEPT"
+        pending.pop().state["artifacts"]["lean_proof"]["author_family"] = "google"
+        return verdict
+
+    monkeypatch.setattr(workflow_graph_mod.RefereePanel, "review", review_then_discover_conflict)
+    graph = build_autonomous_discovery(
+        BudgetSpec(), **_independent_discovery_inputs(run_store),
+        adapters=_make_live_3family_bundle(), l1_verifier=verify_l1,
+    )
+    state = graph.execute(run_store, SHA)
+    _assert_independence_hold(state, run_store)
+    assert state["commands"][-1]["decision"] == "HOLD_INDEPENDENCE"
+    assert state["commands"][-1]["status"] == "finished"
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_live_audit_handler_cannot_restore_a_two_family_pass(run_store, automatic):
+    kwargs = _independent_discovery_inputs(run_store)
+    invoked = []
+    if automatic:
+        kwargs.pop("conjecture_proposer")
+        kwargs.pop("lean_synthesizer")
+
+    def partial_panel(_ctx):
+        invoked.append(True)
+        receipt = AuditReceipt(SHA, SHA, "a" * 64, "b" * 64, "deterministic", "anthropic+google")
+        return workflow_graph_mod.Outcome(workflow_graph_mod.Decision.ADVANCE, "two votes", receipt)
+
+    graph = build_autonomous_discovery(
+        BudgetSpec(), **kwargs, adapters=_make_live_3family_bundle(), audit_handler=partial_panel,
+    )
+    state = graph.execute(run_store, SHA)
+    _assert_independence_hold(state, run_store)
+    assert invoked == ([] if automatic else [True])
 
 
 # ---------------------------------------------------------------------------
@@ -1155,8 +1284,19 @@ def test_crash_resume_autonomous_discovery_preserves_budget_and_completed_stages
 
     # Resume with working Lean synthesizer: does NOT re-run literature_pin and does NOT refund tokens
     g_resume = build_autonomous_discovery(BudgetSpec(), **kwargs)
+    # A pre-fix checkpoint already past the conflicted audit must stay historical.
+    legacy = DurableRunStore("old-live-recipe", run_store.directory.parent)
+    with legacy.lock():
+        legacy.save({**mid, "recipe": "ogu_aro:autonomous-discovery-live:v4",
+                     "stage": Stage.GUIDE, "inflight": False})
+    with pytest.raises(ValueError, match="recipe"):
+        g_resume.execute(legacy, SHA, resume=True)
+    assert not (legacy.directory / "study.md").exists()
+
     final = g_resume.execute(run_store, SHA, resume=True)
-    assert final["stage"] == Stage.READY
+    _assert_independence_hold(final, run_store)
+    assert all(event["stage"] != Stage.AUDIT for event in final["commands"])
+    assert final["ledger"]["tokens"] == tokens_before_resume + 3000 + 6000
     assert len(lit_calls) == 1  # already-completed stage not re-executed
     assert final["ledger"]["rounds"][Stage.PROOF] == 2  # crashed round 1 + resumed round 2
     assert final["ledger"]["tokens"] > tokens_before_resume
@@ -1745,7 +1885,8 @@ def _run_default_lean_verifier_progressive_flow(
         l1_verifier=lambda _c, sha: {"passed": True, "candidate_sha": sha, "receipt_sha256": l1_digest},
     )
     state = graph.execute(run_store, SHA)
-    assert state["stage"] == Stage.READY
+    _assert_independence_hold(state, run_store)
+    assert all(event["stage"] != Stage.AUDIT for event in state["commands"])
     assert state["ledger"]["rounds"][Stage.PROOF] == 3
     lean_rounds = state["artifacts"]["lean_rounds"]
     assert len(lean_rounds) == 3

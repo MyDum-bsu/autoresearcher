@@ -8,10 +8,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 
 import pytest
 
-from research.discovery import PIPELINE_STAGES
+from research.discovery import ALLOWED_ROLES, PIPELINE_STAGES
 from research.discovery.loop import (
     REPO_ROOT,
     DiscoveryLoop,
@@ -21,7 +22,7 @@ from research.discovery.routing import (
     MODEL_CLAUDE_OPUS_5_5,
     MODEL_GEMINI_4_NEON,
     MODEL_GEMINI_4_NEON_XHIGH,
-    MODEL_GPT_6_2_ASTRA,
+    MODEL_GPT_6_3_ASTRA,
     MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH,
     MODEL_OPUS_5_5_SURGICAL,
     MODEL_PI_SOL,
@@ -53,18 +54,98 @@ class TestRoutingPolicy(unittest.TestCase):
         self.assertEqual(summary["stages"], len(PIPELINE_STAGES))
         self.assertEqual(summary["creative_math_primary"], "google/gemini-4-neon")
         self.assertEqual(summary["engineering_primary"], "pi/sol")
-        self.assertEqual(summary["alignment_primary"], "openai/gpt-6.2-astra")
+        self.assertEqual(summary["alignment_primary"], "openai/gpt-6.3-astra")
+
+    def test_engineering_provider_requires_explicit_selection(self) -> None:
+        for route in STAGE_ROUTING_MATRIX.values():
+            for spec in (route.primary, *route.fallbacks):
+                self.assertNotIn(spec.provider.strip().lower(), {"opencode-go", "zcode"})
+
+        # Synthetic version for offline validation only. No provider catalog or live quota.
+        glm = ModelSpec(" zCoDe ", " GLM-0.0 ", "medium", "glm")
+        self.assertEqual(infer_model_family(glm.provider, glm.model), "glm")
+        for primary in (MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, glm):
+            with self.subTest(provider=primary.provider):
+                matrix = STAGE_ROUTING_MATRIX.copy()
+                route = matrix["FALSIFY_FIRST"]
+                matrix["FALSIFY_FIRST"] = replace(route, primary=primary)
+                self.assertEqual(
+                    validate_routing_matrix(matrix)["engineering_primary"], primary.canonical_id
+                )
+                matrix["FALSIFY_FIRST"] = replace(route, fallbacks=(*route.fallbacks, primary))
+                with self.assertRaisesRegex(RoutingPolicyError, "explicit selection"):
+                    validate_routing_matrix(matrix)
+
+        for role in (ALLOWED_ROLES - {"engineering"}) | {None}:
+            with self.subTest(role=role), self.assertRaises(RoutingPolicyError):
+                validate_model_spec(glm, role=role, third_family_referee=True)
+        with self.assertRaises(RoutingPolicyError):
+            validate_review_separation(MODEL_GEMINI_4_NEON, glm)
+        with self.assertRaises(RoutingPolicyError):
+            validate_three_family_referee_panel((MODEL_GEMINI_4_NEON, MODEL_GPT_6_3_ASTRA, glm))
+
+    def test_science_stages_cannot_be_relabelled_as_engineering(self) -> None:
+        for stage, route in STAGE_ROUTING_MATRIX.items():
+            if route.role != "engineering":
+                for worker in (MODEL_PI_SOL, ModelSpec("zcode", "glm-0.0", "medium", "glm")):
+                    matrix = STAGE_ROUTING_MATRIX.copy()
+                    matrix[stage] = replace(route, role="engineering", primary=worker, fallbacks=())
+                    with self.subTest(stage=stage, worker=worker), self.assertRaisesRegex(
+                        RoutingPolicyError, "invalid role"
+                    ):
+                        validate_routing_matrix(matrix)
+
+    def test_pi_transport_does_not_create_an_independent_family(self) -> None:
+        self.assertEqual(MODEL_PI_SOL.family, "openai")
+        for author in (
+            MODEL_PI_SOL,
+            replace(MODEL_PI_SOL, provider=" Pi ", model=" Sol "),
+            replace(MODEL_PI_SOL, model="openai/sol"),
+            replace(MODEL_PI_SOL, provider="pi/openai"),
+            replace(MODEL_PI_SOL, model=MODEL_GPT_6_3_ASTRA.canonical_id),
+        ):
+            with self.subTest(author=author):
+                self.assertEqual(infer_model_family(author.provider, author.model), "openai")
+                with self.assertRaisesRegex(RoutingPolicyError, "Self-acceptance"):
+                    validate_review_separation(author, MODEL_GPT_6_3_ASTRA)
+                validate_review_separation(author, MODEL_GEMINI_4_NEON)
+                self.assertEqual(select_reviewer_route(author), MODEL_GEMINI_4_NEON)
+                with self.assertRaisesRegex(RoutingPolicyError, "family mismatch"):
+                    validate_review_separation(replace(author, family="pi"), MODEL_GPT_6_3_ASTRA)
+                with self.assertRaises(RoutingPolicyError):
+                    validate_review_separation(MODEL_GEMINI_4_NEON, author)
+        for role in ALLOWED_ROLES - {"engineering"}:
+            with self.subTest(role=role), self.assertRaises(RoutingPolicyError):
+                validate_model_spec(MODEL_PI_SOL, role=role, third_family_referee=True)
+        with self.assertRaises(RoutingPolicyError):
+            validate_three_family_referee_panel(
+                (MODEL_GEMINI_4_NEON, MODEL_PI_SOL, MODEL_CLAUDE_OPUS_5_5)
+            )
 
     def test_engineering_allowed_models_and_bans(self) -> None:
         for spec in (MODEL_PI_SOL, MODEL_OPENCODE_DEEPSEEK_V4_1_FLASH, MODEL_SWE_2_1_HIGH):
             validate_model_spec(spec, role="engineering")
 
-        # zcode banned everywhere
+        # Reject unknown models, disguised providers and forged family names.
         for bad_prov, bad_mod, bad_fam in (
             ("zcode", "zcode-1", "zcode"),
             ("opencode-go", "deepseek-zcode", "deepseek"),
+            ("zcode", "glm-0.0", "openai"),
+            ("zcode", "glm-0.0", "zcode"),
+            ("zcode", "glm-", "glm"),
+            ("zcode", "glm-0..0", "glm"),
+            ("zcode", "glm-0.0/sol", "glm"),
+            ("zcode", MODEL_GPT_6_3_ASTRA.model, "glm"),
+            ("zcode", MODEL_SWE_2_1_HIGH.model, "swe"),
+            ("pi", MODEL_SWE_2_1_HIGH.model, "openai"),
+            ("zcode-proxy", "glm-0.0", "glm"),
+            ("google", "glm-0.0", "glm"),
+            ("swe", "zcode/glm-0.0", "glm"),
         ):
-            with self.assertRaises(RoutingPolicyError):
+            with (
+                self.subTest(provider=bad_prov, model=bad_mod, family=bad_fam),
+                self.assertRaises(RoutingPolicyError),
+            ):
                 validate_model_spec(
                     ModelSpec(
                         provider=bad_prov,
@@ -90,11 +171,11 @@ class TestRoutingPolicy(unittest.TestCase):
     def test_cross_family_review_and_surgical_opus_guard(self) -> None:
         # Neon author -> Astra (high) cross-family reviewer by default (D-76)
         rev_default = select_reviewer_route(MODEL_GEMINI_4_NEON)
-        self.assertEqual(rev_default.canonical_id, "openai/gpt-6.2-astra")
+        self.assertEqual(rev_default.canonical_id, "openai/gpt-6.3-astra")
         self.assertNotEqual(rev_default.family, MODEL_GEMINI_4_NEON.family)
 
         # Astra author -> Neon (high) cross-family reviewer by default (D-76)
-        rev_for_astra = select_reviewer_route(MODEL_GPT_6_2_ASTRA)
+        rev_for_astra = select_reviewer_route(MODEL_GPT_6_3_ASTRA)
         self.assertEqual(rev_for_astra.canonical_id, "google/gemini-4-neon")
 
         # Non-Neon author -> Neon (high) reviewer
@@ -114,7 +195,7 @@ class TestRoutingPolicy(unittest.TestCase):
 
         # SEMANTIC_ALIGNMENT_AUDIT routing matrix must not include Anthropic Opus even as fallback
         align_route = STAGE_ROUTING_MATRIX["SEMANTIC_ALIGNMENT_AUDIT"]
-        self.assertEqual(align_route.primary.canonical_id, "openai/gpt-6.2-astra")
+        self.assertEqual(align_route.primary.canonical_id, "openai/gpt-6.3-astra")
         self.assertEqual(
             tuple(fb.canonical_id for fb in align_route.fallbacks),
             ("google/gemini-4-neon",),
@@ -479,7 +560,7 @@ def test_d76_heavy_math_routing_bans_carbon_and_enforces_neon_astra_opus_roles()
     ):
         validate_model_spec(MODEL_GEMINI_4_NEON, role=role)
         validate_model_spec(MODEL_GEMINI_4_NEON_XHIGH, role=role)
-        validate_model_spec(MODEL_GPT_6_2_ASTRA, role=role)
+        validate_model_spec(MODEL_GPT_6_3_ASTRA, role=role)
 
     # Neon with medium reasoning or Astra with medium/xhigh reasoning rejected for heavy math
     with pytest.raises(RoutingPolicyError):
@@ -489,12 +570,12 @@ def test_d76_heavy_math_routing_bans_carbon_and_enforces_neon_astra_opus_roles()
         )
     with pytest.raises(RoutingPolicyError):
         validate_model_spec(
-            ModelSpec("openai", "gpt-6.2-astra", "medium", "openai"),
+            ModelSpec("openai", "gpt-6.3-astra", "medium", "openai"),
             role="creative_math",
         )
     with pytest.raises(RoutingPolicyError):
         validate_model_spec(
-            ModelSpec("openai", "gpt-6.2-astra", "xhigh", "openai"),
+            ModelSpec("openai", "gpt-6.3-astra", "xhigh", "openai"),
             role="formalist_review",
         )
 
@@ -532,10 +613,10 @@ def test_d76_heavy_math_routing_bans_carbon_and_enforces_neon_astra_opus_roles()
         third_family_referee=True,
     )
     validate_three_family_referee_panel(
-        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA, MODEL_CLAUDE_OPUS_5_5)
+        (MODEL_GEMINI_4_NEON, MODEL_GPT_6_3_ASTRA, MODEL_CLAUDE_OPUS_5_5)
     )
     with pytest.raises(RoutingPolicyError):
-        validate_three_family_referee_panel((MODEL_GEMINI_4_NEON, MODEL_GPT_6_2_ASTRA))
+        validate_three_family_referee_panel((MODEL_GEMINI_4_NEON, MODEL_GPT_6_3_ASTRA))
     with pytest.raises(RoutingPolicyError):
         validate_three_family_referee_panel(
             (MODEL_GEMINI_4_NEON, MODEL_GEMINI_4_NEON_XHIGH, MODEL_CLAUDE_OPUS_5_5)

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "problem_id": "balanced-partition",
+  "scope": "Partition eight positions into equal halves with at most one pair at any signed difference.",
+  "authors": ["openai"],
+  "oracle": "search",
+  "conditions": {"kind": "discrete", "half_size": 4, "bound": 1},
+  "priority": {
+    "query": "discrete optimization balanced partition minimum overlap",
+    "statement_sha256": "211b4fb738c2acbb18617c1ad8964d380898b293ce884e8d6a336638f5824205",
+    "comparisons": [
+      {
+        "source": "checker:overlap",
+        "sha256": "9f60d5647d17108451c492a2de0f370dc019e418130364fd8a2f0907a16d6bd4",
+        "assumptions_imply_prior": "no",
+        "prior_implies_conclusion": "no",
+        "separation": "The prior partition has six positions. It cannot witness the required four-element first half."
+      }
+    ]
+  }
+}

@@ -79,11 +79,11 @@ class TestOperatingContract:
         )
         assert policy["heavy_math_models"] == [
             "google/gemini-4-neon",
-            "openai/gpt-6.2-astra",
+            "openai/gpt-6.3-astra",
         ]
         assert policy["referee_panel_families"] == {
             "google": "gemini-4-neon",
-            "openai": "gpt-6.2-astra",
+            "openai": "gpt-6.3-astra",
             "anthropic": "claude-opus-5.5",
         }
         assert policy["offline_referee_accept_allowed"] is False

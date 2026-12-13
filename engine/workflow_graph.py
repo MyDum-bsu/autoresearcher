@@ -2,7 +2,7 @@
 
 Supports both:
   - Offline deterministic OPR-02 replay (``--mode replay``, zero LLM tokens).
-  - Live autonomous discovery (``--mode live``) driven by OpenAI ``gpt-6.2-astra`` (high)
+  - Live autonomous discovery (``--mode live``) driven by OpenAI ``gpt-6.3-astra`` (high)
     and Google ``gemini-4-neon`` (high/xhigh) with Anthropic ``claude-opus-5.5`` (high)
     strictly as the 3rd independent family referee in ``live_3family`` audits.
 
@@ -63,7 +63,7 @@ from engine.live_adapters import (
     sanitize_checkpoint_data,
 )
 from engine.memory.graveyard import GraveyardBank
-from engine.referee_panel import MODE_LIVE_3FAMILY, RefereeError, RefereePanel
+from engine.referee_panel import MODE_LIVE_3FAMILY, REQUIRED_3FAMILY_MODELS, RefereeError, RefereePanel
 from verification.oracles.exact_lp import ExactLPError, solve_exact_lp
 
 REPO = Path(__file__).resolve().parents[1]
@@ -711,7 +711,7 @@ class ConjectureCandidate:
     structure_class: str = ''
     claims_scalability: bool = True
     author_family: str = 'openai'
-    author_model: str = 'gpt-6.2-astra'
+    author_model: str = 'gpt-6.3-astra'
     lean_target_decl: str = ''
     lean_module: str = 'AroProofs.Inventory'
     falsification_spec: Mapping[str, Any] = dataclasses.field(default_factory=dict)
@@ -782,7 +782,7 @@ class ConjectureCandidate:
             structure_class=str(data.get('structure_class', '')).strip(),
             claims_scalability=bool(data.get('claims_scalability', True)),
             author_family=str(data.get('author_family', 'openai')).strip().lower() or 'openai',
-            author_model=str(data.get('author_model', 'gpt-6.2-astra')).strip() or 'gpt-6.2-astra',
+            author_model=str(data.get('author_model', 'gpt-6.3-astra')).strip() or 'gpt-6.3-astra',
             lean_target_decl=str(data.get('lean_target_decl', '')).strip(),
             lean_module=str(data.get('lean_module', 'AroProofs.Inventory')).strip() or 'AroProofs.Inventory',
             falsification_spec=dict(data.get('falsification_spec', {}))
@@ -1473,6 +1473,28 @@ def _call_with_arity(fn: Callable, *args: Any) -> Any:
     return fn(*args[: len(positional)])
 
 
+def _independent_v4_origin(ctx: Attempt, author: str) -> bool:
+    """Only trusted injected inputs can declare a single, non-model origin.
+
+    A resumed run must retain that origin across the proposal, every repair
+    round and the final proof. A provider call cannot be relabelled on resume.
+    """
+    if author not in ('human', 'deterministic'):
+        return False
+    artifacts = ctx.state.get('artifacts', {})
+    rounds = artifacts.get('lean_rounds', [])
+    if not rounds or len(rounds) != ctx.state['ledger']['rounds'].get(Stage.PROOF):
+        return False
+    for item in (artifacts.get('conjecture'), *rounds, artifacts.get('lean_proof')):
+        if (not isinstance(item, Mapping) or item.get('author_family') != author
+                or item.get('author_model') != author):
+            return False
+    return not any(
+        event.get('role') in ('conjecture_propose', 'conjecture_refine', 'lean_proof_synthesis')
+        for event in ctx.state['commands']
+    )
+
+
 def run_live_3family_audit_bridge(
     ctx: Attempt,
     *,
@@ -1485,6 +1507,9 @@ def run_live_3family_audit_bridge(
     budget_eur: float = 3.0,
 ) -> Outcome:
     """Bridge Stage.AUDIT directly to engine.referee_panel.RefereePanel live_3family."""
+    hold = Outcome(Decision.HOLD, f'HOLD_INDEPENDENCE at {candidate_sha}')
+    if not _independent_v4_origin(ctx, author_family):
+        return hold
     if dossier_dir is None or not Path(dossier_dir).is_dir():
         return Outcome(Decision.HOLD, f'missing_dossier_for_live_3family_audit at {candidate_sha}')
     if adapters is None or adapters.opus is None:
@@ -1505,6 +1530,10 @@ def run_live_3family_audit_bridge(
         return Outcome(Decision.HOLD, f'l1_verification_failed_or_sha_mismatch at {candidate_sha}')
     l1_receipt_sha256 = str(l1_res['receipt_sha256'])
 
+    seats = (adapters.neon, adapters.astra, adapters.opus)
+    if (not _independent_v4_origin(ctx, author_family)
+            or {seat.family: seat.model for seat in seats} != REQUIRED_3FAMILY_MODELS):
+        return hold
     panel_timeout = max(120.0, float(ctx.spec.timeout_sec))
     event = ctx.reserve_event('live_3family_referee_panel', tokens=min(ctx.spec.tokens, 6000))
     try:
@@ -1523,6 +1552,13 @@ def run_live_3family_audit_bridge(
         ctx.store.save(ctx.state)
         return Outcome(Decision.HOLD, f'live_3family_audit_error: {redact_secrets(str(exc))}')
 
+    families = sorted(r.family.strip().lower() for r in verdict.family_reviews)
+    if (not _independent_v4_origin(ctx, author_family) or author_family in families
+            or (verdict.decision == 'ACCEPT' and families != sorted(REQUIRED_3FAMILY_MODELS))):
+        event.update(status='finished', decision='HOLD_INDEPENDENCE')
+        ctx.store.save(ctx.state)
+        return hold
+
     verdict_dict = sanitize_checkpoint_data(verdict.to_dict())
     ctx.store.write_file('referee-verdict.json', _encode(verdict_dict))
     event['status'] = 'finished'
@@ -1534,21 +1570,12 @@ def run_live_3family_audit_bridge(
         detail = '; '.join(verdict.blocking_issues) or 'requires all 3 distinct live families to ACCEPT'
         return Outcome(Decision.HOLD, f'live_3family_audit_{verdict.decision.lower()}: {detail}')
 
-    families = sorted({r.family.strip().lower() for r in verdict.family_reviews})
-    if set(families) != {'anthropic', 'google', 'openai'}:
-        return Outcome(Decision.HOLD, f'incomplete_live_3family_set: {families}')
-
-    clean_author = author_family.strip().lower() or 'openai'
-    independent_families = sorted(f for f in families if f != clean_author)
-    if len(independent_families) < 2:
-        return Outcome(Decision.HOLD, f'insufficient_independent_referee_families for author={clean_author!r}')
-
     l2_payload = {
         'candidate_sha': candidate_sha,
         'mode': verdict.mode,
         'decision': verdict.decision,
-        'author_family': clean_author,
-        'reviewer_families': independent_families,
+        'author_family': author_family,
+        'reviewer_families': families,
         'family_reviews': verdict_dict['family_reviews'],
     }
     l2_receipt_sha256 = _sha(_encode(l2_payload))
@@ -1557,8 +1584,8 @@ def run_live_3family_audit_bridge(
         l2_candidate_sha=candidate_sha,
         l1_receipt_sha256=l1_receipt_sha256,
         l2_receipt_sha256=l2_receipt_sha256,
-        author_family=clean_author,
-        reviewer_family='+'.join(independent_families),
+        author_family=author_family,
+        reviewer_family='+'.join(families),
     )
     if not receipt.matches(candidate_sha):
         return Outcome(Decision.HOLD, f'invalid_audit_receipt_parity at {candidate_sha}')
@@ -1568,7 +1595,7 @@ def run_live_3family_audit_bridge(
             'mode': verdict.mode,
             'decision': verdict.decision,
             'families': families,
-            'independent_reviewer_families': independent_families,
+            'independent_reviewer_families': families,
             'l1_receipt_sha256': l1_receipt_sha256,
             'l2_receipt_sha256': l2_receipt_sha256,
         }
@@ -1759,8 +1786,7 @@ def build_autonomous_discovery(
                 compactions=min(ctx.spec.compactions, 1),
             )
             parsed = _extract_json_object(resp.text)
-            parsed.setdefault('author_family', adapters.astra.family)
-            parsed.setdefault('author_model', adapters.astra.model)
+            parsed.update(author_family=adapters.astra.family, author_model=adapters.astra.model)
             candidate = ConjectureCandidate.from_dict(parsed)
         else:
             candidate = ConjectureCandidate(
@@ -1909,10 +1935,15 @@ def build_autonomous_discovery(
 
         if lean_synthesizer is not None:
             synth = dict(_call_with_arity(lean_synthesizer, ctx, cand_dict, round_num, prior_errors))
+            proof_author = sanitize_checkpoint_data({
+                'author_family': synth.get('author_family'),
+                'author_model': synth.get('author_model'),
+            })
             lean_source = str(synth.get('lean_source', ''))
             target = str(synth.get('target', cand_dict.get('lean_module', 'AroProofs.Inventory')))
             target_decl = str(synth.get('lean_target_decl', cand_dict.get('lean_target_decl', ''))).strip()
         elif norm_mode == 'live' and adapters is not None:
+            proof_author = {'author_family': adapters.astra.family, 'author_model': adapters.astra.model}
             feedback = '\n'.join(f'- {e}' for e in prior_errors) if prior_errors else 'none (first round)'
             target = str(cand_dict.get('lean_module', 'AroProofs.Inventory'))
             target_decl = str(cand_dict.get('lean_target_decl', '')).strip()
@@ -1953,6 +1984,7 @@ def build_autonomous_discovery(
         if not static_audit.passed:
             rounds_log.append(
                 {
+                    **proof_author,
                     'round': round_num,
                     'passed': False,
                     'violations': list(static_audit.violations),
@@ -2075,6 +2107,7 @@ def build_autonomous_discovery(
 
         passed = not violations
         round_record = {
+            **proof_author,
             'round': round_num,
             'passed': passed,
             'violations': violations,
@@ -2098,15 +2131,27 @@ def build_autonomous_discovery(
         )
 
     def cross_family_audit(ctx: Attempt) -> Outcome:
-        if audit_handler is not None:
-            return audit_handler(ctx)
         if norm_mode != 'live':
+            if audit_handler is not None:
+                return audit_handler(ctx)
             return Outcome(
                 Decision.HOLD,
                 f"requires live_3family cross-family audit at {ctx.state['sha']}",
             )
         cand_dict = _artifacts(ctx).get('conjecture', {})
         author_family = str(cand_dict.get('author_family', 'openai'))
+        if audit_handler is not None:
+            hold = Outcome(Decision.HOLD, f"HOLD_INDEPENDENCE at {ctx.state['sha']}")
+            if not _independent_v4_origin(ctx, author_family):
+                return hold
+            result = audit_handler(ctx)
+            if result.decision == Decision.ADVANCE and (
+                not _independent_v4_origin(ctx, author_family) or not result.audit
+                or result.audit.author_family != author_family
+                or result.audit.reviewer_family != '+'.join(sorted(REQUIRED_3FAMILY_MODELS))
+            ):
+                return hold
+            return result
         return run_live_3family_audit_bridge(
             ctx,
             candidate_sha=ctx.state['sha'],
@@ -2147,11 +2192,13 @@ def build_autonomous_discovery(
         Stage.AUDIT: cross_family_audit,
         Stage.GUIDE: study_guide,
     }
+    # Earlier live checkpoints could already be past a self-graded audit.
+    recipe_version = 'v4.1' if norm_mode == 'live' else 'v4'
     return ResearchGraph(
         plan,
         handlers,
         budget,
-        recipe=f'ogu_aro:autonomous-discovery-{norm_mode}:v4',
+        recipe=f'ogu_aro:autonomous-discovery-{norm_mode}:{recipe_version}',
         priors=memory.refuted_priors,
         claim_key=claim_key,
         lookup=memory.match_prior,
