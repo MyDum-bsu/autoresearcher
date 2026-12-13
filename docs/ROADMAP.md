@@ -47,6 +47,34 @@ The central question is what can be transferred from optimal guaranteed control 
 | P7: convergent causal lifting hierarchy | [Cycle 04](../verification/lean/AroProofs/BridgeO2LiftedADR.lean) proves two-dimensional diagonal-hinge exactness; [separable lifting](../research/counterexamples/O2-separable-lifting-gap/) can fail. Construct nested feature sets using only information available at each date. Prove convergence of certified upper and lower bounds to a common value under explicit regularity conditions; nesting alone gives no such guarantee. |
 | O8: parametric quantifier gap (`H-O8-1`) | For the scalar integrator, [Run-02](../research/discovery/run02/manifest.json) tests the prefix-gap formula $\max(0,\rho-u_{1,\max})$. Prove or refute it across the parameter regime, then test when suffix control can offset the observed deviation in higher dimension. Keep the prefix gap distinct from the full-trajectory gap in [Cycle 01](../verification/lean/AroProofs/BridgeO8QuantifierGap.lean). |
 
+The [observation and lifting paper](../papers/paper_s1_envelope_and_support/main.pdf) separates general theorems from the certified ring benchmark. Its formal index does not close the broader convergence and sparsity questions above. See the [operator runbook](AUTONOMOUS_DISCOVERY_RUNBOOK.md) for local replay and synchronization.
+
+<!-- begin verified frontier -->
+### Kernel-checked frontier statements
+
+- `AroProofs.P5ZonotopeExactness.adr_additive_gap`
+- `AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment`
+- `AroProofs.P5ZonotopeExactness.adr_relative_gap`
+- `AroProofs.P5ZonotopeExactness.corner_defect_zero`
+- `AroProofs.P5ZonotopeExactness.corner_markov_selection`
+- `AroProofs.P5ZonotopeExactness.transport_level`
+- `AroProofs.P6CoupledAdaptivityGap.adaptive_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.coupling_witness`
+- `AroProofs.P6CoupledAdaptivityGap.load_reset`
+- `AroProofs.P6CoupledAdaptivityGap.one_closure_is_static`
+- `AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq`
+- `AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok`
+- `AroProofs.P6CoupledAdaptivityGap.static_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap`
+- `AroProofs.P6CoupledAdaptivityGap.window_head`
+- `AroProofs.P7GeneratorHierarchy.feature_dimension_bound`
+- `AroProofs.P7GeneratorHierarchy.lifted_policy_causal`
+- `AroProofs.P7GeneratorHierarchy.policy_embedding`
+- `AroProofs.P7GeneratorHierarchy.worst_case_monotone`
+
+<!-- end verified frontier -->
+
 ## Level 3: Long-Horizon Frontier
 
 | Track | Status and entry criterion |

@@ -253,3 +253,28 @@ flowchart TD
 - **Формулировка:** Заменить боксовое возмущение W = [-rho, rho]^p в F3 произвольным компактным выпуклым множеством W_t (как небоксовым полиэдральным вроде l1-кросс-политопа, так и неполиэдральным коническим — евклидовым шаром l2 / SOC или спектраэдром) через опорную функцию Минковского h_{W_t}(r). Исключение будущего шума через h_{W_t} остаётся точным для любого компакта W_t, но конечная вершинная LP не переносится на неполиэдральные множества (шар l2 / SOC / спектраэдр), а точность ADR отдельно ограничена контрпримерами T2 и T3.
 - **Метод фальсификации (Stage 2):** `conic_duality_and_slater_gap_check` через `verification/falsifiers/sympy_counterexample_template.py + verification/falsifiers/battery_t1_t7.py`
 - **Условие опровержения:** Within the hypothesis domain of compact convex conic sets W_t (polyhedral, SOC/l2 ball, or spectrahedron), a conic-dual tightening reformulation is refuted if there exists a feasible decision (x, u) satisfying sup_{w in W_t} r^T (R_w w) <= b whose conic dual reformulation yields inconsistent feasibility/value or a strict strong-duality gap (e.g., under Slater/regularity failure on a concrete conic instance). Overclaims of finite vertex-LP reduction on non-polyhedral W_t or ADR exactness are separately bounded by T2/T3.
+
+## Coupled control and causal lifting
+
+Kernel-checked statements; indexing does not confer publication status.
+
+- `AroProofs.P5ZonotopeExactness.adr_additive_gap`
+- `AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment`
+- `AroProofs.P5ZonotopeExactness.adr_relative_gap`
+- `AroProofs.P5ZonotopeExactness.corner_defect_zero`
+- `AroProofs.P5ZonotopeExactness.corner_markov_selection`
+- `AroProofs.P5ZonotopeExactness.transport_level`
+- `AroProofs.P6CoupledAdaptivityGap.adaptive_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.coupling_witness`
+- `AroProofs.P6CoupledAdaptivityGap.load_reset`
+- `AroProofs.P6CoupledAdaptivityGap.one_closure_is_static`
+- `AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq`
+- `AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok`
+- `AroProofs.P6CoupledAdaptivityGap.static_minimum`
+- `AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap`
+- `AroProofs.P6CoupledAdaptivityGap.window_head`
+- `AroProofs.P7GeneratorHierarchy.feature_dimension_bound`
+- `AroProofs.P7GeneratorHierarchy.lifted_policy_causal`
+- `AroProofs.P7GeneratorHierarchy.policy_embedding`
+- `AroProofs.P7GeneratorHierarchy.worst_case_monotone`

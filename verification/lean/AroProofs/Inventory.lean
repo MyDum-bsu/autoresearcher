@@ -17,7 +17,9 @@ import AroProofs.BridgeO4SubmodularSubclass
 import AroProofs.BridgeP5CausalLocalAffine
 import AroProofs.P5ZonotopeExactness
 import AroProofs.BridgeP7CausalLiftingO8
+import AroProofs.P7GeneratorHierarchy
 import AroProofs.P6SupportFrontier
+import AroProofs.P6CoupledAdaptivityGap
 
 -- Scalar durable inventory: distinct from the frozen envelope and perishable benchmark.
 #print axioms AroProofs.P6.blind_column_lower
@@ -54,6 +56,18 @@ import AroProofs.P6SupportFrontier
 #print axioms AroProofs.P6.sparse_bracket
 #print axioms AroProofs.P6.terminal_buffer_exact
 #print axioms AroProofs.P6.refuted_parent_c83f2a6
+
+-- Scalar durable inventory: related P6 timing results (beacon/pulse plant, not stock dynamics).
+#print axioms AroProofs.P6CoupledAdaptivityGap.one_closure_is_static
+#print axioms AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq
+#print axioms AroProofs.P6CoupledAdaptivityGap.coupling_witness
+#print axioms AroProofs.P6CoupledAdaptivityGap.load_reset
+#print axioms AroProofs.P6CoupledAdaptivityGap.window_head
+#print axioms AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok
+#print axioms AroProofs.P6CoupledAdaptivityGap.adaptive_minimum
+#print axioms AroProofs.P6CoupledAdaptivityGap.static_minimum
+#print axioms AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum
+#print axioms AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap
 
 -- BridgeFormalV2 F1/F2 (10 targets)
 #print axioms BridgeFormalV2.Proofs.nonempty_blocks
@@ -219,3 +233,9 @@ import AroProofs.P6SupportFrontier
 #print axioms AroProofs.BridgeP7CausalLiftingO8.nested_grid_relaxation_lower_bounds_monotone
 #print axioms AroProofs.BridgeP7CausalLiftingO8.breakpoint_hinge_lifting_error_bound_and_convergence
 #print axioms AroProofs.BridgeP7CausalLiftingO8.kuhn_pwa_exact_on_box_nd
+
+-- Program B O2/O5 (P7): polynomial prefix dictionary and multistage robust values
+#print axioms AroProofs.P7GeneratorHierarchy.feature_dimension_bound
+#print axioms AroProofs.P7GeneratorHierarchy.lifted_policy_causal
+#print axioms AroProofs.P7GeneratorHierarchy.policy_embedding
+#print axioms AroProofs.P7GeneratorHierarchy.worst_case_monotone

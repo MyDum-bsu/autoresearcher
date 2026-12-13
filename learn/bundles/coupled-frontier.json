@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "topic": "coupled-frontier",
+  "title": "Observation, timing and readout",
+  "evidence": {
+    "verification/lean/AroProofs/Inventory.lean": "4b622466502939ef09c82b01d41ada7a099a4b3808a522d1d59f1885554195da",
+    "verification/lean/AroProofs/P5ZonotopeExactness.lean": "8f30ca64aab9716b31cc38e2ea5ea97ebade4eeccf98f562ec2a961c1242e0db",
+    "verification/lean/AroProofs/P6CoupledAdaptivityGap.lean": "835085d8784e9b89b3de5e4bfe54a2408d1b8d74c5a6a295bd3c9364fc0b8cca",
+    "verification/lean/AroProofs/P7GeneratorHierarchy.lean": "6292ad6799761b34c26e934c8fc1eabb1e159f3baa9d94261ad0bd75e5216189",
+    "research/FRONTIER_D200_BENCHMARK.csv": "fc79a3d93e8f67652f4c0ea7347d61f706cbcab68abf7c5ee7b6d7209f1a8421"
+  },
+  "sections": {
+    "map": [
+      "Observed state \u2192 affine transport; purchased date \u2192 available history; prefix dictionary \u2192 admissible readout. Change only one at a time."
+    ],
+    "propositions": [
+      "Kernel-checked statements by module:\n\n- `AroProofs.P5ZonotopeExactness.adr_additive_gap`\n- `AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment`\n- `AroProofs.P5ZonotopeExactness.adr_relative_gap`\n- `AroProofs.P5ZonotopeExactness.corner_defect_zero`\n- `AroProofs.P5ZonotopeExactness.corner_markov_selection`\n- `AroProofs.P5ZonotopeExactness.transport_level`\n- `AroProofs.P6CoupledAdaptivityGap.adaptive_minimum`\n- `AroProofs.P6CoupledAdaptivityGap.coupling_witness`\n- `AroProofs.P6CoupledAdaptivityGap.load_reset`\n- `AroProofs.P6CoupledAdaptivityGap.one_closure_is_static`\n- `AroProofs.P6CoupledAdaptivityGap.one_closure_levels_eq`\n- `AroProofs.P6CoupledAdaptivityGap.one_purchase_minimum`\n- `AroProofs.P6CoupledAdaptivityGap.rollout_inputs_ok`\n- `AroProofs.P6CoupledAdaptivityGap.static_minimum`\n- `AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap`\n- `AroProofs.P6CoupledAdaptivityGap.window_head`\n- `AroProofs.P7GeneratorHierarchy.feature_dimension_bound`\n- `AroProofs.P7GeneratorHierarchy.lifted_policy_causal`\n- `AroProofs.P7GeneratorHierarchy.policy_embedding`\n- `AroProofs.P7GeneratorHierarchy.worst_case_monotone`"
+    ],
+    "traps": [
+      "A shared sign must maximize the cost row too. A static schedule does not force static actions. Nesting need not imply convergence."
+    ],
+    "practice": [
+      "For 200 sites and three purchases compare the affine reserve 7400 with the lifted reserve 2450. Hold the dates fixed. Which row constraint makes a hinge sufficient?",
+      "Replay: python3 -B -m pytest -q domains/ogu_aro/tests/test_frontier_d200.py"
+    ]
+  }
+}

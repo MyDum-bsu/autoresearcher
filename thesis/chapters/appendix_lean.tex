@@ -1,0 +1,105 @@
+\chapter{Карта доказательств и протокол проверки}\label{app:lean}
+
+\section{Как читать карту}
+Для $14$ теорем глав~2--4 указаны основные и вспомогательные результаты Lean~4. Полное имя образуют пространство имён, точка и короткое имя. Реестр содержит типы и аксиомы $174$ исходных и $11$ дополнительных деклараций, включая леммы и проверки примеров.
+
+\section{Одно замыкание и аффинная точность}
+\leangroup{BridgeFormalV2.Proofs}
+\theoremnumber{BridgeFormalV2.Proofs.expansion}\leanref{expansion}\par
+Хронологию переходов задаёт \leanref{source_chronology}. Формула \leanref{prefix_split} разделяет движение на два блока. Независимость образа от первого блока и совпадение наблюдений на слое установлены в \leanref{exogenous_image} и \leanref{observation_fibre}. Для оставшихся переходов служит \leanref{suffix_expansion}.
+
+\theoremnumber{BridgeFormalV2.Proofs.epigraph_equality}\leanref{epigraph_equality}\par
+Равны проекции $\mathcal L$ после квантора существования по $a$. Для каждого $a$ обе стратегии переносятся с сохранением условий на путях по леммам \leanref{forward_policy} и \leanref{reverse_policy}.
+
+\leangroup{BridgeFormalV3.Proofs}
+\theoremnumber{BridgeFormalV3.Proofs.exact_tightening}\leanref{exact_tightening}\par
+Для фиксированных $a,y,\eta$ исключён будущий шум при каждом наблюдении. Использованы разложение \leanref{future_expansion}, достижимость опоры \leanref{attained_support} и эквивалентность для одной строки \leanref{robust_row}.
+
+\leangroup{AroProofs.BridgeF4VertexLP}
+\theoremnumber{AroProofs.BridgeF4VertexLP.vertex_lp_epigraph_eq_source}\leanref{vertex_lp_epigraph_eq_source}\par
+Совпадают проекции $\mathcal L$ для угловой ЛП и управления по состоянию. Углы относятся к прямоугольнику префиксов, их образы могут повторяться. При заданных $a,\eta$ переход от таблицы к правилу по отклонению даёт \leanref{vertex_lp_to_aro}.
+
+Для следствия~\ref{cor:extreme} лемма \leanref{zonotopeVertices_finite} даёт конечность множества крайних точек. Лемма \leanref{extreme_vertex_lp_to_aro} восстанавливает по ним правило при тех же $a,\eta$. Обратно, после F3 правило ограничивают на эти точки. Равенство проекций для двух таблиц доказано в \leanref{extreme_vertex_lp_eq_corner_lp}.
+
+\leangroup{AroProofs.P5ZonotopeExactness}
+\theoremnumber{AroProofs.P5ZonotopeExactness.adr_exact_of_generator_alignment}\leanref{adr_exact_of_generator_alignment}\par
+На зонотопе при согласовании остаточных форм с одним набором знаков из поточечной допустимости получается аффинное правило того же уровня. Это достаточное условие общей задачи с фиксированной матрицей второго этапа.
+
+Вспомогательное утверждение \leanref{corner_markov_selection} использует измеримое декодирование отклонения и заданный переход, независимый от действия. Угол исходного прямоугольника возмущений физически не наблюдается.
+
+\leangroup{ThesisAudit}
+\leanref{fixed_state_iff_aro} и \leanref{fixed_state_iff_lp}\par
+В каждой лемме $a$ и $\eta$ заданы до выбора свидетелей. Первая сопоставляет существование двух политик, вторая --- существование политики по состоянию и таблицы. Поэтому равны сечения $\mathcal E(a)$ и сами множества пар $\mathcal E$. Прямые равенства проекций F2 и F4 такого вывода сами по себе не дают.
+
+\leanref{paired_slope} и \leanref{paired_rows}\par
+Первая лемма обнуляет согласованную пару противоположных наклонов. Вторая применяет этот вывод к строкам управления и терминальной полосы из следствия~\ref{cor:paired}. Для каждого генератора получаем $Y_b g=0$ и $HA^qg=0$.
+
+\section{Измерения и классы правил}
+\leangroup{AroProofs.BridgeO4ClosureValue}
+\theoremnumber{AroProofs.BridgeO4ClosureValue.strict_gain_iff_corner_separation}\leanref{strict_gain_iff_corner_separation}\par
+Проверяется разделение на одном уровне $\eta$. Уровень достижим по отклонению и недостижим разомкнуто тогда и только тогда, когда это различие видно на угловых ограничениях. Для \leanref{zero_gain_of_unconstrained_terminal} требуется нулевое число терминальных строк. Неактивности строк в одном решении недостаточно.
+
+\leangroup{AroProofs.P6CoupledAdaptivityGap}
+При бюджете в одно измерение \leanref{one_closure_is_static} устанавливает постоянство даты, включая возможность отказа от измерения. Совпадение множеств уровней для двух способов выбора даты даёт \leanref{one_closure_levels_eq}.
+
+\theoremnumber{AroProofs.P6CoupledAdaptivityGap.strict_dimension_gap}\leanref{strict_dimension_gap}\par
+При $d\ge2$ и $r\ge2$ разность двух инфимумов равна $d-1$ и неравенство строгое. Достижение значений $1$ и $d$ устанавливают \leanref{adaptive_minimum} и \leanref{static_minimum}. Лемма о фиксированном расписании верна для всякого бюджета, включая $r=1$. При одном измерении тот же минимум $d$ для адаптивного класса даёт \leanref{one_purchase_minimum}. В обозначениях формальной модели $k=d-1$. В обоих режимах разрешена обратная связь.
+
+\leangroup{AroProofs.P7GeneratorHierarchy}
+\theoremnumber{AroProofs.P7GeneratorHierarchy.worst_case_monotone}\leanref{worst_case_monotone}\par
+Словарь направлений и последовательностей порогов фиксирован. При увеличении числа используемых порогов с $k$ до $k'\ge k$ инфимум не растёт. Предположены непустота прежнего множества уровней и ограниченность нового снизу. Вложение произвольных словарей рассматривается в главе~3 отдельно.
+
+\leangroup{AroProofs.BridgeO2LiftedADR}
+\leanref{l1_cross_polytope_adr_ratio_linear}\par
+Для примера на единичном шаре в норме $\ell_1$ непосредственно получены допустимость уровня $1$ для ARO и нижняя оценка $d$ для ADR. Обратные оценки входят в следующую теорему. В примере на квадрате \leanref{separable_rule_square_syzygy} выражает равенство диагональных сумм. Утверждение \leanref{exists_bridge_2d_separable_strict_gap} устанавливает две нижние оценки для разделимых правил, $6$ в задаче со сдвигом и $8$ в задаче на квадрате.
+
+\leangroup{ThesisProofs.Separation}
+\theoremnumber{ThesisProofs.Separation.exact_separation}\leanref{exact_separation}\par
+Для каждого $d\ge1$ доказаны минимумы $1,d,1$ трёх классов на кросс-политопе. В задаче на квадрате получены минимумы $6$ и $8$. В каждом случае доказаны нижняя граница стоимости и её достижимость.
+
+\leangroup{ThesisProofs.Memory}
+\theoremnumber{ThesisProofs.Memory.exact_memory}\leanref{exact_memory}\par
+Конечная память представлена отображением начального измерения в алфавит из $2^k$ символов и произвольным декодером. Доказаны точные минимумы при конечной и полной памяти, включая нулевой горизонт и нулевые радиусы.
+
+\leangroup{ThesisProofs.Ring}
+\theoremnumber{ThesisProofs.Ring.exact_ring}\leanref{exact_ring}\par
+Доказаны четыре минимума при одних и тех же датах наблюдения. Для M0 показания игнорируются. Для ADR доступна вся история, для P7 добавлены два излома на узел. Последний минимум совпадает с минимумом по всем причинным правилам. Вход шага $t$ хранится под индексом $t-1$. Запись последнего измерения между датами повторяется, будущие позиции заполнены нулями. Циклический сдвиг при $d\ge2$ удовлетворяет условию перестановки без неподвижных точек.
+
+\leangroup{ThesisProofs.Generation}
+\theoremnumber{ThesisProofs.Generation.finite_convergence}\leanref{finite_convergence}\par
+Проверены монотонность и достоверность обеих границ, достижимость конечной верхней оценки и равенство границ после не более $|E|$ добавлений. Входом служит последовательность точных решений после исключения локальных переменных. Недопустимой локальной задаче приписано значение $+\infty$. Доказательство предполагает, что каждый шаг решён точно. Реализация решателя проверяется отдельно.
+
+\section{Сеть поставок}
+В формальной модели индекс строки объединяет узел и дату заказа, а индекс поправки --- её источник и дату раскрытия. Строка задаётся двумя непересекающимися множествами позиций маршрута, видимым и скрытым. Их мощности в задаче главы~4 равны $mr$ и $m(t-r)$. Остальные наблюдаемые поправки разрешено использовать с произвольными коэффициентами. Бюджет $\Gamma$ един для всех строк.
+
+\leangroup{ThesisProofs.Supply}
+\theoremnumber{ThesisProofs.Supply.exact_affine_cost}\leanref{exact_affine_cost}\par
+Лемма \leanref{lag_intercept} даёт минимум в скалярной задаче для наклона, включая нулевой знаменатель. Для исходных строк нижняя оценка доказана тремя путями из вывода~\eqref{eq:lag}. Проверены совместная достижимость всех свободных членов и точная стоимость наихудшего пути для оптимального аффинного правила.
+
+\leangroup{ThesisProofs.Budget}
+\theoremnumber{ThesisProofs.Budget.exact_lifted_cost}\leanref{exact_lifted_cost}\par
+Для множества из $\Gamma$ позиций с весами не ниже порога $\tau\ge0$ и остальных весов не выше $\tau$ сумма выбранных весов совпадает с оптимумом любого класса, содержащего указанное в теореме правило. При нулевом бюджете порог можно выбрать не ниже всех весов. Численные подстановки для конкретных сетей проверяются отдельно.
+
+\clearpage
+\section{Воспроизведение}
+Исходные модели, формулировки и перечень из $174$ деклараций взяты из редакции Git\par
+\noindent\texttt{86662ef1bedfb38bfe9cb038aee466941104602f}.\par
+Дополнительные доказательства и проверенный реестр зафиксированы в редакции\par
+\noindent\texttt{4297b5d9e38fb2b991fead62b79a457f52e23438}.\par
+Использованы Lean~4.35.0-rc2 и Mathlib редакции\par
+\noindent\texttt{c58b47adb340faa641e363aef2a460dc534bf172}.\par
+
+Для проверки нужны локальные зависимости из зафиксированного перечня пакетов, Python~3.12, TeX~Live и утилиты Poppler. В корневом каталоге проекта выполняются команды
+\begin{verbatim}
+git rev-parse HEAD
+python3 -B thesis/audit_lean.py
+sha256sum -c thesis/lean_manifest.sha256
+python3 -B thesis/check_experiments.py
+python3 -B thesis/build_thesis.py --build
+\end{verbatim}
+
+Первая команда показывает идентификатор редакции всего комплекта, включая текст диссертации. Вторая проверяет неизменность исходной модели и целей, заново собирает модули проекта в пустом каталоге и проверяет положительные и отрицательные примеры. Готовые модули используются только для внешних библиотек. Команды \texttt{\#check} и \texttt{\#print axioms} выводят типы и зависимости от аксиом. Сравнение с файлом \texttt{lean\_registry.tsv} выполняется побайтно. Допускаются только \texttt{propext}, \texttt{Classical.choice} и \texttt{Quot.sound}. Пропуски доказательств запрещены.
+
+Третья команда сверяет контрольные суммы исходных файлов доказательств, описания зависимостей и реестра. Четвёртая воспроизводит численные результаты и проверяет границы по исходным таблицам. Последняя сопоставляет теоремы с реестром, проверяет таблицы и координаты рисунков, затем собирает диссертацию в чистом каталоге.
+
+Результаты измерений времени сохранены в \texttt{scale\_times.csv}. Для повторных измерений с теми же версиями библиотек служит программа \texttt{benchmark\_scale.py}. Время зависит от нагрузки на вычислительную систему.

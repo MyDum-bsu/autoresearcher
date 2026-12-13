@@ -326,6 +326,11 @@ def render_atlas_md(atlas: dict[str, Any]) -> str:
             ]
         )
 
+    if names := atlas.get("frontier_inventory"):
+        lines.extend(["## Coupled control and causal lifting", "",
+                      "Kernel-checked statements; indexing does not confer publication status.", ""])
+        lines.extend(f"- `{name}`" for name in names)
+        lines.append("")
     return "\n".join(lines)
 
 

@@ -21,7 +21,7 @@ EXPECTED_TRACK_COUNTS = {
     "F3": 4,
     "F4": 9,
     "F4-Envelope": 15,
-    "P6": 34,
+    "P6": 44,
     "G2": 7,
     "O4": 12,
     "G1": 9,
@@ -29,7 +29,7 @@ EXPECTED_TRACK_COUNTS = {
     "O8": 10,
     "O4/O7": 8,
     "O1/O2/O5": 8,
-    "O2/O5-Lifting": 12,
+    "O2/O5-Lifting": 16,
 }
 
 
