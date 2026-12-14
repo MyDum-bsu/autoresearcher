@@ -79,12 +79,81 @@ def test_journal_depth():
     entries = (PAPER / 'references.bib').read_text()
     # Match identities, not just plausible-looking keys. Fields can contain nested braces.
     def identities(bib):
-        return {part.split('{', 1)[1].split(',', 1)[0]: tuple(
-            re.search(r'\b'+field+r'\s*=\s*\{(.*?)\}(?=\s*[,\n])', part, re.S)[1]
-            for field in ('author', 'title', 'year')) for part in re.split(r'(?m)^@', bib)[1:]}
+        out = {}
+        for part in re.split(r'(?m)^@', bib)[1:]:
+            key = part.split('{', 1)[1].split(',', 1)[0]
+            fields = {}
+            for field in ('author', 'title', 'year', 'volume', 'doi', 'language'):
+                match = re.search(r'\b' + field + r'\s*=\s*\{(.*?)\}(?=\s*[,\n])', part, re.S)
+                if match:
+                    fields[field] = match[1]
+            out[key] = fields
+        return out
     local, canonical = identities(entries), identities((ROOT / 'thesis/references.bib').read_text())
     assert len(cited) >= 35 and cited <= local.keys() & canonical.keys()
-    assert all(local[k] == canonical[k] for k in cited)
+    # Russian-language works use Cyrillic GOST metadata in thesis/references.bib and
+    # ASCII English transliteration/translation for T1 pdfLaTeX in this paper.
+    # Pin exact bilingual (author, title, year, volume, doi) identities so mutations fail closed.
+    pinned_bilingual = {
+        'a1': {
+            'local': (
+                'Balashevich, N. V. and Gabasov, R. and Kirillova, F. M.',
+                'The construction of optimal feedback from mathematical models with uncertainty',
+                '2004',
+                '44',
+                None,
+            ),
+            'canonical': (
+                'Балашевич, Н. В. and Габасов, Р. and Кириллова, Ф. М.',
+                'Построение оптимальных обратных связей по математическим моделям с неопределенностью',
+                '2004',
+                '44',
+                None,
+            ),
+        },
+        'a4': {
+            'local': (
+                'Dmitruk, N. M.',
+                'Multiply closed control strategy in a linear terminal problem of optimal guaranteed control',
+                '2022',
+                '28',
+                '10.21538/0134-4889-2022-28-3-66-82',
+            ),
+            'canonical': (
+                'Дмитрук, Н. М.',
+                'Многократно замыкаемая стратегия управления в линейной терминальной задаче оптимального гарантированного управления',
+                '2022',
+                '28',
+                '10.21538/0134-4889-2022-28-3-66-82',
+            ),
+        },
+        'd23': {
+            'local': (
+                'Dmitruk, N. M.',
+                'Closed-loop state feedback in linear problems of terminal control',
+                '2023',
+                '224',
+                '10.36535/0233-6723-2023-224-43-53',
+            ),
+            'canonical': (
+                'Дмитрук, Н. М.',
+                'Оптимальные замыкаемые обратные связи в линейных задачах терминального управления',
+                '2023',
+                '224',
+                None,
+            ),
+        },
+    }
+    russian_localized = {k for k in cited if canonical[k].get('language') == 'russian'}
+    assert russian_localized == set(pinned_bilingual)
+    for k in cited:
+        if k in russian_localized:
+            exp = pinned_bilingual[k]
+            assert (local[k]['author'], local[k]['title'], local[k]['year'], local[k]['volume'], local[k].get('doi')) == exp['local']
+            assert (canonical[k]['author'], canonical[k]['title'], canonical[k]['year'], canonical[k]['volume'], canonical[k].get('doi')) == exp['canonical']
+        else:
+            assert (local[k]['author'], local[k]['title'], local[k]['year']) == (
+                canonical[k]['author'], canonical[k]['title'], canonical[k]['year'])
     proofs = re.findall(r'\\begin\{proof\}(.*?)\\end\{proof\}', tex, re.S)
     assert sum(len(p.split()) >= 40 for p in proofs) >= 8
     assert tex.count(r'\begin{algorithm}') == tex.count(r'\begin{algorithmic}') >= 2

@@ -105,6 +105,7 @@ UNIFIED_COMPILE_ORDER = (
     "AroProofs/BridgeP5CausalLocalAffine.lean",
     "AroProofs/P5ZonotopeExactness.lean",
     "AroProofs/BridgeP7CausalLiftingO8.lean",
+    "AroProofs/P7GeneratorHierarchy.lean",
     "AroProofs/P6Model.lean",
     "AroProofs/P6Blind.lean",
     "AroProofs/P6Upper.lean",
@@ -113,6 +114,7 @@ UNIFIED_COMPILE_ORDER = (
     "AroProofs/P6BufferSupport.lean",
     "AroProofs/P6Raw.lean",
     "AroProofs/P6SupportFrontier.lean",
+    "AroProofs/P6CoupledAdaptivityGap.lean",
     "AroProofs/Inventory.lean",
 )
 

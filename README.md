@@ -2,7 +2,7 @@
 
 [![CI: Google Cloud Build](https://img.shields.io/badge/CI-Google_Cloud_Build-4285F4?logo=googlecloud&logoColor=white)](cloudbuild.yaml)
 
-An automated falsify-first mathematical research workbench for Optimal Guaranteed Control (OGU) and Adaptive Robust Optimization (ARO), pairing **SymPy exact-grid falsification (T1–T7)**, **exact rational LP & Bellman oracles**, and a **160-entry `#print axioms` inventory (55 required by name in G3, `0 sorry`)** across 20 imported proof modules.
+This repository studies when a guaranteed control problem can be reformulated as adaptive robust optimization without changing the controller’s information. It pairs **SymPy exact-grid falsification (T1–T7)**, **exact rational LP and Bellman oracles**, the offline **Autoresearcher v5** Go engine, and a **174-entry `#print axioms` Lean 4 inventory (22 imported proof modules, `0 sorry`)**, alongside the **OPR-14** two-stage selection development (`research/opr14/`) and the revised 81-page BSU master's thesis (`thesis/`).
 
 ## Offline research engine
 
@@ -32,7 +32,7 @@ flowchart LR
     end
 
     subgraph ZoneB["Zone B: Formal Kernel (Lean 4)"]
-        lean_proof["5. lean_proof (engine: verify_lean_axioms.sh 55/55 OPR-02; CI G3: 160 Inventory entries, 0 sorry)"]
+        lean_proof["5. lean_proof (named theorem checks; CI G3 audits 174 Inventory entries, 0 sorry)"]
         frozen["Frozen core (AroCore + BridgeFormalV2 Model/Goals, pinned SHA-256)"]
         lean_proof --- frozen
     end
@@ -60,6 +60,9 @@ flowchart LR
 
 | If you want to ... | Read ... |
 |---|---|
+| Run the offline v5 research engine | [Autoresearcher v5 guide](docs/V5_ENGINE.md) · [Worked examples](examples/v5/) |
+| Inspect OPR-14 two-stage selection bounds | [OPR-14 overview](research/opr14/README.md) · [Sharpness trials](research/opr14/SHARPNESS.md) |
+| Review the revised 81-page BSU master's thesis | [Referee response and replay](thesis/REFEREE_RESPONSE_CHANGELOG.md) · [Thesis PDF](thesis/main.pdf) |
 | Reproduce the 55-target OPR-02 advisor demo | [Presentation (RU)](docs/ADVISOR_DEMO_RU.md) · [English source](docs/ADVISOR_DEMO_EN.md) · [`scripts/advisor_demo.sh`](scripts/advisor_demo.sh) |
 | Run or resume a bounded local research card | [v4 engine and review handoff](docs/V4_ENGINE.md) |
 | Identify the next paper and its open claims | [Publication roadmap](docs/ROADMAP.md) |
@@ -70,40 +73,47 @@ flowchart LR
 | Replay a case in which an assumption fails | [Counterexamples and certificates](research/counterexamples/) |
 | Identify a primary source by its file digest | [Corpus manifest](corpus/MANIFEST.md) |
 
-## Lean 4 Declaration Inventory (160 entries, 0 sorry)
+## Lean 4 Declaration Inventory (174 entries, 0 sorry)
 
-[`verification/lean/AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) imports **20 proof modules** and lists **160 unique Lean 4 declarations** via `#print axioms` (`358` total `theorem`/`lemma` declarations across all 39 non-Control `.lean` source files, `321` in the 28 `AroProofs/` files), with **0 `sorry`**, **0 `admit`**, and **0 custom axioms**. In CI, Gate G3 (`verification/gates/verify_claim.py`) checks every printed entry against `{propext, Classical.choice, Quot.sound}` and requires **55** entries by name. Separately, the local OPR-02 advisor demo and engine `lean_proof` gate (`scripts/verify_lean_axioms.sh`) checks **55** distinct OPR-02 names (`15` public + `6` private `BridgeZonotopeEnvelope` + `34` public `P6`); see the [advisor declaration map](docs/ADVISOR_DEMO_EN.md).
+[`verification/lean/AroProofs/Inventory.lean`](verification/lean/AroProofs/Inventory.lean) directly imports **22 proof modules** and audits **174 unique Lean 4 declarations**, one per `#print axioms` command. There are **60 tracked `.lean` files** under `verification/lean/`, including controls and inventories but excluding Lake dependencies and build outputs. Separately, [`thesis/ThesisAudit.lean`](thesis/ThesisAudit.lean) adds **11** thesis-specific declarations (`185` total in the offline thesis kernel replay), and [`research/opr14/lean/Inventory.lean`](research/opr14/lean/Inventory.lean) covers **43** OPR-14 modules (**304** named theorems). All sources contain **0 `sorry`**, **0 `admit`**, and **0 custom axioms**; audited declarations depend only on `{propext, Classical.choice, Quot.sound}`.
+
+[Gate G3](verification/gates/verify_claim.py) checks every printed dependency and requires 55 declarations by name. The [advisor checker](scripts/verify_lean_axioms.sh) separately checks the 55-name OPR-02 bundle (including six private envelope helpers), six P5 zonotope results, ten P6 timing results and four P7 generator results.
 
 | Track | Imported module | Declarations | What is proved |
 |---|---|---:|---|
-| P6 (scalar durable stock) | [P6SupportFrontier](verification/lean/AroProofs/P6SupportFrontier.lean) | [34](verification/lean/AroProofs/Inventory.lean#L23-L56) | Blind lower bounds, static and adaptive values, sparse-support brackets, terminal-buffer exactness, and formal refutation of parent conjecture `c83f2a6`. |
-| F1/F2 | [BridgeF1F2](verification/lean/AroProofs/BridgeF1F2.lean) | [10](verification/lean/AroProofs/Inventory.lean#L59-L68) | Prefix and suffix dynamics, observation fibres, and translation of policies in both directions; the source and two-stage fixed-recourse problems have equal epigraph levels. |
-| P1-P3 | [Aroform](verification/lean/AroProofs/Aroform.lean) | [5](verification/lean/AroProofs/Inventory.lean#L71-L75) | Information monotonicity, the sum-and-difference norm identity, scalar affine exactness and two path identities. |
-| F3 | [BridgeF3Draft](verification/lean/AroProofs/BridgeF3Draft.lean) | [4](verification/lean/AroProofs/Inventory.lean#L78-L81) | An attained support bound eliminates future box disturbances from each robust row without relaxation. |
-| F4: corners | [BridgeF4CornerLP](verification/lean/AroProofs/BridgeF4CornerLP.lean) | [4](verification/lean/AroProofs/Inventory.lean#L84-L87) | A Borel right inverse and a policy construction identify the finite corner linear program (LP) with the adaptive and source epigraphs. |
-| F4: extreme points | [BridgeF4ExtremeLP](verification/lean/AroProofs/BridgeF4ExtremeLP.lean) | [5](verification/lean/AroProofs/Inventory.lean#L88-L92) | The zonotope has finitely many vertices; the extreme-vertex LP gives the same attainable levels as the corner LP. |
-| F4: one-closure envelope | [BridgeZonotopeEnvelope](verification/lean/AroProofs/BridgeZonotopeEnvelope.lean) | [15](verification/lean/AroProofs/Inventory.lean#L96-L110) | Exact suffix coordinate projection, prefix zonotope support attainment, equivalence to vertex/ARO/source epigraphs, nominal floor, and two-sided certificates. |
-| G2 | [BridgeG2ConicSupport](verification/lean/AroProofs/BridgeG2ConicSupport.lean) | [7](verification/lean/AroProofs/Inventory.lean#L113-L119) | Compact-set support tightening, box and conic special cases, and the obstruction to a finite vertex representation of the Euclidean disk. |
-| O4, part 1 | [BridgeO4ClosureValue](verification/lean/AroProofs/BridgeO4ClosureValue.lean) | [7](verification/lean/AroProofs/Inventory.lean#L122-L128) | A single observation cannot worsen optimal cost. A shared-corner LP characterizes strict gain; both zero-gain conditions and a strict witness are proved. |
-| G1 | [BridgeG1Multistage](verification/lean/AroProofs/BridgeG1Multistage.lean) | [6](verification/lean/AroProofs/Inventory.lean#L131-L136) | The policy translation extends to observation histories. A two-closure witness separates history from current-state policies. |
-| O1, part 1 | [BridgeO1ADRExactness](verification/lean/AroProofs/BridgeO1ADRExactness.lean) | [7](verification/lean/AroProofs/Inventory.lean#L139-L145) | Affine decision rules (ADR) are exact on a simplex. Affine dependence between vertices constrains recourse; scalar bridge exactness does not extend to every two-dimensional bridge. |
-| O8, Cycle 01 | [BridgeO8QuantifierGap](verification/lean/AroProofs/BridgeO8QuantifierGap.lean) | [7](verification/lean/AroProofs/Inventory.lean#L148-L154) | Causal, prefix-maximin and full-maximin levels form a hierarchy. A prefix gap can vanish while a full-information gap persists. |
-| O4/O7, Cycle 02 | [BridgeO4Scheduling](verification/lean/AroProofs/BridgeO4Scheduling.lean) | [8](verification/lean/AroProofs/Inventory.lean#L157-L164) | Inclusion orders the four two-date schedules, but neither singleton always dominates. Observations can be complements or substitutes. |
-| O1/O2/O5, Cycle 03 | [BridgeO1FullRankRecourse](verification/lean/AroProofs/BridgeO1FullRankRecourse.lean) | [8](verification/lean/AroProofs/Inventory.lean#L167-L174) | Support inequalities, exactness for diagonal bridge data, a full-rank shear with a strict ADR gap, and a family with a linearly growing additive gap. |
-| O2/O5 lifted ADR, Cycle 04 | [BridgeO2LiftedADR](verification/lean/AroProofs/BridgeO2LiftedADR.lean) | [8](verification/lean/AroProofs/Inventory.lean#L177-L184) | Lifted-rule inclusions and affine dependencies; a dimension-dependent cross-polytope gap; failure of separable rules on a square; exactness with one diagonal hinge on a two-dimensional box. |
-| Program A: G1 | [BridgeG1MarkovSufficiency](verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean) | [3](verification/lean/AroProofs/Inventory.lean#L187-L189) | Markov = history sufficiency via measurable reconstruction and information-state compression, plus positive loss when distinct targets merge. |
-| Program A: O4 | [BridgeO4SubmodularSubclass](verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean) | [5](verification/lean/AroProofs/Inventory.lean#L192-L196) | Disjoint-support modularity, concave weighted-radius diminishing returns (submodular gain), and single-closure quasiconvexity. |
-| Program B: O1 (P5) | [BridgeP5CausalLocalAffine](verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean) | [4](verification/lean/AroProofs/Inventory.lean#L199-L202) | Three-stage causal local affine feasibility vs. non-anticipativity: simplex-product and fiber-retraction sufficiency, plus a 2D `ℓ₁`-diamond refutation witness. |
-| Program B O1 (P5) | [P5ZonotopeExactness](verification/lean/AroProofs/P5ZonotopeExactness.lean) | [6](verification/lean/AroProofs/Inventory.lean#L205-L210) | Transport of feasible recourse, exactness under generator alignment, additive and relative bounds, and measurable corner selection. |
-| Program B: O8 & O2/O5 (P7) | [BridgeP7CausalLiftingO8](verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean) | [7](verification/lean/AroProofs/Inventory.lean#L213-L221) | Parametric 1D quantifier-gap identity and `n`-D suffix coverage (`H-O8-1`, 3 targets), plus nested causal lifting hierarchy, `O(1/m)` breakpoint convergence, and `d`-D Kuhn PWA exactness (`P7`, 4 targets). |
-| **Total** | **20 modules** | **160** | **0 `sorry`, 0 custom axioms (`propext`, `Classical.choice`, `Quot.sound` only).** |
+| P6 (scalar durable stock) | [P6SupportFrontier](verification/lean/AroProofs/P6SupportFrontier.lean) | [34](verification/lean/AroProofs/Inventory.lean#L25-L58) | Blind lower bounds, static and adaptive values, sparse-support brackets, terminal-buffer exactness, and formal refutation of parent conjecture `c83f2a6`. |
+| F1/F2 | [BridgeF1F2](verification/lean/AroProofs/BridgeF1F2.lean) | [10](verification/lean/AroProofs/Inventory.lean#L73-L82) | Prefix and suffix dynamics, observation fibres, and translation of policies in both directions; the source and two-stage fixed-recourse problems have equal epigraph levels. |
+| P1-P3 | [Aroform](verification/lean/AroProofs/Aroform.lean) | [5](verification/lean/AroProofs/Inventory.lean#L85-L89) | Information monotonicity, the sum-and-difference norm identity, scalar affine exactness and two path identities. |
+| F3 | [BridgeF3Draft](verification/lean/AroProofs/BridgeF3Draft.lean) | [4](verification/lean/AroProofs/Inventory.lean#L92-L95) | An attained support bound eliminates future box disturbances from each robust row without relaxation. |
+| F4: corners | [BridgeF4CornerLP](verification/lean/AroProofs/BridgeF4CornerLP.lean) | [4](verification/lean/AroProofs/Inventory.lean#L98-L101) | A Borel right inverse and a policy construction identify the finite corner linear program (LP) with the adaptive and source epigraphs. |
+| F4: extreme points | [BridgeF4ExtremeLP](verification/lean/AroProofs/BridgeF4ExtremeLP.lean) | [5](verification/lean/AroProofs/Inventory.lean#L102-L106) | The zonotope has finitely many vertices; the extreme-vertex LP gives the same attainable levels as the corner LP. |
+| F4: one-closure envelope | [BridgeZonotopeEnvelope](verification/lean/AroProofs/BridgeZonotopeEnvelope.lean) | [15](verification/lean/AroProofs/Inventory.lean#L110-L124) | Exact suffix coordinate projection, prefix zonotope support attainment, equivalence to vertex/ARO/source epigraphs, nominal floor, and two-sided certificates. |
+| G2 | [BridgeG2ConicSupport](verification/lean/AroProofs/BridgeG2ConicSupport.lean) | [7](verification/lean/AroProofs/Inventory.lean#L127-L133) | Compact-set support tightening, box and conic special cases, and the obstruction to a finite vertex representation of the Euclidean disk. |
+| O4, part 1 | [BridgeO4ClosureValue](verification/lean/AroProofs/BridgeO4ClosureValue.lean) | [7](verification/lean/AroProofs/Inventory.lean#L136-L142) | A single observation cannot worsen optimal cost. A shared-corner LP characterizes strict gain; both zero-gain conditions and a strict witness are proved. |
+| G1 | [BridgeG1Multistage](verification/lean/AroProofs/BridgeG1Multistage.lean) | [6](verification/lean/AroProofs/Inventory.lean#L145-L150) | The policy translation extends to observation histories. A two-closure witness separates history from current-state policies. |
+| O1, part 1 | [BridgeO1ADRExactness](verification/lean/AroProofs/BridgeO1ADRExactness.lean) | [7](verification/lean/AroProofs/Inventory.lean#L153-L159) | Affine decision rules (ADR) are exact on a simplex. Affine dependence between vertices constrains recourse; scalar bridge exactness does not extend to every two-dimensional bridge. |
+| O8, Cycle 01 | [BridgeO8QuantifierGap](verification/lean/AroProofs/BridgeO8QuantifierGap.lean) | [7](verification/lean/AroProofs/Inventory.lean#L162-L168) | Causal, prefix-maximin and full-maximin levels form a hierarchy. A prefix gap can vanish while a full-information gap persists. |
+| O4/O7, Cycle 02 | [BridgeO4Scheduling](verification/lean/AroProofs/BridgeO4Scheduling.lean) | [8](verification/lean/AroProofs/Inventory.lean#L171-L178) | Inclusion orders the four two-date schedules, but neither singleton always dominates. Observations can be complements or substitutes. |
+| O1/O2/O5, Cycle 03 | [BridgeO1FullRankRecourse](verification/lean/AroProofs/BridgeO1FullRankRecourse.lean) | [8](verification/lean/AroProofs/Inventory.lean#L181-L188) | Support inequalities, exactness for diagonal bridge data, a full-rank shear with a strict ADR gap, and a family with a linearly growing additive gap. |
+| O2/O5 lifted ADR, Cycle 04 | [BridgeO2LiftedADR](verification/lean/AroProofs/BridgeO2LiftedADR.lean) | [8](verification/lean/AroProofs/Inventory.lean#L191-L198) | Lifted-rule inclusions and affine dependencies; a dimension-dependent cross-polytope gap; failure of separable rules on a square; exactness with one diagonal hinge on a two-dimensional box. |
+| Program A: G1 | [BridgeG1MarkovSufficiency](verification/lean/AroProofs/BridgeG1MarkovSufficiency.lean) | [3](verification/lean/AroProofs/Inventory.lean#L201-L203) | Markov = history sufficiency via measurable reconstruction and information-state compression, plus positive loss when distinct targets merge. |
+| Program A: O4 | [BridgeO4SubmodularSubclass](verification/lean/AroProofs/BridgeO4SubmodularSubclass.lean) | [5](verification/lean/AroProofs/Inventory.lean#L206-L210) | Disjoint-support modularity, concave weighted-radius diminishing returns (submodular gain), and single-closure quasiconvexity. |
+| Program B: O1 (P5) | [BridgeP5CausalLocalAffine](verification/lean/AroProofs/BridgeP5CausalLocalAffine.lean) | [4](verification/lean/AroProofs/Inventory.lean#L213-L216) | Three-stage causal local affine feasibility vs. non-anticipativity: simplex-product and fiber-retraction sufficiency, plus a 2D `ℓ₁`-diamond refutation witness. |
+| Program B: O8 & O2/O5 (P7) | [BridgeP7CausalLiftingO8](verification/lean/AroProofs/BridgeP7CausalLiftingO8.lean) | [7](verification/lean/AroProofs/Inventory.lean#L227-L235) | Parametric 1D quantifier-gap identity and `n`-D suffix coverage (`H-O8-1`, 3 targets), plus nested causal lifting hierarchy, `O(1/m)` breakpoint convergence, and `d`-D Kuhn PWA exactness (`P7`, 4 targets). |
+| P5: prefix zonotopes | [P5ZonotopeExactness](verification/lean/AroProofs/P5ZonotopeExactness.lean) | [6](verification/lean/AroProofs/Inventory.lean#L219-L224) | If one corner maximizes all residual rows and the transported cost, affine recourse attains every adaptive level. Feasible corner tables and a measurable decoder give a Borel Markov rule when observations and transitions are action-independent. |
+| P6: coupled timing | [P6CoupledAdaptivityGap](verification/lean/AroProofs/P6CoupledAdaptivityGap.lean) | [10](verification/lean/AroProofs/Inventory.lean#L61-L70) | On the beacon/pulse family, static cost is `d` and adaptive cost is `1` for dimension `d ≥ 2` and purchase budget `r ≥ 2`: the additive gap is `d − 1`. For `r = 1`, the purchase date is fixed before any observation; both costs are `d`. |
+| P7: generator hierarchy | [P7GeneratorHierarchy](verification/lean/AroProofs/P7GeneratorHierarchy.lean) | [4](verification/lean/AroProofs/Inventory.lean#L238-L241) | At prefix length `j`, the lifted policy uses `j + r·k` features and is causal. Embedding a policy at a higher level cannot increase the optimal worst-case cost when the level sets are nonempty and bounded below. |
+| **Total** | **22 modules** | **174** | **0 `sorry`, 0 custom axioms (`propext`, `Classical.choice`, `Quot.sound` only).** |
 
 ### Exact Oracles, Counterexamples and Falsifiers
 
-These checks are distinct from the 160 listed Lean declarations. A rational interval certifies its endpoints, not an exact optimum unless the endpoints coincide. A falsifier that passes on a finite family is not a proof on a larger class.
+These are executable checks on specified instances, not additional Lean declarations. A rational interval certifies its endpoints, not an exact optimum unless the endpoints coincide. A falsifier that passes on a finite family is not a proof on a larger class.
 
 | Evidence | What the checker distinguishes |
 |---|---|
+| [P6 coupled scheduling solver](domains/ogu_aro/program_b/coupled_adaptivity_solver.py) | Deterministic primal-dual column-and-constraint generation (C&CG) for the beacon/pulse family. At `d ∈ {20, 50, 100, 200}`, the checker replays a feasible policy and a lower-bound certificate: the adaptive interval `[L, U]` is `[1, 1]` for `r ≥ 2` and `[d, d]` for `r = 1`. |
+| [P7 ring frontier benchmark](domains/ogu_aro/program_b/frontier_benchmark_d200.py) | Compares open-loop (M0), affine and lifted policies on coupled integrator rings at the same four dimensions. At horizon 8 and budgets 1–3 it checks matching rational bounds for each class on optimal-for-P7, uniform and greedy schedules. |
+| [OPR-14 certificate & sharpness replay](research/opr14/README.md) | Independent exact-rational checker across 613 instances and 32,743 early sets for continuous two-stage selection, plus 244 sharpness trials and tie-policy bounds. |
 | [M0](verification/oracles/m0/pilot/README.md) | Full policy enumeration versus an independent Bellman recursion on observation cells; exact primal and dual certificates for the open-loop A4 model. |
 | [A4, closures `r=67` and `r=104`](verification/oracles/wave4-a4-closures/outcome.md) | Four two-sided rational enclosures: two closure dates for each of the printed and reconstructed coefficient sets. The [transfer checker](research/claims/bridge-transfer-v1/check.py) replays 32 positive and negative controls. |
 | [D1](research/counterexamples/D1-baseline/) | Merging distinct disturbance prefixes at one observed state can destroy information needed for optimal continuation. |
@@ -122,11 +132,12 @@ These checks are distinct from the 160 listed Lean declarations. A rational inte
 
 When can an optimal guaranteed control (OGU) problem be written as adaptive robust optimization (ARO) **without changing what the controller observes**? With one measurement, the controller chooses an initial control block, observes the current state, then commits to a second block. The bridge preserves that information pattern; it does not grant access to the disturbance history. An exact reformulation need not admit an optimal affine policy. The [roadmap](docs/ROADMAP.md) uses this distinction to separate proved results from publication targets.
 
-| Area | Role in v3/v4 |
+| Area | Role in v3/v4/v5 |
 |---|---|
+| [cmd/ar-v5/](cmd/ar-v5/) and [internal/v5/](internal/v5/) | Offline Go v5 research engine: frozen specifications, deterministic search/Lean adapters, content-addressed journal, and Ed25519 review gates. |
 | [engine/](engine/) | Domain-independent execution of the bounded resumable research cycle, graveyard memory, hypothesis tree, and referee panel. |
 | [domains/ogu_aro/](domains/ogu_aro/) | The OGU/ARO model, Program A/B checks, graveyard witnesses, and domain-specific sweeps. |
-| [papers/](papers/) | Manuscripts and dossiers organized by publication tier; the roadmap records their intended scope. |
+| [papers/](papers/) and [thesis/](thesis/) | Manuscript drafts, dossiers, and the revised 81-page BSU master's thesis with offline Lean replay. The roadmap lists publication targets, not publications. |
 | [verification/](verification/) | Exact oracles, falsifiers, deterministic gates, Lean sources and generated blueprint. |
 | [corpus/](corpus/) | Primary literature with SHA-256 identities; the public mirror omits some third-party PDFs. |
 | [research/](research/) | Claims, counterexamples, atlas, literature catalogue and Russian study guides. |
