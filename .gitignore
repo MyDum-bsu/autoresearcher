@@ -23,3 +23,9 @@ verification/lean/build/
 tmp/
 *.tmp
 .mcp.json
+
+# v6 local runtime & build outputs
+bin/
+out/
+state/
+RECEIPT_AR_V6*.md

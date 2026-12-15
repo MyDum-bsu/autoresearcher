@@ -1,0 +1,101 @@
+{
+  "schema_version": "ar-v6.track.v1",
+  "id": "track2",
+  "name": "Track 2: Frontier Open Combinatorial & Geometric Moonshots (Post-Dec-2026)",
+  "description": "High-impact open problems with executable problem-specific witness/certificate structure explicitly clear of the December 14, 2026 Do-Not-Duplicate registry.",
+  "problems": [
+    {
+      "id": "t2-kissing-tau5-tau6-tau7",
+      "title": "Kissing Numbers tau_5, tau_6, tau_7 via Rational Delsarte / SDP Polynomials",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "delsarte_kissing",
+      "params": {"dim": 5, "degree": 6},
+      "current_bounds": {
+        "tau_5": [40, 44],
+        "tau_6": [72, 78],
+        "tau_7": [126, 134]
+      },
+      "summary": "Evolve Gegenbauer / semidefinite auxiliary polynomials with exact rational nonnegativity certificates on [-1, 1/2] to sharpen kissing number upper bounds or packings in d=5, 6, 7.",
+      "priority": 1,
+      "tags": ["kissing-number", "Delsarte", "Gegenbauer", "SDP"]
+    },
+    {
+      "id": "t2-sphere-packing-d4-d7",
+      "title": "Sphere Packing Density Bounds in Dimensions d = 4, 5, 6, 7",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "delsarte_kissing",
+      "params": {"dim": 6, "degree": 6},
+      "current_bounds": {
+        "d4_lattice": "D_4",
+        "d5_lattice": "D_5",
+        "d6_lattice": "E_6",
+        "d7_lattice": "E_7"
+      },
+      "summary": "Search for Cohn-Elkies radial Schwartz auxiliary functions with exact rational Fourier-sign certificates tightening packing upper bounds in dimensions 4 through 7.",
+      "priority": 1,
+      "tags": ["sphere-packing", "Cohn-Elkies", "modular-forms"]
+    },
+    {
+      "id": "t2-frankl-union-closed-gt-0382",
+      "title": "Frankl Union-Closed Sets Conjecture: Constant Above 0.38234",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "frankl_entropy",
+      "params": {"dim": 4},
+      "current_bounds": {
+        "known_lower": 0.38234,
+        "target_conjecture": 0.5
+      },
+      "summary": "Evolve finite probability couplings and subadditive entropy inequalities improving on Gilmer / Chase-Lovett / Alweiss-Huang-Sellke constants toward 1/2.",
+      "priority": 1,
+      "tags": ["Frankl", "union-closed", "entropy", "coupling"]
+    },
+    {
+      "id": "t2-ramsey-r55-r46",
+      "title": "Ramsey Numbers R(5,5) and R(4,6) Constructions & Flag-Algebra Bounds",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "ramsey_coloring",
+      "params": {"ramsey_r": 5, "ramsey_s": 5, "num_vertices": 43},
+      "current_bounds": {
+        "R(5,5)": [43, 46],
+        "R(4,6)": [36, 40]
+      },
+      "summary": "Combine evolutionary graph search, exact monochromatic clique counting, and rational flag-algebra SDP bounds for R(5,5) and R(4,6).",
+      "priority": 2,
+      "tags": ["Ramsey", "R(5,5)", "R(4,6)", "SAT"]
+    },
+    {
+      "id": "t2-hadamard-668",
+      "title": "Hadamard Matrix of Order n = 668 via Goethals-Seidel / Williamson Sequences",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "hadamard_paf",
+      "params": {"target_order": 668, "block_len": 167},
+      "current_bounds": {
+        "order": 668,
+        "block_size": 167
+      },
+      "summary": "Search for four length-167 +/-1 sequences with zero combined periodic autocorrelation using FFT-accelerated evolutionary + tabu search and instant exact Lean certification.",
+      "priority": 1,
+      "tags": ["Hadamard", "668", "FFT", "autocorrelation"]
+    },
+    {
+      "id": "t2-lonely-runner-n11",
+      "title": "Lonely Runner Conjecture for n = 11 Runners",
+      "status": "open",
+      "strategy": "evolutionary_witness",
+      "evaluator": "lonely_runner",
+      "params": {"n_runners": 11, "max_speed": 28},
+      "current_bounds": {
+        "n": 11,
+        "gap": "1/11"
+      },
+      "summary": "Extend post-n=10 covering-sieve and exact rational interval-sweep checks for the Lonely Runner conjecture with n=11 runners.",
+      "priority": 2,
+      "tags": ["Lonely-Runner", "n=11", "covering-sieve"]
+    }
+  ]
+}

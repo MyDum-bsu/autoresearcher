@@ -1,0 +1,203 @@
+{
+  "schema_version": "ar-v6.dnd.v1",
+  "as_of_date": "2026-12-14",
+  "description": "Fail-closed Do-Not-Duplicate registry reflecting the December 14, 2026 frontier mathematical landscape. Blocks solved, claimed, or superseded targets while explicitly whitelisting open extensions.",
+  "entries": [
+    {
+      "id": "dnd-rh-alpoge-2026",
+      "title": "Riemann Hypothesis (RH)",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic (Nov 2026)",
+      "date": "2026-11",
+      "policy": "BLOCK",
+      "aliases": ["Riemann Hypothesis", "RH"],
+      "patterns": ["\\briemann\\s+hypothesis\\b", "^rh$"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-grh-alpoge-2026",
+      "title": "Generalized / Extended Riemann Hypothesis (GRH / ERH)",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic (Nov-Dec 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["GRH", "ERH", "Generalized Riemann Hypothesis", "Extended Riemann Hypothesis"],
+      "patterns": ["\\b(?:generalized|extended)\\s+riemann\\s+hypothesis\\b", "\\bgrh\\b", "\\berh\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-abc-szpiro-2026",
+      "title": "abc Conjecture and Szpiro Conjecture",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic 41-file drop (Dec 7, 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["abc conjecture", "Szpiro conjecture", "abc"],
+      "patterns": ["\\babc\\s+conjecture\\b", "^abc$", "\\bszpiro\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-effective-roth-mordell-2026",
+      "title": "Effective Roth and Effective Mordell Theorems",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic 41-file drop (Dec 7, 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["effective Roth", "effective Mordell"],
+      "patterns": ["\\beffective\\s+roth\\b", "\\beffective\\s+mordell\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-vojta-bombieri-lang-2026",
+      "title": "Vojta Conjecture and Bombieri-Lang Conjecture",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic 41-file drop (Dec 7, 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["Vojta", "Vojta conjecture", "Bombieri-Lang"],
+      "patterns": ["\\bvojta\\b", "\\bbombieri[-\\s]+lang\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-zilber-pink-2026",
+      "title": "Effective Zilber-Pink Conjecture",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic 41-file drop (Dec 7, 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["Zilber-Pink", "effective Zilber-Pink"],
+      "patterns": ["\\bzilber[-\\s]+pink\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-artin-dedekind-skolem-2026",
+      "title": "Artin Conjecture, Dedekind Conjecture, and Skolem Decidability",
+      "status": "CLAIMED_2026",
+      "attribution": "Levent Alpoge / Anthropic 41-file drop (Dec 7, 2026)",
+      "date": "2026-12-07",
+      "policy": "BLOCK",
+      "aliases": ["Artin conjecture", "Dedekind conjecture", "Skolem decidability", "Skolem problem"],
+      "patterns": ["\\bartin\\s+conjecture\\b", "\\bdedekind\\s+conjecture\\b", "\\bskolem\\s+(?:decidability|problem)\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-jacobian-caratheodory-s6-2026",
+      "title": "2026 Jacobian, Caratheodory, and S^6 Complex Structure Claims",
+      "status": "CLAIMED_2026",
+      "attribution": "2026 preprint claims",
+      "date": "2026",
+      "policy": "BLOCK",
+      "aliases": ["Jacobian conjecture", "Caratheodory conjecture", "S6 complex structure", "S^6 complex structure"],
+      "patterns": ["\\bjacobian\\s+conjecture\\b", "\\bcarath[eé]odory\\s+conjecture\\b", "\\bs\\^?6\\s+complex\\s+structure\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-kakeya-r3-2025",
+      "title": "Kakeya Conjecture in R^3",
+      "status": "SOLVED_FIELDS_2026",
+      "attribution": "Hong Wang and Joshua Zahl (2025; Fields Medal 2026)",
+      "date": "2025-02",
+      "policy": "BLOCK",
+      "aliases": ["Kakeya R3", "Kakeya in R^3", "3D Kakeya", "Kakeya d=3"],
+      "patterns": ["\\bkakeya\\b.*(?:\\br\\^?3\\b|\\bd\\s*=\\s*3\\b|\\b3d\\b|\\b3-?dim)", "(?:\\b3d\\b|\\br\\^?3\\b).*\\bkakeya\\b"],
+      "open_exceptions": ["Kakeya d=4", "Kakeya d>=4", "Kakeya R^4"]
+    },
+    {
+      "id": "dnd-sendov-2026",
+      "title": "Sendov Conjecture",
+      "status": "FORMALLY_SOLVED_LEAN4_2026",
+      "attribution": "Lech Mazur (Lean 4 formalization, Aug 2026)",
+      "date": "2026-08",
+      "policy": "BLOCK",
+      "aliases": ["Sendov", "Sendov conjecture"],
+      "patterns": ["\\bsendov\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-lonely-runner-n8-10-2026",
+      "title": "Lonely Runner Conjecture for n <= 10 (specifically n=8, 9, 10)",
+      "status": "SOLVED_2025_2026",
+      "attribution": "Rosenfeld and sieve-based verifications (n=8, 9, 10)",
+      "date": "2026",
+      "policy": "BLOCK",
+      "aliases": ["Lonely Runner n=8", "Lonely Runner n=9", "Lonely Runner n=10", "Lonely Runner 8", "Lonely Runner 9", "Lonely Runner 10"],
+      "patterns": ["\\blonely\\s+runner\\b.*(?:\\bn\\s*=\\s*(?:[3-9]|10)\\b|\\b(?:8|9|10)\\s+runners\\b|\\s(?:8|9|10)$)"],
+      "open_exceptions": ["Lonely Runner n=11", "Lonely Runner n>=11"]
+    },
+    {
+      "id": "dnd-polynomial-hirsch-2026",
+      "title": "Polynomial Hirsch Conjecture",
+      "status": "DISPROVED_2026",
+      "attribution": "OpenAI disproof (Nov 24, 2026)",
+      "date": "2026-11-24",
+      "policy": "BLOCK",
+      "aliases": ["Polynomial Hirsch", "Polynomial Hirsch conjecture"],
+      "patterns": ["\\bpolynomial\\s+hirsch\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-matmul-omega-9-4-2026",
+      "title": "Matrix Multiplication Exponent omega = 9/4 Claim",
+      "status": "AUDIT_ONLY_NO_BLIND_ATTACK",
+      "attribution": "OpenAI unrefereed claim (Nov 24, 2026)",
+      "date": "2026-11-24",
+      "policy": "AUDIT_ONLY_NO_BLIND_ATTACK",
+      "aliases": ["Matrix Multiplication omega=9/4", "omega=9/4", "omega = 2.25"],
+      "patterns": ["\\bomega\\s*=\\s*(?:9/4|2\\.25)\\b", "\\bmatrix\\s+multiplication\\b.*9/4"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-erdos-solved-2025-2026",
+      "title": "Recently Resolved Erdos Problems (#728, #397, #548, #164)",
+      "status": "SOLVED_2025_2026",
+      "attribution": "2025-2026 formal & published resolutions",
+      "date": "2026",
+      "policy": "BLOCK",
+      "aliases": ["Erdos 728", "Erdos #728", "Erdos 397", "Erdos #397", "Erdos 548", "Erdos #548", "Erdos 164", "Erdos #164"],
+      "patterns": ["\\berd[oő]s\\s*(?:problem\\s*)?#?(?:728|397|548|164)\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-mahler-conjecture-2026",
+      "title": "Mahler Conjecture (Symmetric Convex Bodies Volume Product)",
+      "status": "AUDIT_ONLY_NO_BLIND_ATTACK",
+      "attribution": "OpenAI preprints and Lean 4 formalizations under peer review (Sept 2026)",
+      "date": "2026-09",
+      "policy": "AUDIT_ONLY_NO_BLIND_ATTACK",
+      "aliases": ["Mahler", "Mahler Conjecture", "Mahler volume conjecture", "Mahler product conjecture"],
+      "patterns": ["\\bmahler\\b", "\\bmahler(?:['’]s)?\\s+(?:volume\\s+|product\\s+)?conjecture\\b"],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-hadwiger-nelson-5color-2026",
+      "title": "Hadwiger-Nelson 5-Colorability (Ruling Out chi(R^2) = 5)",
+      "status": "CLAIMED_2026",
+      "attribution": "OpenAI claim ruling out 5-colorability of the unit-distance graph of R^2 (Oct 2026)",
+      "date": "2026-10",
+      "policy": "BLOCK",
+      "aliases": [
+        "HN5",
+        "Hadwiger-Nelson 5-colorability",
+        "Hadwiger-Nelson 5 colors",
+        "Hadwiger-Nelson 5-colorable",
+        "Hadwiger-Nelson chi=5",
+        "Hadwiger-Nelson 5",
+        "plane is not 5-colorable"
+      ],
+      "patterns": [
+        "\\bhn5\\b",
+        "\\bplane\\s+is\\s+not\\s+5[-\\s]*colorable\\b",
+        "\\bhadwiger[-\\s]+nelson\\b.*(?:\\b5[-\\s]*color|\\b5\\s+colors?\\b|\\bchi\\s*=\\s*5\\b|\\bfive[-\\s]*color|\\b5$)",
+        "(?:\\b5[-\\s]*color|\\b5\\s+colors?\\b|\\bfive[-\\s]*color).*\\bhadwiger[-\\s]+nelson\\b"
+      ],
+      "open_exceptions": [
+        "Hadwiger-Nelson 6 vs 7",
+        "Hadwiger-Nelson 6-colorable",
+        "Hadwiger-Nelson 7-colorable",
+        "6 vs 7",
+        "6-colorable",
+        "7-colorable"
+      ]
+    }
+  ]
+}

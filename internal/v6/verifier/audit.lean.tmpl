@@ -1,0 +1,223 @@
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+import Lean.Compiler.ExternAttr
+import Lean.Compiler.ImplementedByAttr
+import Challenge
+{{SOLUTION_IMPORTS}}
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let targetReq : String := "{{TARGET_DECL}}"
+  let challengeDeclReq : String := "{{CHALLENGE_DECL}}"
+  let isQualified : Bool := targetReq.contains '.'
+  let some challengeIdx := env.getModuleIdx? `Challenge | do
+    IO.println "V6_REJECT:COMPILE_ERROR:missing_challenge_module"
+    throwError "missing Challenge module"
+  let solModNames : Array Name := #[{{SOLUTION_MODULE_NAMES}}]
+  let mut solIdxs : Array ModuleIdx := #[]
+  for mn in solModNames do
+    match env.getModuleIdx? mn with
+    | some idx => solIdxs := solIdxs.push idx
+    | none =>
+      IO.println s!"V6_REJECT:COMPILE_ERROR:missing_solution_module:{mn}"
+      throwError s!"missing solution module {mn}"
+
+  let matchesExact (n : Name) (s : String) : Bool :=
+    n.toString == s
+  let matchesSuffix (n : Name) (suffix : String) : Bool :=
+    let s := n.toString
+    s == suffix || s.endsWith ("." ++ suffix)
+
+  let extractGoal (n : Name) : Option (List Name × Expr × Bool) :=
+    match env.find? n with
+    | some (.defnInfo d) =>
+      if d.type.isProp then some (d.levelParams, d.value, true) else none
+    | some (.thmInfo t) =>
+      some (t.levelParams, t.type, false)
+    | _ => none
+
+  -- 1. Locate immutable target specification strictly inside Challenge (ZERO implicit TargetProp or <target>_spec fallback).
+  let challengeConsts := env.header.moduleData[challengeIdx.toNat]!.constNames
+  let mut allChallengeGoals : Array (Name × List Name × Expr × Bool) := #[]
+  for n in challengeConsts do
+    if !n.isInternal then
+      if let some g := extractGoal n then
+        allChallengeGoals := allChallengeGoals.push (n, g)
+
+  let mut matchedGoals : Array (Name × List Name × Expr × Bool) := #[]
+  if challengeDeclReq != "" then
+    let chalIsQualified : Bool := challengeDeclReq.contains '.'
+    for item in allChallengeGoals do
+      let n := item.1
+      if matchesExact n challengeDeclReq || (!chalIsQualified && matchesExact n ("Challenge." ++ challengeDeclReq)) then
+        matchedGoals := matchedGoals.push item
+    if matchedGoals.size > 1 then
+      IO.println s!"V6_REJECT:STATEMENT_DRIFT:ambiguous_challenge_target:{challengeDeclReq}"
+      throwError s!"ambiguous explicit challenge declaration {challengeDeclReq} in Challenge"
+    if matchedGoals.size == 0 then
+      IO.println s!"V6_REJECT:STATEMENT_DRIFT:missing_explicit_goal_binding:{challengeDeclReq}"
+      throwError s!"missing explicit challenge declaration {challengeDeclReq} in Challenge"
+  else
+    for item in allChallengeGoals do
+      let n := item.1
+      if matchesExact n targetReq || matchesExact n ("Challenge." ++ targetReq) then
+        matchedGoals := matchedGoals.push item
+    if matchedGoals.size > 1 then
+      IO.println s!"V6_REJECT:STATEMENT_DRIFT:ambiguous_challenge_target:{targetReq}"
+      throwError s!"ambiguous exact target {targetReq} in Challenge"
+    if matchedGoals.size == 0 then
+      IO.println s!"V6_REJECT:STATEMENT_DRIFT:missing_explicit_goal_binding:{targetReq}"
+      throwError s!"missing explicit goal binding {targetReq} (or Challenge.{targetReq}) in Challenge; pass --challenge-decl to bind a differently named specification"
+
+  let (goalName, goalLevelParams, goalExpr, goalIsDef) := matchedGoals[0]!
+
+  -- 2. Locate unique proof theorem strictly inside Solution modules (no silent suffix collisions).
+  let mut exactProofs : Array Name := #[]
+  let mut scopedProofs : Array Name := #[]
+  let mut suffixProofs : Array Name := #[]
+  for idx in solIdxs do
+    for n in env.header.moduleData[idx.toNat]!.constNames do
+      if !n.isInternal then
+        if let some (.thmInfo _) := env.find? n then
+          let s := n.toString
+          if s == targetReq then
+            exactProofs := exactProofs.push n
+          if !isQualified then
+            if matchesSuffix n targetReq then
+              suffixProofs := suffixProofs.push n
+            if s == targetReq || (s.startsWith "Solution." && s.endsWith ("." ++ targetReq)) then
+              scopedProofs := scopedProofs.push n
+
+  let proofName : Name ←
+    if isQualified then
+      if exactProofs.size == 0 then
+        IO.println s!"V6_REJECT:STATEMENT_DRIFT:missing_proof_theorem_in_solution:{targetReq}"
+        throwError s!"missing exact proof theorem {targetReq} in Solution"
+      if exactProofs.size > 1 then
+        IO.println s!"V6_REJECT:STATEMENT_DRIFT:ambiguous_proof_theorem_in_solution:{targetReq}"
+        throwError s!"ambiguous exact proof theorem {targetReq} in Solution"
+      pure exactProofs[0]!
+    else
+      if suffixProofs.size > 1 then
+        IO.println s!"V6_REJECT:STATEMENT_DRIFT:ambiguous_proof_suffix_collision:{targetReq}"
+        throwError s!"ambiguous suffix proof candidates for {targetReq} in Solution"
+      if scopedProofs.size == 0 then
+        if suffixProofs.size > 0 then
+          IO.println s!"V6_REJECT:STATEMENT_DRIFT:proof_namespace_mismatch:{suffixProofs[0]!}"
+          throwError s!"proof theorem {suffixProofs[0]!} does not match requested target binding {targetReq}"
+        IO.println s!"V6_REJECT:STATEMENT_DRIFT:missing_proof_theorem_in_solution:{targetReq}"
+        throwError s!"missing proof theorem {targetReq} in Solution"
+      if scopedProofs.size > 1 then
+        IO.println s!"V6_REJECT:STATEMENT_DRIFT:ambiguous_proof_theorem_in_solution:{targetReq}"
+        throwError s!"ambiguous proof theorem {targetReq} in Solution"
+      pure scopedProofs[0]!
+
+  let some proofModIdx := env.getModuleIdxFor? proofName | do
+    IO.println s!"V6_REJECT:STATEMENT_DRIFT:unknown_proof_origin:{proofName}"
+    throwError "unknown proof origin"
+  if proofModIdx == challengeIdx || !solIdxs.contains proofModIdx then
+    IO.println s!"V6_REJECT:STATEMENT_DRIFT:wrong_declaration_origin:{proofName}"
+    throwError "proof declaration is not owned by Solution"
+  let some (.thmInfo proofInfo) := env.find? proofName | do
+    IO.println s!"V6_REJECT:STATEMENT_DRIFT:declaration_not_theorem:{proofName}"
+    throwError "target declaration is not a theorem"
+
+  -- 3. Exact SafeVerify / Comparator theorem signature check.
+  let directGoalConst := Expr.const goalName (goalLevelParams.map Level.param)
+  let exactMatch :=
+    proofInfo.levelParams == goalLevelParams &&
+    (Expr.equal proofInfo.type goalExpr || (goalIsDef && Expr.equal proofInfo.type directGoalConst))
+  unless exactMatch do
+    IO.println s!"V6_REJECT:STATEMENT_DRIFT:type_or_level_mismatch:{proofName}"
+    throwError "resolved theorem type does not exactly match Challenge target"
+
+  -- 4. Local module + transitive closure audit for axioms, unsafe, partial, extern, implemented_by.
+  let allowedAxioms : Array Name := #[`propext, `Classical.choice, `Quot.sound]
+  let allLocalMods : Array ModuleIdx := #[challengeIdx] ++ solIdxs
+  let mut worklist : Array Name := #[proofName]
+
+  for idx in allLocalMods do
+    for n in env.header.moduleData[idx.toNat]!.constNames do
+      worklist := worklist.push n
+      let ns := n.toString
+      if ns.endsWith "._unsafe_rec" then
+        IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:partial_unsafe_rec:{n}"
+        throwError s!"partial/unsafe recursor forbidden: {n}"
+      match env.find? n with
+      | some (.axiomInfo _) =>
+        IO.println s!"V6_REJECT:UNAPPROVED_AXIOM:local_axiom:{n}"
+        throwError s!"local axiom declared: {n}"
+      | some ci =>
+        if ci.isUnsafe then
+          IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:unsafe:{n}"
+          throwError s!"unsafe declaration forbidden: {n}"
+        if ci.isPartial then
+          IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:partial:{n}"
+          throwError s!"partial declaration forbidden: {n}"
+      | none => pure ()
+      if Lean.isExtern env n then
+        IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:extern:{n}"
+        throwError s!"extern declaration forbidden: {n}"
+      if (Lean.Compiler.getImplementedBy? env n).isSome then
+        IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:implemented_by:{n}"
+        throwError s!"implemented_by declaration forbidden: {n}"
+      let axs ← collectAxioms n
+      for a in axs do
+        if a == ``sorryAx then
+          IO.println s!"V6_REJECT:SORRY_DETECTED:sorryAx_in:{n}"
+          throwError s!"sorryAx detected in {n}"
+        if a == `Lean.ofReduceBool || a == `Lean.trustCompiler then
+          IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:native_decide_axiom:{a}:in:{n}"
+          throwError s!"compiler-trust axiom {a} forbidden in {n}"
+        unless allowedAxioms.contains a do
+          IO.println s!"V6_REJECT:UNAPPROVED_AXIOM:{a}:in:{n}"
+          throwError s!"unapproved transitive axiom {a} in {n}"
+
+  -- 5. Transitive constant-closure audit from Solution declarations (catches partial / partial_fixpoint / unsafe / sorryAx / ofReduceBool).
+  let mut visited : NameSet := {}
+  while !worklist.isEmpty do
+    let cur := worklist.back!
+    worklist := worklist.pop
+    if visited.contains cur then
+      continue
+    visited := visited.insert cur
+    let cs := cur.toString
+    if cur == ``sorryAx then
+      IO.println s!"V6_REJECT:SORRY_DETECTED:transitive_sorryAx:{cur}"
+      throwError "transitive sorryAx detected"
+    if cur == `Lean.ofReduceBool || cur == `Lean.trustCompiler then
+      IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:transitive_compiler_trust:{cur}"
+      throwError s!"transitive compiler-trust constant forbidden: {cur}"
+    if cs.endsWith "._unsafe_rec" || cur == `Lean.Order.fix || cur == `Lean.Order.lfp_monotone then
+      IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:transitive_partial:{cur}"
+      throwError s!"transitive partial/fixpoint construct forbidden: {cur}"
+    if let some ci := env.find? cur then
+      if ci.isUnsafe then
+        IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:transitive_unsafe:{cur}"
+        throwError s!"transitive unsafe declaration forbidden: {cur}"
+      if ci.isPartial then
+        IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:transitive_partial:{cur}"
+        throwError s!"transitive partial declaration forbidden: {cur}"
+      for dep in ci.type.getUsedConstants do
+        if !visited.contains dep then
+          worklist := worklist.push dep
+      if let some val := ci.value? then
+        for dep in val.getUsedConstants do
+          if !visited.contains dep then
+            worklist := worklist.push dep
+
+  let targetAxioms ← collectAxioms proofName
+  for a in targetAxioms do
+    if a == ``sorryAx then
+      IO.println s!"V6_REJECT:SORRY_DETECTED:sorryAx_in_target:{proofName}"
+      throwError "target depends on sorryAx"
+    if a == `Lean.ofReduceBool || a == `Lean.trustCompiler then
+      IO.println s!"V6_REJECT:FORBIDDEN_CONSTRUCT:native_decide_in_target:{a}"
+      throwError "target depends on native_decide compiler axiom"
+    unless allowedAxioms.contains a do
+      IO.println s!"V6_REJECT:UNAPPROVED_AXIOM:{a}:in_target:{proofName}"
+      throwError s!"unapproved axiom {a} in target"
+
+  let axList := String.intercalate "," (targetAxioms.toList.map Name.toString)
+  IO.println s!"V6_AUDIT_OK|proof={proofName}|goal={goalName}|axioms={axList}"
