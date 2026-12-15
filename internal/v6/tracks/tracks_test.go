@@ -37,6 +37,21 @@ func TestDoNotDuplicateGate(t *testing.T) {
 		"Hadwiger—Nelson 5-colorability",
 		"Hadwiger−Nelson 5",
 		"plane is not 5-colorable",
+		"Chvatal",
+		"Chvatal's conjecture",
+		"Chvátal's conjecture",
+		"Chvatal conjecture",
+		"Erdos #36 <= 0.38085489",
+		"Erdos #36 <= 0.3808556355",
+		"Erdos #36 >= 0.38063623",
+		"Erdos 36 Samar 0.38063623",
+		"Frankl 0.38288525",
+		"Frankl <= 0.38288526",
+		"Frankl Costa-Sadhu",
+		"tau_5 <= 43",
+		"tau_6 <= 76",
+		"tau_7 <= 132",
+		"Tomar 4-point kissing",
 	}
 	for _, q := range blockedCases {
 		m, err := reg.CheckDup(q)
@@ -62,6 +77,12 @@ func TestDoNotDuplicateGate(t *testing.T) {
 		"Hadwiger—Nelson 6 vs 7",
 		"Hadwiger-Nelson 6-colorable",
 		"Hadwiger-Nelson 7-colorable",
+		"Erdos #36 < 0.38085489",
+		"Erdos #36 > 0.38063623",
+		"Frankl > 0.38288526",
+		"tau_5 <= 42",
+		"tau_6 <= 75",
+		"tau_7 <= 131",
 	}
 	for _, q := range allowedCases {
 		m, err := reg.CheckDup(q)

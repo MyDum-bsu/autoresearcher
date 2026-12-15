@@ -126,7 +126,7 @@
       "params": {
         "bins": 8
       },
-      "summary": "Sharpen upper and lower bounds for the Erdos minimum overlap constant c in [0.379005, 0.380924].",
+      "summary": "Sharpen upper and lower bounds for the Erdos minimum overlap constant c beyond the Dec-2026 records [0.38063623, 0.38085489].",
       "priority": 1,
       "tags": [
         "erdos",

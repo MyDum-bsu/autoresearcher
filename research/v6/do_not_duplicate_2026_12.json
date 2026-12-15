@@ -1,7 +1,7 @@
 {
   "schema_version": "ar-v6.dnd.v1",
-  "as_of_date": "2026-12-14",
-  "description": "Fail-closed Do-Not-Duplicate registry reflecting the December 14, 2026 frontier mathematical landscape. Blocks solved, claimed, or superseded targets while explicitly whitelisting open extensions.",
+  "as_of_date": "2026-12-15",
+  "description": "Fail-closed Do-Not-Duplicate registry reflecting the December 15, 2026 frontier mathematical landscape. Blocks solved, claimed, or superseded targets while explicitly whitelisting open extensions.",
   "entries": [
     {
       "id": "dnd-rh-alpoge-2026",
@@ -197,6 +197,110 @@
         "6 vs 7",
         "6-colorable",
         "7-colorable"
+      ]
+    },
+    {
+      "id": "dnd-chvatal-conjecture-2026",
+      "title": "Chvatal's Conjecture (1974)",
+      "status": "SOLVED_2026",
+      "attribution": "Fan Chang, Hong Liu & Miao Liu (arXiv:2609.19123, Sep 16, 2026); David Ellis, Yuval Filmus & Ehud Friedgut (arXiv:2609.28404, Sep 23, 2026)",
+      "date": "2026-09",
+      "policy": "BLOCK",
+      "aliases": [
+        "Chvatal",
+        "Chvatal conjecture",
+        "Chvatal's conjecture",
+        "Chvátal",
+        "Chvátal conjecture",
+        "Chvátal's conjecture"
+      ],
+      "patterns": [
+        "\\bchv[aá]tal(?:['’]s)?\\b"
+      ],
+      "open_exceptions": []
+    },
+    {
+      "id": "dnd-erdos36-dec2026-records",
+      "title": "Erdos #36 (Minimum Overlap) Superseded Bounds Through Dec-2026 World Records (upper 0.38085489 / Lean 0.3808556355; lower 0.38063623)",
+      "status": "SUPERSEDED_RECORD_2026",
+      "attribution": "Upper 0.380854891578882760 / Lean 4 0.3808556355 (18,816-step, teorth/optimizationproblems & erdosproblemaday.com, Nov-Dec 2026); Lower 0.38063623 (J. P. Samar, Lean 4, 2026)",
+      "date": "2026-12",
+      "policy": "BLOCK",
+      "aliases": [
+        "Erdos #36 <= 0.38085489",
+        "Erdos #36 <= 0.3808556355",
+        "Erdos #36 >= 0.38063623",
+        "Erdos 36 White 0.379005",
+        "Erdos 36 AlphaEvolve 0.380924",
+        "Erdos 36 TTT-Discover 0.380876",
+        "Erdos 36 Samar 0.38063623"
+      ],
+      "patterns": [
+        "\\berd[oő]s\\s*(?:problem\\s*)?#?36\\b.*(?:0\\.380924|0\\.380927|0\\.380876|0\\.38085489|0\\.3808556355|0\\.379005|0\\.38055470|0\\.380580|0\\.38063623|\\bsamar\\b|\\bwhite\\s+2022\\b)",
+        "\\bminimum\\s+overlap\\b.*(?:0\\.380924|0\\.380876|0\\.38085489|0\\.3808556355|0\\.379005|0\\.38063623)"
+      ],
+      "open_exceptions": [
+        "Erdos #36 < 0.38085489",
+        "Erdos #36 > 0.38063623",
+        "Erdos #36 Minimum Overlap"
+      ]
+    },
+    {
+      "id": "dnd-frankl-union-closed-oct2026-record",
+      "title": "Frankl Union-Closed Conjecture Oct-2026 Record (0.38288525) & Single-Coordinate Mean-Weighted Ceiling (0.38288526)",
+      "status": "SUPERSEDED_RECORD_2026",
+      "attribution": "Simone Costa & Ankan Sadhu (arXiv:2610.02295, Oct 2026: 0.3828852549667978; single-coordinate uniform mean-weighted coupling ceiling 0.3828852599667)",
+      "date": "2026-10",
+      "policy": "BLOCK",
+      "aliases": [
+        "Frankl 0.38288525",
+        "Frankl <= 0.38288526",
+        "Frankl Costa-Sadhu",
+        "Costa-Sadhu 2610.02295",
+        "Frankl 0.382709",
+        "Frankl 0.38234",
+        "Frankl 0.381966"
+      ],
+      "patterns": [
+        "\\b(?:frankl|union[-\\s]+closed)\\b.*(?:0\\.38196|0\\.38234|0\\.38235|0\\.382709|0\\.38288525|(?:<=|≤|ceiling)\\s*0\\.38288526|\\bcosta[-\\s]*sadhu\\b|2610\\.02295)",
+        "\\bcosta[-\\s]+sadhu\\b.*(?:frankl|union[-\\s]+closed|0\\.382885)"
+      ],
+      "open_exceptions": [
+        "Frankl > 0.38288526",
+        "Frankl union-closed"
+      ]
+    },
+    {
+      "id": "dnd-kissing-4pt-sdp-nov2026-records",
+      "title": "Kissing Number 4-Point SDP Nov-2026 Records (tau_5 <= 43, tau_6 <= 76, tau_7 <= 132)",
+      "status": "FORMALLY_SOLVED_LEAN4_2026",
+      "attribution": "Tejasvi Singh Tomar (Nov 2026, exact rational 4-point Lasserre SDP + Lean 4: tau_5 <= 43, tau_6 <= 76, tau_7 <= 132; superseding 3-point bounds 44, 78, 134)",
+      "date": "2026-11",
+      "policy": "BLOCK",
+      "aliases": [
+        "tau_5 <= 43",
+        "tau_6 <= 76",
+        "tau_7 <= 132",
+        "tau_5 <= 44",
+        "tau_6 <= 78",
+        "tau_7 <= 134",
+        "tau_5 <= 46",
+        "tau_6 <= 82",
+        "Tomar 4-point kissing"
+      ],
+      "patterns": [
+        "\\btau_?5\\s*(?:<=|≤)\\s*(?:4[3-9]|[5-9]\\d)\\b",
+        "\\btau_?6\\s*(?:<=|≤)\\s*(?:7[6-9]|[8-9]\\d)\\b",
+        "\\btau_?7\\s*(?:<=|≤)\\s*(?:13[2-9]|1[4-9]\\d)\\b",
+        "\\bkissing\\b.*(?:\\btomar\\b|\\b4[-\\s]*point\\s+sdp\\b.*(?:43|76|132))"
+      ],
+      "open_exceptions": [
+        "tau_5 <= 42",
+        "tau_6 <= 75",
+        "tau_7 <= 131",
+        "Kissing tau_5",
+        "Kissing tau_6",
+        "Kissing tau_7"
       ]
     }
   ]

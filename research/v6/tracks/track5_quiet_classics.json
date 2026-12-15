@@ -19,20 +19,6 @@
       "tags": ["Tuza", "graph-theory", "triangles", "packing-covering"]
     },
     {
-      "id": "t5-chvatal-conjecture-1974",
-      "title": "Chvatal's Conjecture (1974): Star-Maximality in Intersecting Subfamilies of Hereditary Set Families",
-      "title_ru": "Гипотеза Хватала (1974) о максимальных пересекающихся подсемействах в идеалах множеств",
-      "source": "Vasek Chvatal (1974)",
-      "status": "open",
-      "strategy": "lean_proof_search",
-      "evaluator": "lean_proof_search",
-      "claim_class": "exact_reformulation",
-      "summary": "Prove Chvatal's conjecture for new hereditary family classes (compressed/shifted, bounded-rank, small-ground-set exactness, or fractional/LP dual certificates) in Lean 4.",
-      "summary_ru": "Доказательство гипотезы Хватала для новых классов наследственных семейств множеств в Lean 4.",
-      "priority": 1,
-      "tags": ["Chvatal", "extremal-set-theory", "hereditary-families"]
-    },
-    {
       "id": "t5-hadwiger-illumination-1957",
       "title": "Hadwiger Illumination Conjecture (1957): Covering Convex Bodies in R^3 and R^4",
       "title_ru": "Гипотеза Хадвигера об освещении выпуклых тел (1957, d >= 3)",
