@@ -1,0 +1,92 @@
+{
+  "schema_version": "ar-v6.track.v1",
+  "id": "track5",
+  "name": "Track 5: Quiet Old Classics (40-90 Year Open Problems in Combinatorics & Convex Geometry)",
+  "description": "Deep, non-hyped classic open conjectures (1933-1989) verified genuinely open in Dec 2026 with zero AI crowding and clean Lean 4 / LP / Flag-Algebra / SAT pathways.",
+  "problems": [
+    {
+      "id": "t5-tuza-conjecture-1981",
+      "title": "Tuza's Conjecture (1981): Triangle Transversal vs Packing (tau(G) <= 2 nu(G))",
+      "title_ru": "Гипотеза Тузы (1981): покрытие и упаковка треугольников tau(G) <= 2 nu(G)",
+      "source": "Zsolt Tuza (1981)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Prove sharp Tuza bounds (tau <= 2 nu or fractional/structural breakthroughs beyond Haxell's 66/23 and dense/bounded-treewidth/K4-free/planar extensions) via LP/SDP/combinatorial induction in Lean 4.",
+      "summary_ru": "Доказательство точных оценок гипотезы Тузы (структурные классы, дробная двойственность, усиления барьера Хакселл) в Lean 4.",
+      "priority": 1,
+      "tags": ["Tuza", "graph-theory", "triangles", "packing-covering"]
+    },
+    {
+      "id": "t5-chvatal-conjecture-1974",
+      "title": "Chvatal's Conjecture (1974): Star-Maximality in Intersecting Subfamilies of Hereditary Set Families",
+      "title_ru": "Гипотеза Хватала (1974) о максимальных пересекающихся подсемействах в идеалах множеств",
+      "source": "Vasek Chvatal (1974)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Prove Chvatal's conjecture for new hereditary family classes (compressed/shifted, bounded-rank, small-ground-set exactness, or fractional/LP dual certificates) in Lean 4.",
+      "summary_ru": "Доказательство гипотезы Хватала для новых классов наследственных семейств множеств в Lean 4.",
+      "priority": 1,
+      "tags": ["Chvatal", "extremal-set-theory", "hereditary-families"]
+    },
+    {
+      "id": "t5-hadwiger-illumination-1957",
+      "title": "Hadwiger Illumination Conjecture (1957): Covering Convex Bodies in R^3 and R^4",
+      "title_ru": "Гипотеза Хадвигера об освещении выпуклых тел (1957, d >= 3)",
+      "source": "Hugo Hadwiger (1957) / Gohberg-Markus (1960)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Establish explicit polyhedral illumination bounds and exact covering certificates in R^3 (<= 8) and R^4 (<= 16) for broad classes of 3D/4D polytopes and symmetric bodies in Lean 4.",
+      "summary_ru": "Явные полиэдральные сертификаты освещения в R^3 (<= 8) и R^4 (<= 16) для широких классов многогранников в Lean 4.",
+      "priority": 1,
+      "tags": ["Hadwiger-illumination", "convex-geometry", "polytopes"]
+    },
+    {
+      "id": "t5-borsuk-small-dim-1933",
+      "title": "Borsuk's Problem (1933) in Small Dimensions d in [4, 63]",
+      "title_ru": "Проблема Борсука (1933) в малых размерностях d от 4 до 63",
+      "source": "Karol Borsuk (1933) / Bondarenko (2014) / Jenrich-Brouwer (2014: d>=64)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Search for new low-dimensional Borsuk counterexamples below d=64 via two-distance spherical sets and strongly regular graphs, and prove sharp diameter-partition theorems for structured finite sets in Lean 4.",
+      "summary_ru": "Поиск контрпримеров Борсука ниже d=64 через двухдистанционные сферические множества и формальные теоремы разбиения диаметра в Lean 4.",
+      "priority": 2,
+      "tags": ["Borsuk", "discrete-geometry", "two-distance-sets"]
+    },
+    {
+      "id": "t5-rota-basis-conjecture-1989",
+      "title": "Rota's Basis Conjecture (1989): Exact Transversal Bases Beyond Asymptotics",
+      "title_ru": "Гипотеза Роты о базисах (1989): точные трансверсальные базисы",
+      "source": "Gian-Carlo Rota (1989) / Sauermann (2025: asymptotic (1-o(1))n)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Prove exact transversal basis decompositions for structured matroid classes (paving, graphic, repeated-basis, low-rank exactness) in Lean 4.",
+      "summary_ru": "Доказательство точных трансверсальных разложений базисов для структурных классов матроидов в Lean 4.",
+      "priority": 2,
+      "tags": ["Rota-basis", "matroids", "linear-algebra"]
+    },
+    {
+      "id": "t5-moser-worm-1966",
+      "title": "Moser's Worm Problem (1966): Rigorous Interval-Arithmetic Universal Cover Bounds",
+      "title_ru": "Задача о черве Мозера (1966): строгие оценки универсального покрытия",
+      "source": "Leo Moser (1966) / Norwood-Poole / Keller-Mazur (2026)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Certify exact rational area upper/lower bounds for planar universal covers of unit-length arcs in Lean 4 with zero floating-point trust.",
+      "summary_ru": "Строгие рациональные верхние и нижние оценки площади универсальных покрытий единичных дуг в Lean 4.",
+      "priority": 2,
+      "tags": ["Moser-worm", "convex-cover", "variational-geometry"]
+    }
+  ]
+}

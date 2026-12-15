@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spawn one or all three Autoresearcher v6 frontier discovery tracks.
+# Spawn one or all five Autoresearcher v6 frontier discovery tracks.
 # Usage:
 #   ./scripts/run-track-loop.sh track1 [--infinite | --max-waves N] [--dry-run]
 #   ./scripts/run-track-loop.sh all    [--infinite | --max-waves N] [--dry-run]
@@ -46,7 +46,7 @@ run_single_track() {
 
 if [ "$TRACK" = "all" ]; then
   pids=()
-  for tid in track1 track2 track3; do
+  for tid in track1 track2 track3 track4 track5; do
     run_single_track "$tid" "$@" >"$STATE_DIR/${tid}.log" 2>&1 &
     pids+=("$!")
   done

@@ -1,0 +1,78 @@
+{
+  "schema_version": "ar-v6.track.v1",
+  "id": "track4",
+  "name": "Track 4: Classical Optimization (PEP SDP Constants, Metric TSP 4/3, Copositive Cone COP_6, Burer-Monteiro, Circuit Diameter)",
+  "description": "High-impact 30-to-65-year-old classical optimization open problems with low AI crowding and direct SDP/SOS/LP-to-Lean-4 formalization leverage.",
+  "problems": [
+    {
+      "id": "t4-pep-exact-first-order",
+      "title": "Performance Estimation Problem (PEP): Exact Worst-Case Convergence Constants for First-Order Methods",
+      "title_ru": "PEP: Точные неулучшаемые константы сходимости методов первого порядка",
+      "source": "Drori-Teboulle (2014) / Taylor-Hendrickx-Glineur (2017)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Derive and kernel-certify exact analytical worst-case convergence bounds and optimal step-size/momentum schedules (GD, Nesterov AGD, Heavy-Ball, Proximal, Extra-Gradient/OGDA) via rationalized PEP SDP dual Gram certificates in Lean 4.",
+      "summary_ru": "Вывод и формальная сертификация в Lean 4 точных аналитических констант сходимости и оптимальных шагов методов первого порядка через рационализованные двойственные PEP SDP-сертификаты.",
+      "priority": 1,
+      "tags": ["PEP", "SDP", "first-order", "momentum", "OGDA", "SIAM-Optim"]
+    },
+    {
+      "id": "t4-copositive-cop6-extreme-rays",
+      "title": "Extreme Rays of the Copositive Cone COP_5 and COP_6 (Diananda 1962 / Berman-Shaked-Monderer)",
+      "title_ru": "Крайние лучи копозитивного конуса COP_5 и COP_6",
+      "source": "Diananda (1962) / Horn (1962) / Hildebrand (2012)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Certify exact copositivity, non-PSD-plus-nonnegative separation, and explicit extreme-ray structure in COP_5 and COP_6 via rational SOS decompositions in Lean 4.",
+      "summary_ru": "Сертификация копозитивности, строгого отделения от PSD+N и структуры крайних лучей в COP_5 и COP_6 через рациональные SOS-разложения в Lean 4.",
+      "priority": 1,
+      "tags": ["copositive", "COP_6", "SOS", "conic-optimization"]
+    },
+    {
+      "id": "t4-metric-tsp-4-3",
+      "title": "Metric TSP 4/3 Integrality Gap Conjecture (Wolsey 1980 / Held-Karp Relaxation)",
+      "title_ru": "Гипотеза 4/3 для зазора целочисленности Metric TSP (Held-Karp)",
+      "source": "Wolsey (1980) / Shmoys-Williamson (1990) / Bonn (2026: n<=16, half-integral n<=18)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Prove sharp 4/3 integrality gap certificates for structured subtour-polytope classes (cubic, half-integral, sparse-support >= n+7 nonzeros) or push exact extreme-point/dual LP bounds in Lean 4.",
+      "summary_ru": "Доказательство точных оценок 4/3 для структурных классов многогранника Held-Karp (полуцелые, кубические, разреженные >= n+7 ненулевых) в Lean 4.",
+      "priority": 1,
+      "tags": ["TSP", "Held-Karp", "4/3-conjecture", "combinatorial-optimization"]
+    },
+    {
+      "id": "t4-burer-monteiro-rank-threshold",
+      "title": "Burer-Monteiro Nonconvex SDP Rank Threshold Exactness vs Spurious Local Minima",
+      "title_ru": "Точный порог ранга Burer-Monteiro: глобальная оптимальность vs ложные минимумы",
+      "source": "Boumal-Voroninski-Bandeira (2016) / Waldspurger-Waters (2020)",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "policy_class_exactness",
+      "summary": "Construct explicit rational counterexamples with spurious second-order critical points right below the Barvinok-Pataki threshold and prove exact global landscape guarantees in Lean 4.",
+      "summary_ru": "Построение явных рациональных контрпримеров с ложными стационарными точками 2-го порядка у порога Барвинка-Патаки и формальные гарантии глобальности в Lean 4.",
+      "priority": 2,
+      "tags": ["Burer-Monteiro", "SDP", "nonconvex-landscape"]
+    },
+    {
+      "id": "t4-circuit-diameter-polytopes",
+      "title": "Circuit Diameter Conjecture and Post-Hirsch Quasi-Polynomial Polytope Bounds",
+      "title_ru": "Гипотеза о диаметре циклов (Circuit Diameter) и пост-хиршевские оценки многогранников",
+      "source": "Borgwardt-Finhold-Hemmecke (2015) / Post-Nov-2026 Polynomial Hirsch disproof",
+      "status": "open",
+      "strategy": "lean_proof_search",
+      "evaluator": "lean_proof_search",
+      "claim_class": "exact_reformulation",
+      "summary": "Establish exact circuit-diameter bounds or sharp separation witnesses between edge diameter and circuit diameter on 0/1, network, and transportation polytopes in Lean 4.",
+      "summary_ru": "Точные оценки диаметра циклов и явные свидетели разделения рёберного и циклового диаметра на 0/1- и транспортных многогранниках в Lean 4.",
+      "priority": 2,
+      "tags": ["circuit-diameter", "polytopes", "LP", "monotone-Hirsch"]
+    }
+  ]
+}

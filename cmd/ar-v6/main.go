@@ -465,7 +465,7 @@ func cmdPublish(ctx context.Context, args []string) int {
 
 func cmdLoop(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("loop", flag.ContinueOnError)
-	track := fs.String("track", "", "track ID (track1, track2, track3)")
+	track := fs.String("track", "", "track ID (track1..track5)")
 	maxWaves := fs.Int("max-waves", 1, "maximum waves to run")
 	infinite := fs.Bool("infinite", false, "run indefinitely until stop-file or signal")
 	telDB := fs.String("telemetry-db", "", "SQLite telemetry database path")

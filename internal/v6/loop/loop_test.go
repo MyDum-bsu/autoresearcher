@@ -14,7 +14,7 @@ func TestDryRunAllThreeTracksAndStopFile(t *testing.T) {
 	tmp := t.TempDir()
 	db := filepath.Join(tmp, "loop_tel.db")
 
-	for _, tid := range []string{"track1", "track2", "track3"} {
+	for _, tid := range []string{"track1", "track2", "track3", "track4", "track5"} {
 		sum, err := Run(ctx, Options{
 			Track:       tid,
 			MaxWaves:    2,
@@ -43,7 +43,7 @@ func TestDryRunAllThreeTracksAndStopFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("telemetry.Report: %v", err)
 	}
-	if rep.TotalEvents != 6 || rep.ProvedLemmas != 0 || rep.ProvedUnits != 0 || rep.ComparatorPassed != 0 {
+	if rep.TotalEvents != 10 || rep.ProvedLemmas != 0 || rep.ProvedUnits != 0 || rep.ComparatorPassed != 0 {
 		t.Fatalf("dry-run falsely logged proved/comparator_passed units: %+v", rep)
 	}
 

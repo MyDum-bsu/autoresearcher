@@ -69,7 +69,7 @@ type Summary struct {
 // and graceful stop-file pausing.
 func Run(ctx context.Context, opts Options) (Summary, error) {
 	if opts.Track == "" {
-		return Summary{}, errors.New("--track is required (track1, track2, or track3)")
+		return Summary{}, errors.New("--track is required (track1..track5)")
 	}
 	if !opts.Infinite && opts.MaxWaves <= 0 {
 		opts.MaxWaves = 1

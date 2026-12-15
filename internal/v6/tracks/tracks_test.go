@@ -83,10 +83,10 @@ func TestLoadCatalogAllTracksClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadDNDRegistry: %v", err)
 	}
-	if len(cat.Tracks) < 3 {
-		t.Fatalf("expected 3 tracks, got %d", len(cat.Tracks))
+	if len(cat.Tracks) < 5 {
+		t.Fatalf("expected 5 tracks, got %d", len(cat.Tracks))
 	}
-	for _, id := range []string{"track1", "track2", "track3"} {
+	for _, id := range []string{"track1", "track2", "track3", "track4", "track5"} {
 		tp, err := cat.GetTrack(id)
 		if err != nil {
 			t.Fatalf("missing %s: %v", id, err)
