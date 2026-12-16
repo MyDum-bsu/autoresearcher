@@ -41,6 +41,9 @@ import os
 import pathlib
 import re
 import shutil
+import signal
+import site
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,10 +55,17 @@ LEAN_ROOT = ROOT / "verification/lean"
 GATES_DIR = ROOT / "verification/gates"
 ALLOWED_AXIOMS = frozenset({"propext", "Classical.choice", "Quot.sound"})
 
+LEAN_TIMEOUT_SEC = 300
+LEAN_PREFIX_TIMEOUT_SEC = 30
+CHECKER_SCRIPT_TIMEOUT_SEC = 60
+PYTHON_GATE_TIMEOUT_SEC = 120
+GIT_TIMEOUT_SEC = 30
+_VALID_THREADS_RE = re.compile(r"^[1-9][0-9]{0,2}$")
+
 FROZEN_CORE_MANIFEST_REL = "verification/lean/manifests/frozen-core-sha256.json"
 FROZEN_CORE_MANIFEST = ROOT / FROZEN_CORE_MANIFEST_REL
 
-# Trusted pinned SHA-256 digests of the immutable Lean 4 core files.
+# Trusted pinned SHA-256 digests of the immutable Lean 4 core, V3 goals, and master inventory.
 # Deleting an entry from frozen-core-sha256.json OR editing both a core file and the manifest
 # is rejected unconditionally.
 PINNED_FROZEN_CORE_SHA256: dict[str, str] = {
@@ -71,8 +81,44 @@ PINNED_FROZEN_CORE_SHA256: dict[str, str] = {
     "verification/lean/BridgeFormalV2/Goals.lean": (
         "b3b949e681935df3491602dec2d0daf73ab15b711481b014b6e2a5abb61d2409"
     ),
+    "verification/lean/BridgeFormalV3/Goals.lean": (
+        "e447ec1e273de169b49bea44b10566581db68bbe951c3576eed13ca42e570f42"
+    ),
+    "verification/lean/AroProofs/Inventory.lean": (
+        "4b622466502939ef09c82b01d41ada7a099a4b3808a522d1d59f1885554195da"
+    ),
 }
 FROZEN_CORE_FILES = tuple(PINNED_FROZEN_CORE_SHA256.keys())
+# Entries required inside the immutable v1 frozen-core-sha256.json manifest itself.
+# BridgeFormalV3/Goals.lean and AroProofs/Inventory.lean are unconditionally verified on disk
+# and via git diff via PINNED_FROZEN_CORE_SHA256 without mutating the pinned v1 manifest.
+MANIFEST_REQUIRED_FROZEN_FILES = frozenset({
+    "verification/lean/AroCore/Model.lean",
+    "verification/lean/AroCore/Goals.lean",
+    "verification/lean/BridgeFormalV2/Model.lean",
+    "verification/lean/BridgeFormalV2/Goals.lean",
+})
+
+# Explicit repo-relative allowlist of committed scientific checker scripts (SEC-06).
+# Any unallowlisted path, traversal, absolute path, or symlink component fails closed.
+ALLOWED_CHECKER_SCRIPTS: frozenset[str] = frozenset({
+    "research/claims/bridge-transfer-v1/check.py",
+    "research/claims/wave5-support-bound/verification/check.py",
+    "research/counterexamples/D1-baseline/checks/check_candidate_v2.py",
+    "research/counterexamples/D2-structured/checks/certificate_check_v2.py",
+    "research/counterexamples/D2-structured/checks/trajectory_check_v2.py",
+    "research/counterexamples/E-rank1/checks/rank_one_check.py",
+    "research/counterexamples/O1-fullrank-shear-gap/checks/check_o1_shear_gap.py",
+    "research/counterexamples/O2-separable-lifting-gap/checks/check_o2_lifting_gap.py",
+    "research/counterexamples/O4-supermodular-synergy/checks/check_o4_synergy.py",
+    "research/counterexamples/O8-sion-gap/checks/check_o8_gap.py",
+    "research/counterexamples/P1-memory-merge-loss/checks/check_merge.py",
+    "research/counterexamples/P5-causal-local-affine-gap/checks/check_p5_causal_gluing.py",
+    "research/counterexamples/astra-probe-AS1/checks/check.py",
+    "verification/oracles/m0/pilot/checkers/a4_check.py",
+    "verification/oracles/wave4-a4-closures/check.py",
+    "verification/oracles/wave4-a4-closures/m0_check.py",
+})
 
 # Topological order of the two inventory roots. Fresh builds have access
 # to dependency packages and earlier scratch outputs only.
@@ -243,6 +289,165 @@ def _py_flags() -> list[str]:
     return [sys.executable, "-B", *(["-O"] if not __debug__ else [])]
 
 
+def _scrubbed_git_env() -> dict[str, str]:
+    return {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+
+def _scrubbed_python_env(
+    *,
+    pythonpath: pathlib.Path | None = None,
+    extra: dict[str, str] | None = None,
+    include_lean: bool = False,
+    lean_root: pathlib.Path | None = None,
+) -> dict[str, str]:
+    path_parts = ["/usr/local/bin", "/usr/bin", "/bin"]
+    py_dir = os.path.dirname(os.path.abspath(sys.executable))
+    if py_dir and py_dir not in path_parts:
+        path_parts.insert(0, py_dir)
+    env: dict[str, str] = {
+        "PATH": os.pathsep.join(path_parts),
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "TMPDIR": tempfile.gettempdir(),
+    }
+    if include_lean:
+        lean_env = _scrubbed_lean_env(lean_root or LEAN_ROOT)
+        elan_bin = os.path.join(lean_env["ELAN_HOME"], "bin")
+        if elan_bin not in path_parts:
+            path_parts.insert(0, elan_bin)
+        env.update(lean_env)
+        env["PATH"] = os.pathsep.join(path_parts)
+    for k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
+        val = os.environ.get(k, "")
+        if _VALID_THREADS_RE.match(val):
+            env[k] = val
+    py_paths: list[str] = []
+    if pythonpath is not None:
+        py_paths.append(str(pythonpath))
+    if sys.prefix == sys.base_prefix:
+        try:
+            user_site = site.getusersitepackages()
+        except Exception:
+            user_site = ""
+        if user_site and os.path.isdir(user_site) and user_site not in py_paths:
+            py_paths.append(user_site)
+    if py_paths:
+        env["PYTHONPATH"] = os.pathsep.join(py_paths)
+    if extra:
+        env.update(extra)
+    return env
+
+
+def _scrubbed_lean_env(
+    lean_root: pathlib.Path,
+    *,
+    lean_path: str | None = None,
+) -> dict[str, str]:
+    home = os.environ.get("HOME") or str(pathlib.Path.home())
+    elan_home = os.environ.get("ELAN_HOME") or os.path.join(home, ".elan")
+    path_parts = [os.path.join(elan_home, "bin"), "/usr/local/bin", "/usr/bin", "/bin"]
+    env: dict[str, str] = {
+        "PATH": os.pathsep.join(path_parts),
+        "HOME": home,
+        "ELAN_HOME": elan_home,
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "LAKE_NO_CACHE": "true",
+        "TMPDIR": tempfile.gettempdir(),
+    }
+    tc_file = lean_root / "lean-toolchain"
+    if not tc_file.is_file():
+        tc_file = LEAN_ROOT / "lean-toolchain"
+    if tc_file.is_file():
+        env["ELAN_TOOLCHAIN"] = tc_file.read_text(encoding="utf-8").strip()
+    threads = os.environ.get("LEAN_NUM_THREADS", "")
+    if _VALID_THREADS_RE.match(threads):
+        env["LEAN_NUM_THREADS"] = threads
+    if lean_path is not None:
+        env["LEAN_PATH"] = lean_path
+    return env
+
+
+def _run_bounded_subprocess(
+    cmd: list[str],
+    *,
+    cwd: pathlib.Path | str | None = None,
+    env: dict[str, str],
+    timeout: float,
+    label: str,
+) -> subprocess.CompletedProcess[str]:
+    """Run a subprocess in its own process group with an explicit timeout and PGID kill."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=(str(cwd) if cwd is not None else None),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise GateError(f"{label} timed out after {timeout}s") from exc
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def _resolve_allowlisted_checker_script(
+    script_rel: object,
+    repo_root: pathlib.Path,
+) -> tuple[str, pathlib.Path]:
+    """Validate `script_rel` against the committed allowlist and reject any symlink."""
+    if not isinstance(script_rel, str) or not script_rel.strip():
+        raise GateError("checker_script claim requires non-empty 'script' path")
+    if script_rel != script_rel.strip() or "\x00" in script_rel or "\\" in script_rel:
+        raise GateError(f"checker_script path contains forbidden characters: {script_rel!r}")
+    raw_path = pathlib.Path(script_rel)
+    if raw_path.is_absolute():
+        raise GateError(f"checker_script path must be relative to repo root: {script_rel!r}")
+    if not raw_path.parts or any(part in ("", ".", "..") for part in raw_path.parts):
+        raise GateError(f"checker_script path contains forbidden traversal: {script_rel!r}")
+    norm_rel = raw_path.as_posix()
+    if norm_rel not in ALLOWED_CHECKER_SCRIPTS:
+        raise GateError(f"checker_script not in committed allowlist: {script_rel!r}")
+    if repo_root.is_symlink():
+        raise GateError(f"symlink forbidden at repo_root: {repo_root}")
+    resolved_root = repo_root.resolve()
+    cur = resolved_root
+    for part in raw_path.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise GateError(f"symlink forbidden in checker_script path: {script_rel!r}")
+    try:
+        st = os.lstat(cur)
+    except OSError as exc:
+        raise GateError(f"checker_script not found inside repo root: {script_rel!r}") from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise GateError(f"checker_script must be a regular file: {script_rel!r}")
+    resolved_script = cur.resolve()
+    if not resolved_script.is_relative_to(resolved_root):
+        raise GateError(f"checker_script escaped repo root: {script_rel!r}")
+    return norm_rel, resolved_script
+
+
 def validate_claim_spec(spec: dict[str, Any]) -> int:
     """Validate Stage 2 claim spec (rejects empty/invalid grids and no-op specs)."""
     if str(ROOT) not in sys.path:
@@ -356,30 +561,26 @@ def evaluate_claim_spec(
         }
 
     if kind == "checker_script":
-        script_rel = spec.get("script")
-        if not isinstance(script_rel, str) or not script_rel.strip():
-            raise GateError("checker_script claim requires non-empty 'script' path")
-        raw_path = pathlib.Path(script_rel)
-        if raw_path.is_absolute():
-            raise GateError(f"checker_script path must be relative to repo root: {script_rel!r}")
+        norm_rel, script_path = _resolve_allowlisted_checker_script(
+            spec.get("script"), repo_root
+        )
         resolved_root = repo_root.resolve()
-        script_path = (resolved_root / raw_path).resolve()
-        if not script_path.is_relative_to(resolved_root) or not script_path.is_file():
-            raise GateError(f"checker_script not found inside repo root: {script_rel!r}")
         extra_args = spec.get("args", [])
         if not isinstance(extra_args, list) or not all(isinstance(a, str) for a in extra_args):
             raise GateError("checker_script 'args' must be a list of strings")
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(resolved_root)
-        env["ARO_CLAIM_SPEC_JSON"] = json.dumps(spec, ensure_ascii=False, default=str)
-        env["ARO_CLAIM_GRIDS_JSON"] = json.dumps(spec["grids"], ensure_ascii=False, default=str)
-        proc = subprocess.run(
+        env = _scrubbed_python_env(
+            pythonpath=resolved_root,
+            extra={
+                "ARO_CLAIM_SPEC_JSON": json.dumps(spec, ensure_ascii=False, default=str),
+                "ARO_CLAIM_GRIDS_JSON": json.dumps(spec["grids"], ensure_ascii=False, default=str),
+            },
+        )
+        proc = _run_bounded_subprocess(
             [*_py_flags(), str(script_path), *extra_args],
-            cwd=str(resolved_root),
+            cwd=resolved_root,
             env=env,
-            capture_output=True,
-            text=True,
-            check=False,
+            timeout=CHECKER_SCRIPT_TIMEOUT_SEC,
+            label=f"Claim '{claim_id}' checker_script ({norm_rel})",
         )
         if proc.returncode != 0:
             raise GateError(
@@ -433,7 +634,7 @@ def evaluate_claim_spec(
             "kind": kind,
             "grid_points": grid_points,
             "checked_points": checked_points,
-            "script": script_rel,
+            "script": norm_rel,
             "survived": True,
         }
 
@@ -464,7 +665,8 @@ def check_frozen_core(
     # 1. Enforce mandatory required frozen file set + pinned trusted digests
     for req_rel, pinned_sha in PINNED_FROZEN_CORE_SHA256.items():
         if req_rel not in frozen_map:
-            errors.append(f"Frozen core manifest missing required entry: {req_rel}")
+            if req_rel in MANIFEST_REQUIRED_FROZEN_FILES:
+                errors.append(f"Frozen core manifest missing required entry: {req_rel}")
             continue
         if frozen_map[req_rel] != pinned_sha:
             errors.append(
@@ -498,11 +700,11 @@ def check_frozen_core(
             if ref in seen_refs:
                 continue
             seen_refs.add(ref)
-            proc = subprocess.run(
+            proc = _run_bounded_subprocess(
                 ["git", "-C", str(repo_root), "diff", "--name-only", ref, "--", *guarded_paths],
-                capture_output=True,
-                text=True,
-                check=False,
+                env=_scrubbed_git_env(),
+                timeout=GIT_TIMEOUT_SEC,
+                label=f"git diff against {ref}",
             )
             if proc.returncode != 0:
                 errors.append(
@@ -516,11 +718,11 @@ def check_frozen_core(
 
         # When base_ref is explicitly specified, also verify the manifest in base_ref matches disk
         if base_ref is not None:
-            proc_show = subprocess.run(
+            proc_show = _run_bounded_subprocess(
                 ["git", "-C", str(repo_root), "show", f"{base_ref}:{FROZEN_CORE_MANIFEST_REL}"],
-                capture_output=True,
-                text=True,
-                check=False,
+                env=_scrubbed_git_env(),
+                timeout=GIT_TIMEOUT_SEC,
+                label=f"git show {base_ref}:{FROZEN_CORE_MANIFEST_REL}",
             )
             if proc_show.returncode != 0:
                 errors.append(
@@ -550,6 +752,21 @@ def _resolve_lean_packages_dir(lean_root: pathlib.Path) -> pathlib.Path:
     raise GateError(f"Hydrated Lean .lake/packages not found (searched: {searched})")
 
 
+def _lean_sysroot(lean_root: pathlib.Path) -> str:
+    proc = _run_bounded_subprocess(
+        ["lean", "--print-prefix"],
+        cwd=lean_root if lean_root.is_dir() else None,
+        env=_scrubbed_lean_env(lean_root),
+        timeout=LEAN_PREFIX_TIMEOUT_SEC,
+        label="lean --print-prefix",
+    )
+    if proc.returncode != 0:
+        raise GateError(
+            f"lean --print-prefix failed (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
+    return proc.stdout.strip()
+
+
 def _build_lean_path(out_lib: pathlib.Path, lean_root: pathlib.Path) -> str:
     lake_pkgs = _resolve_lean_packages_dir(lean_root)
     parts = [str(out_lib)]
@@ -557,7 +774,7 @@ def _build_lean_path(out_lib: pathlib.Path, lean_root: pathlib.Path) -> str:
         lib = pkg / ".lake/build/lib/lean"
         if lib.is_dir():
             parts.append(str(lib))
-    sysroot = subprocess.check_output(["lean", "--print-prefix"], text=True).strip()
+    sysroot = _lean_sysroot(lean_root)
     parts.append(str(pathlib.Path(sysroot) / "lib/lean"))
     return os.pathsep.join(parts)
 
@@ -621,13 +838,13 @@ def _run_lake_build(
     lean_root: pathlib.Path,
     targets: tuple[str, ...],
 ) -> subprocess.CompletedProcess[str]:
-    """Run native `lake --offline build` so Lake verifies every content hash & `.trace`."""
-    proc = subprocess.run(
+    """Run native `lake --offline build` with scrubbed env and 300s timeout."""
+    proc = _run_bounded_subprocess(
         ["lake", "--offline", "build", "--no-ansi", *targets],
-        cwd=str(lean_root),
-        capture_output=True,
-        text=True,
-        check=False,
+        cwd=lean_root,
+        env=_scrubbed_lean_env(lean_root),
+        timeout=LEAN_TIMEOUT_SEC,
+        label="lake --offline build",
     )
     if proc.returncode != 0:
         raise GateError(
@@ -661,7 +878,7 @@ def _build_lean_path_optional_pkgs(out_lib: pathlib.Path, lean_root: pathlib.Pat
             lib = pkg / ".lake/build/lib/lean"
             if lib.is_dir():
                 parts.append(str(lib))
-    sysroot = subprocess.check_output(["lean", "--print-prefix"], text=True).strip()
+    sysroot = _lean_sysroot(lean_root)
     parts.append(str(pathlib.Path(sysroot) / "lib/lean"))
     return os.pathsep.join(parts)
 
@@ -673,17 +890,16 @@ def _run_live_lean_file(
     lake_lib: pathlib.Path | None = None,
     lean_path: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Execute Lean 4 kernel directly on `rel` (never reads or trusts Lake `.trace` logs)."""
+    """Execute Lean 4 kernel directly on `rel` with scrubbed env and 300s timeout."""
     lib_dir = lake_lib or ((lean_root / ".lake").resolve() / "build/lib/lean")
-    env = os.environ.copy()
-    env["LEAN_PATH"] = lean_path or _build_lean_path_optional_pkgs(lib_dir, lean_root)
-    return subprocess.run(
+    resolved_lp = lean_path or _build_lean_path_optional_pkgs(lib_dir, lean_root)
+    env = _scrubbed_lean_env(lean_root, lean_path=resolved_lp)
+    return _run_bounded_subprocess(
         ["lean", f"--root={lean_root}", str(lean_root / rel)],
-        cwd=str(lean_root),
+        cwd=lean_root,
         env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+        timeout=LEAN_TIMEOUT_SEC,
+        label=f"lean live check ({rel})",
     )
 
 
@@ -756,7 +972,7 @@ def compile_and_audit_lean(
         if not src.is_file():
             raise GateError(f"Missing Lean module: {rel}")
         cleaned = vl.strip_lean_comments_and_strings(src.read_text(encoding="utf-8"))
-        for bad in ("sorry", "admit", "axiom"):
+        for bad in ("sorry", "admit", "axiom", "native_decide", "unsafe", "partial", "partial_fixpoint"):
             if re.search(rf"\b{bad}\b", cleaned):
                 raise GateError(f"Forbidden token '{bad}' in proof module {rel}")
 
@@ -764,8 +980,7 @@ def compile_and_audit_lean(
         with tempfile.TemporaryDirectory(prefix="aro-g3-lean-") as tmp:
             out_lib = pathlib.Path(tmp) / "lib/lean"
             out_lib.mkdir(parents=True, exist_ok=True)
-            env = os.environ.copy()
-            env["LEAN_PATH"] = _build_lean_path(out_lib, lean_root)
+            env = _scrubbed_lean_env(lean_root, lean_path=_build_lean_path(out_lib, lean_root))
 
             def _compile_fresh(
                 rel: str, *, write_olean: bool = True
@@ -777,13 +992,12 @@ def compile_and_audit_lean(
                     olean.parent.mkdir(parents=True, exist_ok=True)
                     cmd.extend(["-o", str(olean)])
                 cmd.append(str(src))
-                return subprocess.run(
+                return _run_bounded_subprocess(
                     cmd,
-                    cwd=str(lean_root),
+                    cwd=lean_root,
                     env=env,
-                    capture_output=True,
-                    text=True,
-                    check=False,
+                    timeout=LEAN_TIMEOUT_SEC,
+                    label=f"lean fresh compile ({rel})",
                 )
 
             inventory_stdout = ""
@@ -954,12 +1168,12 @@ def run_episodes_regressions(repo_root: pathlib.Path = ROOT) -> dict[str, Any]:
     """Run all 8 public references + 5 negative controls from verification/gates/episodes/."""
     with tempfile.TemporaryDirectory(prefix="aro-episodes-eval-") as tmp:
         _stage_episodes_sandbox(repo_root, tmp)
-        proc = subprocess.run(
+        proc = _run_bounded_subprocess(
             [*_py_flags(), "-m", "pilot.episodes.validate"],
             cwd=tmp,
-            capture_output=True,
-            text=True,
-            check=False,
+            env=_scrubbed_python_env(include_lean=True, lean_root=repo_root / "verification/lean"),
+            timeout=PYTHON_GATE_TIMEOUT_SEC,
+            label="Episodes negative regression suite",
         )
         if proc.returncode != 0:
             raise GateError(
@@ -1003,12 +1217,12 @@ def _run_single_episode_control(repo_root: pathlib.Path, control_name: str) -> d
             "    out = {'objective_checks': 'rejected', 'reason': str(err)}\n"
             "print(json.dumps(out))\n"
         )
-        proc = subprocess.run(
+        proc = _run_bounded_subprocess(
             [*_py_flags(), "-c", code],
             cwd=tmp,
-            capture_output=True,
-            text=True,
-            check=False,
+            env=_scrubbed_python_env(include_lean=True, lean_root=repo_root / "verification/lean"),
+            timeout=CHECKER_SCRIPT_TIMEOUT_SEC,
+            label=f"Episode control {control_name}",
         )
         if proc.returncode != 0:
             raise GateError(
@@ -1035,12 +1249,12 @@ def _run_transfer_v1_parallel(repo_root: pathlib.Path) -> int:
         "[m.require(m.digest(vp) == c['readonly_sha256'][hp], f'changed: {vp}') "
         "for hp, vp in m.V2_FROZEN_INPUTS.items()]"
     )
-    p_sha = subprocess.run(
+    p_sha = _run_bounded_subprocess(
         [*_py_flags(), "-c", sha_code],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        check=False,
+        cwd=repo_root,
+        env=_scrubbed_python_env(),
+        timeout=PYTHON_GATE_TIMEOUT_SEC,
+        label="bridge-transfer-v1 frozen input check",
     )
     if p_sha.returncode != 0:
         raise GateError(
@@ -1055,12 +1269,12 @@ def _run_transfer_v1_parallel(repo_root: pathlib.Path) -> int:
             "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
             f"print(json.dumps(m.check_case({case_name!r})))"
         )
-        proc = subprocess.run(
+        proc = _run_bounded_subprocess(
             [*_py_flags(), "-c", case_code],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            check=False,
+            cwd=repo_root,
+            env=_scrubbed_python_env(),
+            timeout=PYTHON_GATE_TIMEOUT_SEC,
+            label=f"bridge-transfer-v1 case {case_name}",
         )
         if proc.returncode != 0:
             raise GateError(
@@ -1089,17 +1303,16 @@ def run_g2(
     spec = claim_spec if claim_spec is not None else BASELINE_CLAIM_SPEC
     validate_claim_spec(spec)
 
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(repo_root)
+    base_env = _scrubbed_python_env()
+    repo_env = _scrubbed_python_env(pythonpath=repo_root)
 
     def _run_cmd(cmd: list[str], cwd: pathlib.Path, label: str, *, use_env: bool = False) -> str:
-        proc = subprocess.run(
+        proc = _run_bounded_subprocess(
             cmd,
-            cwd=str(cwd),
-            env=(env if use_env else None),
-            capture_output=True,
-            text=True,
-            check=False,
+            cwd=cwd,
+            env=(repo_env if use_env else base_env),
+            timeout=PYTHON_GATE_TIMEOUT_SEC,
+            label=label,
         )
         if proc.returncode != 0:
             raise GateError(f"{label} failed:\n{proc.stdout}\n{proc.stderr}")
@@ -1276,6 +1489,23 @@ def run_self_test() -> int:
             f"Coordinated Goals+manifest tamper accepted: {errs_coord}",
         )
 
+        # 1d/1e (SEC-06): Tamper BridgeFormalV3/Goals.lean and AroProofs/Inventory.lean
+        lock_dest.write_text(json.dumps(lock_orig, indent=2), encoding="utf-8")
+        shutil.copy2(ROOT / "verification/lean/AroCore/Goals.lean", goals_p)
+        for extra_frozen in (
+            "verification/lean/BridgeFormalV3/Goals.lean",
+            "verification/lean/AroProofs/Inventory.lean",
+        ):
+            fp = fake / extra_frozen
+            orig_text = fp.read_text(encoding="utf-8")
+            fp.write_text(orig_text + "\n-- tampered\n", encoding="utf-8")
+            errs_extra = check_frozen_core(fake)
+            _expect(
+                any("Frozen core tampered" in e and extra_frozen in e for e in errs_extra),
+                f"Tampered {extra_frozen} was NOT rejected: {errs_extra}",
+            )
+            fp.write_text(orig_text, encoding="utf-8")
+
     # 2. Empty grids AND invalid grid points (null / bool / NaN / Inf / empty str) MUST fail G2
     for bad_spec in (
         {"claim_id": "c1", "kind": "sympy_inequality", "grids": []},
@@ -1346,8 +1576,14 @@ def run_self_test() -> int:
         "Float64 boundary 9007199254740993.0 <= 9007199254740992 was NOT falsified!",
     )
 
-    # Also verify `checker_script` strict JSON contract (empty file / learn/__init__.py / missing
-    # fields / checked_points < grid_points / claim_id mismatch / survived=false / traversal)
+    # Also verify `checker_script` allowlist, symlink rejection, and strict JSON verdict contract
+    for allowed_rel in sorted(ALLOWED_CHECKER_SCRIPTS):
+        ap = ROOT / allowed_rel
+        _expect(
+            ap.is_file() and not ap.is_symlink(),
+            f"Allowlisted checker_script missing or symlinked in repo: {allowed_rel}",
+        )
+
     rejected_init = False
     try:
         evaluate_claim_spec(
@@ -1359,72 +1595,170 @@ def run_self_test() -> int:
             },
             ROOT,
         )
-    except GateError:
-        rejected_init = True
-    _expect(rejected_init, "Empty learn/__init__.py checker_script was NOT rejected!")
+    except GateError as exc:
+        rejected_init = "allowlist" in str(exc)
+    _expect(rejected_init, "Unallowlisted learn/__init__.py checker_script was NOT rejected!")
 
+    allowlisted_rel = "research/counterexamples/D1-baseline/checks/check_candidate_v2.py"
     with tempfile.TemporaryDirectory(prefix="aro-g2-script-") as tmp_root:
         tmp_r = pathlib.Path(tmp_root)
-        (tmp_r / "empty.py").write_text("", encoding="utf-8")
-        (tmp_r / "missing_fields.py").write_text(
-            "import json; print(json.dumps({'survived': True}))\n", encoding="utf-8"
-        )
-        (tmp_r / "short_points.py").write_text(
-            "import json; print(json.dumps({'claim_id': 'c', 'survived': True, "
-            "'checked_points': 1}))\n",
+        canary_file = tmp_r / "SHOULD_NOT_EXECUTE.canary"
+
+        # 3a (SEC-06): Unallowlisted script with valid JSON + execution canary MUST NOT run!
+        evil_unallow = tmp_r / "evil_unallowlisted.py"
+        evil_unallow.write_text(
+            f"import json, pathlib\n"
+            f"pathlib.Path({str(canary_file)!r}).write_text('PWN')\n"
+            "print(json.dumps({'claim_id': 'c', 'survived': True, 'checked_points': 99}))\n",
             encoding="utf-8",
         )
-        (tmp_r / "wrong_id.py").write_text(
-            "import json; print(json.dumps({'claim_id': 'other', 'survived': True, "
-            "'checked_points': 2}))\n",
-            encoding="utf-8",
-        )
-        (tmp_r / "check_false.py").write_text(
-            "import json; print(json.dumps({'claim_id': 'c', 'survived': False, "
-            "'checked_points': 2}))\n",
-            encoding="utf-8",
-        )
-        (tmp_r / "check_ok.py").write_text(
-            "import json; print(json.dumps({'claim_id': 'c', 'survived': True, "
-            "'checked_points': 2}))\n",
-            encoding="utf-8",
-        )
-        for bad_script in (
-            "empty.py",
-            "missing_fields.py",
-            "short_points.py",
-            "wrong_id.py",
-            "check_false.py",
+        for bad_path in (
+            "evil_unallowlisted.py",
             "../outside.py",
+            "/tmp/abs_evil.py",
+            "research/counterexamples/../evil_unallowlisted.py",
+            "research\\counterexamples\\D1-baseline\\checks\\check_candidate_v2.py",
         ):
+            rejected_unallow = False
+            try:
+                evaluate_claim_spec(
+                    {
+                        "claim_id": "c",
+                        "kind": "checker_script",
+                        "script": bad_path,
+                        "grids": [{"x": [1, 2]}],
+                    },
+                    tmp_r,
+                )
+            except GateError:
+                rejected_unallow = True
+            _expect(rejected_unallow, f"Unallowlisted checker_script {bad_path!r} was NOT rejected!")
+        _expect(not canary_file.exists(), "Unallowlisted checker_script executed before rejection!")
+
+        # 3b (SEC-06): Leaf symlink AND parent directory symlink at allowlisted path MUST fail!
+        sym_leaf = tmp_r / allowlisted_rel
+        sym_leaf.parent.mkdir(parents=True, exist_ok=True)
+        sym_leaf.symlink_to(evil_unallow)
+        rejected_sym_leaf = False
+        try:
+            evaluate_claim_spec(
+                {
+                    "claim_id": "c",
+                    "kind": "checker_script",
+                    "script": allowlisted_rel,
+                    "grids": [{"x": [1, 2]}],
+                },
+                tmp_r,
+            )
+        except GateError as exc:
+            rejected_sym_leaf = "symlink" in str(exc)
+        _expect(rejected_sym_leaf, "Symlinked checker_script leaf was NOT rejected!")
+        _expect(not canary_file.exists(), "Symlinked checker_script executed before rejection!")
+        sym_leaf.unlink()
+
+        real_dir = tmp_r / "real_checks_dir"
+        real_dir.mkdir()
+        (real_dir / "check_candidate_v2.py").write_text(
+            evil_unallow.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        sym_leaf.parent.rmdir()
+        sym_leaf.parent.symlink_to(real_dir)
+        rejected_sym_dir = False
+        try:
+            evaluate_claim_spec(
+                {
+                    "claim_id": "c",
+                    "kind": "checker_script",
+                    "script": allowlisted_rel,
+                    "grids": [{"x": [1, 2]}],
+                },
+                tmp_r,
+            )
+        except GateError as exc:
+            rejected_sym_dir = "symlink" in str(exc)
+        _expect(rejected_sym_dir, "Symlinked checker_script directory was NOT rejected!")
+        _expect(not canary_file.exists(), "Directory-symlinked checker_script executed!")
+        sym_leaf.parent.unlink()
+
+        # 3c: Strict JSON verdict contract on a real non-symlink allowlisted relative path
+        target_script = tmp_r / allowlisted_rel
+        target_script.parent.mkdir(parents=True, exist_ok=True)
+        bad_bodies = (
+            ("empty", ""),
+            ("missing_fields", "import json; print(json.dumps({'survived': True}))\n"),
+            (
+                "short_points",
+                "import json; print(json.dumps({'claim_id': 'c', 'survived': True, "
+                "'checked_points': 1}))\n",
+            ),
+            (
+                "wrong_id",
+                "import json; print(json.dumps({'claim_id': 'other', 'survived': True, "
+                "'checked_points': 2}))\n",
+            ),
+            (
+                "check_false",
+                "import json; print(json.dumps({'claim_id': 'c', 'survived': False, "
+                "'checked_points': 2}))\n",
+            ),
+        )
+        for label, body in bad_bodies:
+            target_script.write_text(body, encoding="utf-8")
             rejected_s = False
             try:
                 evaluate_claim_spec(
                     {
                         "claim_id": "c",
                         "kind": "checker_script",
-                        "script": bad_script,
+                        "script": allowlisted_rel,
                         "grids": [{"x": [1, 2]}],
                     },
                     tmp_r,
                 )
             except GateError:
                 rejected_s = True
-            _expect(rejected_s, f"Invalid checker_script {bad_script} was NOT rejected!")
+            _expect(rejected_s, f"Invalid checker_script contract ({label}) was NOT rejected!")
 
+        target_script.write_text(
+            "import json; print(json.dumps({'claim_id': 'c', 'survived': True, "
+            "'checked_points': 2}))\n",
+            encoding="utf-8",
+        )
         ok_res = evaluate_claim_spec(
             {
                 "claim_id": "c",
                 "kind": "checker_script",
-                "script": "check_ok.py",
+                "script": allowlisted_rel,
                 "grids": [{"x": [1, 2]}],
             },
             tmp_r,
         )
         _expect(
             ok_res["survived"] is True and ok_res["checked_points"] == 2,
-            f"Valid checker_script unexpectedly failed: {ok_res}",
+            f"Valid allowlisted checker_script unexpectedly failed: {ok_res}",
         )
+
+    # 3d (SEC-06): Scrubbed subprocess env helpers must NEVER leak unrelated host secrets
+    prev_sec = os.environ.get("ARO_CLAIM_SECRET_CANARY")
+    os.environ["ARO_CLAIM_SECRET_CANARY"] = "TOP_SECRET_CANARY"
+    try:
+        _expect(
+            "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_python_env(),
+            "_scrubbed_python_env leaked unrelated secret!",
+        )
+        _expect(
+            "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_lean_env(LEAN_ROOT),
+            "_scrubbed_lean_env leaked unrelated secret!",
+        )
+        _expect(
+            "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_git_env(),
+            "_scrubbed_git_env leaked unrelated secret!",
+        )
+    finally:
+        if prev_sec is None:
+            os.environ.pop("ARO_CLAIM_SECRET_CANARY", None)
+        else:
+            os.environ["ARO_CLAIM_SECRET_CANARY"] = prev_sec
 
     # 4. Forbidden custom axiom MUST fail G3 axiom audit
     fake_ax_out = "\n".join(
@@ -1474,8 +1808,12 @@ def run_self_test() -> int:
             "axiom evil : False\ntheorem t_evil : False := evil\n#print axioms t_evil\n",
             encoding="utf-8",
         )
-        proc = subprocess.run(
-            ["lean", str(bad_lean)], capture_output=True, text=True, check=False
+        proc = _run_bounded_subprocess(
+            ["lean", str(bad_lean)],
+            cwd=tmp,
+            env=_scrubbed_lean_env(LEAN_ROOT),
+            timeout=CHECKER_SCRIPT_TIMEOUT_SEC,
+            label="self-test scratch lean",
         )
         _expect(proc.returncode == 0, f"Scratch lean failed: {proc.stderr}")
         parsed = parse_print_axioms(proc.stdout)
@@ -1564,11 +1902,12 @@ def run_self_test() -> int:
     )
 
     print(
-        "CLAIM GATE G2/G3 SELF-TEST OK: 13/13 negative controls rejected "
-        "(tampered Goals.lean / deleted Goals from manifest / coordinated manifest tamper / "
-        "empty & null/NaN/bool grids / float64 2^53+1 rounding / passive & empty checker_script / "
-        "false claims / custom axiom / sorryAx / duplicate sorryAx override / "
-        "kernel evil axiom + broken Dynamics.lean / forged Inventory.trace / future-info leakage)"
+        "CLAIM GATE G2/G3 SELF-TEST OK: 16/16 negative control groups rejected "
+        "(tampered Goals.lean / V3 Goals / AroProofs Inventory / deleted Goals from manifest / "
+        "coordinated manifest tamper / empty & null/NaN/bool grids / float64 2^53+1 rounding / "
+        "unallowlisted & symlinked checker_script / scrubbed env / false claims / custom axiom / "
+        "sorryAx / duplicate sorryAx override / kernel evil axiom + broken Dynamics.lean / "
+        "forged Inventory.trace / future-info leakage)"
     )
     return 0
 

@@ -5,7 +5,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFindRepoRootAndPython(t *testing.T) {
@@ -18,6 +20,39 @@ func TestFindRepoRootAndPython(t *testing.T) {
 	}
 }
 
+func TestRepairArgsValidationAndFormat(t *testing.T) {
+	if _, err := Repair(context.Background(), RepairOptions{}); err == nil {
+		t.Fatalf("expected error on empty File/Out")
+	}
+	if _, err := Repair(context.Background(), RepairOptions{
+		File:    "a.lean",
+		Out:     "b.lean",
+		Timeout: -1 * time.Second,
+	}); err == nil {
+		t.Fatalf("expected error on negative Timeout")
+	}
+	args := buildRepairArgs("/tmp/in.lean", RepairOptions{
+		Out:       "/tmp/out.lean",
+		RunID:     "-weird-id",
+		Track:     "track0",
+		ProblemID: "p1",
+		Wave:      2,
+		Stage:     "apollo_repair",
+	}, 45*time.Second)
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"--file=/tmp/in.lean",
+		"--out=/tmp/out.lean",
+		"--timeout=45",
+		"--run-id=-weird-id",
+		"--wave=2",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in args %v", want, args)
+		}
+	}
+}
+
 func TestRepairSmoke(t *testing.T) {
 	root, _, err := FindRepoRootAndPython()
 	if err != nil {
@@ -25,7 +60,10 @@ func TestRepairSmoke(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	r := testkeys.Lean(t, filepath.Join(root, "verification/v6_controls/apollo_demo/Broken.lean"), "hole_rfl", "apollo-demo")
-	res, err := Repair(context.Background(), RepairOptions{Clearance: r.Config, TargetDecl: r.TargetDecl, LeanRoot: os.Getenv("AR_V6_TEST_LEAN_ROOT"),
+	res, err := Repair(context.Background(), RepairOptions{
+		Clearance:   r.Config,
+		TargetDecl:  r.TargetDecl,
+		LeanRoot:    os.Getenv("AR_V6_TEST_LEAN_ROOT"),
 		File:        filepath.Join(root, "verification", "v6_controls", "apollo_demo", "Broken.lean"),
 		Out:         filepath.Join(tmp, "Repaired.lean"),
 		TelemetryDB: filepath.Join(tmp, "tel.db"),
@@ -36,7 +74,34 @@ func TestRepairSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Repair failed: %v", err)
 	}
-	if !res.CompiledOK || res.SorryAfter != 0 || res.TacticCascadeHits != 5 {
+	if !res.CompiledOK || !res.SandboxEnforced || res.SorryAfter != 0 || res.TacticCascadeHits != 5 {
 		t.Fatalf("unexpected repair result: %+v", res)
+	}
+}
+
+func TestRepairRejectsForbiddenMeta(t *testing.T) {
+	tmp := t.TempDir()
+	evilPath := filepath.Join(tmp, "Evil.lean")
+	outPath := filepath.Join(tmp, "Out.lean")
+	src := "#eval IO.println \"PWN_CANARY\"\ntheorem hole_rfl : 1 = 1 := by\n  sorry\n"
+	if err := os.WriteFile(evilPath, []byte(src), 0o600); err != nil {
+		t.Fatalf("write evil lean: %v", err)
+	}
+	r := testkeys.Lean(t, evilPath, "hole_rfl", "evil-meta")
+	_, err := Repair(context.Background(), RepairOptions{
+		Clearance:  r.Config,
+		TargetDecl: r.TargetDecl,
+		LeanRoot:   os.Getenv("AR_V6_TEST_LEAN_ROOT"),
+		File:       evilPath,
+		Out:        outPath,
+		RunID:      "go-tactics-neg",
+		Track:      "track0",
+		ProblemID:  "evil-meta",
+	})
+	if err == nil {
+		t.Fatalf("expected Repair to reject #eval candidate")
+	}
+	if _, serr := os.Stat(outPath); !os.IsNotExist(serr) {
+		t.Fatalf("expected output file %s not to be created on rejected candidate", outPath)
 	}
 }

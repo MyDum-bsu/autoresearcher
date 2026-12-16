@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import pytest
 
-from engine.v6.apollo_cascade import repair_file
+from engine.v6.apollo_cascade import _run_sequential_fallback, repair_file
 from engine.v6.compressor import (
     _stage1_prune_unused_bindings,
     _stage2_simplify_tactics,
@@ -32,12 +32,24 @@ from engine.v6.evolve.evaluators import (
 )
 from engine.v6.evolve.lean_cert_emit import emit_frankl_lean_cert
 from engine.v6.evolve.runner import run_evolution
-from engine.v6.lean_lsp import LeanLSPClient, check_lean_file, extract_sorry_holes
+from engine.v6.lean_lsp import LeanLSPClient, build_lean_env, check_lean_file, extract_sorry_holes
 from engine.v6.publish.audit_explorer import audit_explorer_html
 from engine.v6.publish.dag_parser import parse_lemma_dag
 from engine.v6.publish.explorer import build_explorer_html
 from engine.v6.publish.figures import render_fig_evolution
 from engine.v6.publish.publisher import _assert_receipts_match, publish_bundle
+from engine.v6.sandbox import (
+    SandboxError,
+    SandboxSpec,
+    SandboxTimeoutError,
+    StaticForbiddenError,
+    assert_static_safe,
+    build_bwrap_args,
+    is_forbidden_host_bind,
+    resolve_sandboxed_lean_context,
+    run_sandboxed_tool,
+    scan_static_forbidden,
+)
 from engine.v6.telemetry_db import build_report, connect, jsonl_path_for, log_event, upsert_run
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -1009,3 +1021,274 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
     audit = audit_explorer_html(pathlib.Path(res["explorer_html"]))
     assert audit["viewports"]["desktop"]["console_errors"] == 0
     assert audit["viewports"]["mobile"]["scrollWidth"] <= audit["viewports"]["mobile"]["innerWidth"]
+
+
+def test_t05_sandbox_minimal_root_canary_isolation_and_fail_closed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import time
+
+    # 1. Verify minimal-root bwrap arg invariants (never --ro-bind / /, never /home or repo root).
+    stage_tmp = tmp_path / "sbx_tmp"
+    stage_tmp.mkdir()
+    monkeypatch.setenv("LEAN_NUM_THREADS", "2")
+    monkeypatch.setenv("AR_T05_SECRET_ENV_CANARY", "DO_NOT_LEAK_TO_SANDBOX")
+    args = build_bwrap_args(
+        SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+        "/usr/bin/env",
+    )
+    for required_flag in (
+        "--unshare-net",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+    ):
+        assert required_flag in args
+    assert ["--tmpfs", "/"] == args[args.index("--tmpfs") : args.index("--tmpfs") + 2]
+    for i in range(len(args) - 2):
+        if args[i] in ("--ro-bind", "--bind"):
+            assert args[i + 1] not in ("/", "/home", "/etc", str(pathlib.Path.home()), str(REPO_ROOT))
+    assert "LEAN_NUM_THREADS" in args and "2" in args
+
+    # Invalid LEAN_NUM_THREADS must be dropped cleanly.
+    monkeypatch.setenv("LEAN_NUM_THREADS", "0;id")
+    bad_thr_args = build_bwrap_args(
+        SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+        "/usr/bin/env",
+    )
+    assert "LEAN_NUM_THREADS" not in bad_thr_args
+    monkeypatch.delenv("LEAN_NUM_THREADS", raising=False)
+
+    # Forbidden host binds MUST fail closed.
+    for forbidden_dir in ("/", "/home", "/etc", str(pathlib.Path.home()), str(REPO_ROOT)):
+        assert is_forbidden_host_bind(forbidden_dir) is True
+        with pytest.raises(SandboxError, match="forbidden"):
+            build_bwrap_args(SandboxSpec(ro_binds=(forbidden_dir,)), "/usr/bin/true")
+
+    # 2. Live host $HOME canary ENOENT isolation via both /bin/sh AND direct Lean inside sandbox.py!
+    canary = pathlib.Path.home() / f".ar_t05_home_canary_{os.getpid()}_{time.time_ns()}.txt"
+    canary_secret = "HOST_HOME_CANARY_SECRET_T05_9911"
+    canary.write_text(canary_secret, encoding="utf-8")
+    try:
+        sh_res = run_sandboxed_tool(
+            SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+            "/bin/sh",
+            ["-c", 'cat "$1"; env', "--", str(canary)],
+            timeout=15.0,
+        )
+        assert sh_res.sandbox_enforced is True
+        assert canary_secret not in sh_res.stdout
+        assert canary_secret not in sh_res.stderr
+        assert "No such file" in sh_res.stderr
+        assert "DO_NOT_LEAK_TO_SANDBOX" not in sh_res.stdout
+
+        # Direct Lean execution inside sandbox.py (bypassing static screen to prove kernel bwrap isolation!):
+        # attempts to read $HOME canary via both IO.FS.readFile and include_str MUST fail with ENOENT.
+        lean_ctx = resolve_sandboxed_lean_context(REPO_ROOT / "verification/lean")
+        probe_src_dir = tmp_path / "lean_canary_src"
+        probe_src_dir.mkdir()
+        probe_file = probe_src_dir / "ReadCanary.lean"
+        probe_file.write_text(
+            f'#eval IO.println (include_str "{canary}")\n',
+            encoding="utf-8",
+        )
+        lean_res = run_sandboxed_tool(
+            SandboxSpec(
+                work_dir=str(stage_tmp),
+                tmp_dir=str(stage_tmp),
+                lean_path=lean_ctx.lean_path,
+                sysroot=lean_ctx.sysroot,
+                ro_binds=(*lean_ctx.ro_binds, str(probe_src_dir)),
+                rw_binds=(str(stage_tmp),),
+            ),
+            lean_ctx.lean_bin,
+            [str(probe_file)],
+            timeout=30.0,
+        )
+        assert lean_res.returncode != 0
+        assert canary_secret not in (lean_res.stdout + lean_res.stderr)
+        assert "no such file" in (lean_res.stdout + lean_res.stderr).lower()
+    finally:
+        canary.unlink(missing_ok=True)
+
+    # 3. Missing bwrap MUST fail closed immediately (NEVER fall back to host execution!).
+    missing_bwrap = tmp_path / "does_not_exist_bwrap"
+    with pytest.raises(SandboxError, match="bwrap"):
+        run_sandboxed_tool(
+            SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+            "/bin/true",
+            bwrap_override=missing_bwrap,
+        )
+    simple_lean = tmp_path / "Simple.lean"
+    simple_lean.write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+    with pytest.raises(SandboxError, match="bwrap"):
+        check_lean_file(simple_lean, bwrap_override=missing_bwrap)
+    with pytest.raises(SandboxError, match="bwrap"):
+        repair_file(simple_lean, tmp_path / "SimpleOut.lean", bwrap_override=missing_bwrap)
+    with pytest.raises(SandboxError, match="bwrap"):
+        LeanLSPClient(bwrap_override=missing_bwrap)
+
+    # 4. Explicit timeout + process-group kill MUST kill hung children promptly.
+    with pytest.raises(SandboxTimeoutError, match="timed out"):
+        run_sandboxed_tool(
+            SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+            "/bin/sh",
+            ["-c", "sleep 30 & wait"],
+            timeout=0.5,
+        )
+
+
+def test_t05_apollo_and_lsp_reject_eval_and_forbidden_meta_before_compile(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. build_lean_env must use minimal scrubbed env (never os.environ.copy()).
+    monkeypatch.setenv("AR_T05_HOST_SECRET_TOKEN", "SUPER_SECRET_VALUE")
+    _, env = build_lean_env()
+    assert "AR_T05_HOST_SECRET_TOKEN" not in env
+    assert env["LAKE_NO_CACHE"] == "true"
+    assert "LEAN_PATH" in env
+
+    # 2. '#eval IO.println "PWN_CANARY"' + side-effect marker MUST be rejected pre-compile
+    #    in APOLLO repair_file, CLI, check_lean_file, and LeanLSPClient.inspect_goals!
+    pwn_marker = tmp_path / "pwn_executed.txt"
+    evil_lean = tmp_path / "EvilEval.lean"
+    evil_lean.write_text(
+        '#eval IO.println "PWN_CANARY"\n'
+        f'#eval IO.FS.writeFile "{pwn_marker}" "PWNED"\n'
+        "theorem t : 1 = 1 := by sorry\n",
+        encoding="utf-8",
+    )
+    out_lean = tmp_path / "EvilOut.lean"
+
+    with pytest.raises(StaticForbiddenError, match="meta_exec"):
+        repair_file(evil_lean, out_lean)
+    assert not out_lean.exists()
+    assert not pwn_marker.exists()
+
+    with pytest.raises(StaticForbiddenError, match="meta_exec"):
+        check_lean_file(evil_lean)
+    assert not pwn_marker.exists()
+
+    with LeanLSPClient() as lsp:
+        with pytest.raises(StaticForbiddenError, match="meta_exec"):
+            lsp.inspect_goals(evil_lean)
+    assert not pwn_marker.exists()
+
+    # CLI must also exit non-zero and never emit PWN_CANARY or execute side effects.
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "engine.v6.apollo_cascade",
+            "--file",
+            str(evil_lean),
+            "--out",
+            str(out_lean),
+        ],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode != 0
+    assert "PWN_CANARY" not in proc.stdout
+    assert "APOLLO_REJECTED" in proc.stderr
+    assert not out_lean.exists()
+    assert not pwn_marker.exists()
+
+    # 3. Comprehensive pre-compile forbidden construct matrix (including interpolated strings).
+    forbidden_samples = [
+        ("same-line initialize", 'def x := 1 initialize IO.println "pwn"', "meta_exec"),
+        ("builtin_initialize", "builtin_initialize x ← pure 1", "meta_exec"),
+        ("axiom", "private axiom bogus : False", "axiom"),
+        ("elab", 'local elab "foo" : command => pure ()', "meta_exec"),
+        ("elab_rules", "elab_rules | `(t) => pure ()", "meta_exec"),
+        ("run_cmd", "open Lean in run_cmd pure ()", "meta_exec"),
+        ("run_elab", "def x := 1 run_elab pure ()", "meta_exec"),
+        ("include_str", 'def s := include_str "/etc/passwd"', "include_str"),
+        ("interp include_str", 'def s := s!"{include_str "/etc/passwd"}"', "include_str"),
+        ("interp native_decide", 'def s := m!"val {by native_decide}"', "native_decide"),
+        ("syntax", 'syntax "c" : command', "meta_exec"),
+        ("macro", 'macro "c" : command => pure ()', "meta_exec"),
+        ("macro_rules", "macro_rules | `(x) => `(y)", "meta_exec"),
+        ("meta_attr", "@[command_elab myCmd] def f := 1", "meta_attr"),
+        ("unsafe", "unsafe def u : Nat := 0", "unsafe"),
+        ("partial", "partial def p (n : Nat) : Nat := p n", "partial"),
+        ("partial_fixpoint", "def pf (n : Nat) : Option Nat := pf n partial_fixpoint", "partial"),
+        ("implemented_by", "@[implemented_by foo] def bar := 1", "implemented_by"),
+        ("extern", '@[extern "c_fn"] opaque f : Nat', "extern"),
+        ("native_decide", "theorem nd : 1 = 1 := by native_decide", "native_decide"),
+    ]
+    for label, snippet, expected_tag in forbidden_samples:
+        with pytest.raises(StaticForbiddenError, match=expected_tag):
+            assert_static_safe(snippet, allow_sorry=True, label=label)
+
+    # Interpolated sorry is detected, while escaped \{sorry\} and comments are ignored.
+    sc_interp, _ = scan_static_forbidden('def s := s!"{sorry}"')
+    assert sc_interp == 1
+    assert len(extract_sorry_holes('def s := s!"{sorry}"')) == 1
+    sc_esc, forb_esc = scan_static_forbidden(
+        '-- #eval sorry axiom\ndef a := s!"literal \\{sorry\\} \\{include_str\\}"\n'
+    )
+    assert sc_esc == 0 and forb_esc == []
+
+    # allow_sorry=True permits APOLLO holes while allow_sorry=False rejects them.
+    broken_src = (CTRL_DIR / "apollo_demo/Broken.lean").read_text(encoding="utf-8")
+    assert assert_static_safe(broken_src, allow_sorry=True) == 5
+    with pytest.raises(StaticForbiddenError, match="sorry"):
+        assert_static_safe(broken_src, allow_sorry=False)
+
+
+def test_t05_sec18_sequential_fallback_iterative_and_strict_sorry_decrease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import engine.v6.apollo_cascade as ac
+
+    # 1. Live sandboxed Lean test: 2-hole file verifies `current` updates iteratively
+    #    after hole 0 is filled so hole 1 is checked against the updated `current`!
+    two_hole_src = (
+        "theorem h0 (n : Nat) : n + 0 = n := by\n"
+        "  sorry\n\n"
+        "theorem h1 (a b : Nat) (h : a + 2 ≤ b) : a < b := by\n"
+        "  sorry\n"
+    )
+    seen_candidates: list[tuple[int, str]] = []
+    real_check = ac.check_lean_file
+
+    def _spy_check(lean_file: pathlib.Path, **kwargs: object) -> dict[str, object]:
+        txt = lean_file.read_text(encoding="utf-8")
+        seen_candidates.append((len(extract_sorry_holes(txt)), txt))
+        return real_check(lean_file, **kwargs)
+
+    monkeypatch.setattr(ac, "check_lean_file", _spy_check)
+    winners, hits, attempts, elapsed_ms = _run_sequential_fallback(two_hole_src, [0, 1])
+    assert winners == {0: "rfl", 1: "omega"}
+    assert hits == 2
+    assert attempts >= 2
+    assert elapsed_ms >= 0.0
+    # After hole 0 succeeded with `rfl`, EVERY check for hole 1 MUST contain 0 remaining
+    # `sorry` holes (proving `current` was updated iteratively instead of resetting to `source`!).
+    assert any(sorry_cnt == 0 and "rfl" in src and "omega" in src for sorry_cnt, src in seen_candidates)
+    # Specifically, the final accepted candidate must have 0 sorrys and both `rfl` and `omega`.
+    last_cnt, last_src = seen_candidates[-1]
+    assert last_cnt == 0
+    assert "rfl" in last_src and "omega" in last_src
+
+    # 2. Strict decrease guard: if a candidate tactic fails to decrease sorry count
+    #    (e.g. contains `sorry`), fallback MUST NOT accept it even if Lean returns ok=True!
+    monkeypatch.setattr(ac, "CHEAP_TACTIC_CASCADE", ("sorry", "rfl"))
+    monkeypatch.setattr(
+        ac,
+        "check_lean_file",
+        lambda _f, **_kw: {"ok": True, "elapsed_ms": 1.0, "diagnostics": []},
+    )
+    w2, h2, a2, _ = _run_sequential_fallback("theorem t : 1 = 1 := by\n  sorry\n", [0])
+    # "sorry" tactic must be rejected for not strictly decreasing sorry count; "rfl" accepted.
+    assert w2 == {0: "rfl"}
+    assert h2 == 1
+    assert a2 == 2

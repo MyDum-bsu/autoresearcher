@@ -9,6 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	defaultRepairTimeout      = 5 * time.Minute
+	defaultApolloProbeTimeout = 120 * time.Second
 )
 
 // RepairOptions configures an APOLLO cheap-first tactic repair cascade run.
@@ -25,6 +32,7 @@ type RepairOptions struct {
 	ProblemID                  string
 	Wave                       int
 	Stage                      string
+	Timeout                    time.Duration
 }
 
 // RepairResult captures the JSON output of engine.v6.apollo_cascade.
@@ -41,6 +49,7 @@ type RepairResult struct {
 	RepairRounds          int               `json:"repair_rounds"`
 	ReplLatencyMS         float64           `json:"repl_latency_ms"`
 	CompiledOK            bool              `json:"compiled_ok"`
+	SandboxEnforced       bool              `json:"sandbox_enforced"`
 	Replacements          map[string]string `json:"replacements"`
 	LOCBefore             int               `json:"loc_before"`
 	LOCAfter              int               `json:"loc_after"`
@@ -104,13 +113,83 @@ func FindRepoRootAndPython() (repoRoot, pyBin string, err error) {
 	return repoRoot, "python3", nil
 }
 
-// Repair invokes the APOLLO cheap-first tactic cascade and returns structured telemetry.
+func boundedRepairContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc, time.Duration) {
+	if timeout > 0 {
+		c, cancel := context.WithTimeout(ctx, timeout)
+		return c, cancel, timeout
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		rem := time.Until(deadline)
+		if rem > 0 {
+			return ctx, func() {}, rem
+		}
+	}
+	c, cancel := context.WithTimeout(ctx, defaultRepairTimeout)
+	return c, cancel, defaultRepairTimeout
+}
+
+func buildRepairArgs(path string, opts RepairOptions, probeTimeout time.Duration) []string {
+	stepSec := defaultApolloProbeTimeout.Seconds()
+	if probeTimeout > 0 && probeTimeout.Seconds() < stepSec {
+		stepSec = probeTimeout.Seconds()
+	}
+	if stepSec < 1 {
+		stepSec = 1
+	}
+	args := []string{
+		"-B", "-m", "engine.v6.apollo_cascade",
+		"--file=" + path,
+		"--out=" + opts.Out,
+		"--timeout=" + strconv.FormatFloat(stepSec, 'f', 0, 64),
+	}
+	if opts.LeanRoot != "" {
+		args = append(args, "--lean-root="+opts.LeanRoot)
+	}
+	if opts.TelemetryDB != "" {
+		args = append(args, "--telemetry-db="+opts.TelemetryDB)
+	}
+	if opts.RunID != "" {
+		args = append(args, "--run-id="+opts.RunID)
+	}
+	if opts.Track != "" {
+		args = append(args, "--track="+opts.Track)
+	}
+	if opts.ProblemID != "" {
+		args = append(args, "--problem-id="+opts.ProblemID)
+	}
+	if opts.Wave > 0 {
+		args = append(args, "--wave="+strconv.Itoa(opts.Wave))
+	}
+	if opts.Stage != "" {
+		args = append(args, "--stage="+opts.Stage)
+	}
+	return args
+}
+
+// Repair invokes the sandboxed APOLLO cheap-first tactic cascade and returns structured telemetry.
 func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
+	if strings.TrimSpace(opts.File) == "" || strings.TrimSpace(opts.Out) == "" {
+		return RepairResult{}, fmt.Errorf("apollo_cascade requires non-empty File and Out paths")
+	}
+	if opts.Timeout < 0 {
+		return RepairResult{}, fmt.Errorf("apollo_cascade timeout must be non-negative")
+	}
 	repoRoot, pyBin, err := FindRepoRootAndPython()
 	if err != nil {
 		return RepairResult{}, err
 	}
-	a, err := novelty.RequireClearance(ctx, novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: opts.ProblemID, Kind: novelty.Lean, Path: opts.File, Snapshot: opts.Snapshot, TargetDecl: opts.TargetDecl})
+	runCtx, cancel, effTimeout := boundedRepairContext(ctx, opts.Timeout)
+	defer cancel()
+
+	a, err := novelty.RequireClearance(runCtx, novelty.Request{
+		Config:     opts.Clearance,
+		Track:      opts.Track,
+		ProblemID:  opts.ProblemID,
+		Kind:       novelty.Lean,
+		Path:       opts.File,
+		Snapshot:   opts.Snapshot,
+		TargetDecl: opts.TargetDecl,
+	})
 	if err != nil {
 		return RepairResult{}, err
 	}
@@ -121,39 +200,25 @@ func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 	if opts.MaterializeDir == "" {
 		defer os.RemoveAll(filepath.Dir(path))
 	}
-	args := []string{"-B", "-m", "engine.v6.apollo_cascade", "--file", path, "--out", opts.Out}
-	if opts.LeanRoot != "" {
-		args = append(args, "--lean-root", opts.LeanRoot)
-	}
-	if opts.TelemetryDB != "" {
-		args = append(args, "--telemetry-db", opts.TelemetryDB)
-	}
-	if opts.RunID != "" {
-		args = append(args, "--run-id", opts.RunID)
-	}
-	if opts.Track != "" {
-		args = append(args, "--track", opts.Track)
-	}
-	if opts.ProblemID != "" {
-		args = append(args, "--problem-id", opts.ProblemID)
-	}
-	if opts.Wave > 0 {
-		args = append(args, "--wave", strconv.Itoa(opts.Wave))
-	}
-	if opts.Stage != "" {
-		args = append(args, "--stage", opts.Stage)
-	}
+	args := buildRepairArgs(path, opts, effTimeout)
 
-	stdout, runErr := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, nil)
+	stdout, runErr := novelty.RunCommand(runCtx, repoRoot, pyBin, args, nil, nil)
 	var res RepairResult
 	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err != nil {
 		return RepairResult{}, fmt.Errorf("apollo_cascade invalid output (exit=%v)", runErr)
+	}
+	if runErr == nil && !res.SandboxEnforced {
+		return res, fmt.Errorf("apollo_cascade did not confirm bwrap sandbox enforcement")
 	}
 	return res, runErr
 }
 
 // Compress invokes grh-lean 3-stage proof compression with Pillar 1 zero-drift re-verification.
 func Compress(ctx context.Context, opts CompressOptions) (CompressResult, error) {
+	if strings.TrimSpace(opts.Challenge) == "" || strings.TrimSpace(opts.Solution) == "" ||
+		strings.TrimSpace(opts.Target) == "" || strings.TrimSpace(opts.Out) == "" {
+		return CompressResult{}, fmt.Errorf("compressor requires non-empty Challenge, Solution, Target, and Out")
+	}
 	repoRoot, pyBin, err := FindRepoRootAndPython()
 	if err != nil {
 		return CompressResult{}, err
@@ -163,25 +228,25 @@ func Compress(ctx context.Context, opts CompressOptions) (CompressResult, error)
 	}
 	args := []string{
 		"-B", "-m", "engine.v6.compressor",
-		"--challenge", opts.Challenge,
-		"--solution", opts.Solution,
-		"--target", opts.Target,
-		"--out", opts.Out,
+		"--challenge=" + opts.Challenge,
+		"--solution=" + opts.Solution,
+		"--target=" + opts.Target,
+		"--out=" + opts.Out,
 	}
 	if opts.VerifierBin != "" {
-		args = append(args, "--verifier-bin", opts.VerifierBin)
+		args = append(args, "--verifier-bin="+opts.VerifierBin)
 	}
 	if opts.TelemetryDB != "" {
-		args = append(args, "--telemetry-db", opts.TelemetryDB)
+		args = append(args, "--telemetry-db="+opts.TelemetryDB)
 	}
 	if opts.RunID != "" {
-		args = append(args, "--run-id", opts.RunID)
+		args = append(args, "--run-id="+opts.RunID)
 	}
 	if opts.Track != "" {
-		args = append(args, "--track", opts.Track)
+		args = append(args, "--track="+opts.Track)
 	}
 	if opts.ProblemID != "" {
-		args = append(args, "--problem-id", opts.ProblemID)
+		args = append(args, "--problem-id="+opts.ProblemID)
 	}
 
 	stdout, runErr := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, opts.Clearance.VerifyArgs(opts.Track, opts.ProblemID))

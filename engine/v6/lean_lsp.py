@@ -1,7 +1,9 @@
-"""Deterministic Lean 4 environment, LSP JSON-RPC client, and sorry-hole inspector.
+"""Deterministic Lean 4 environment, sandboxed LSP JSON-RPC client, and sorry-hole inspector.
 
-Preserves the pre-cached verification/lean/.lake/packages Mathlib 4 tree (NEVER runs lake update)
-and communicates with `lean --server` via standard LSP Content-Length JSON-RPC 2.0 framing.
+Preserves the pre-cached verification/lean/.lake/packages Mathlib 4 tree (NEVER runs lake update),
+executes all candidate Lean checks and `lean --server` sessions inside the minimal-root `bwrap`
+sandbox (`engine/v6/sandbox.py`) with a scrubbed environment (ZERO `os.environ.copy()`), and
+screens candidate Lean source for forbidden meta/axiom/unsafe constructs before invoking Lean.
 """
 
 from __future__ import annotations
@@ -10,14 +12,29 @@ import json
 import os
 import pathlib
 import re
-import shutil
+import select
 import subprocess
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-DEFAULT_LEAN_ROOT = REPO_ROOT / "verification/lean"
+from engine.v6.path_guard import reject_symlink_chain
+from engine.v6.sandbox import (
+    DEFAULT_LEAN_ROOT,
+    REPO_ROOT,
+    SandboxSpec,
+    SandboxTimeoutError,
+    assert_static_safe,
+    build_scrubbed_lean_env,
+    resolve_lean_toolchain,
+    resolve_sandboxed_lean_context,
+    run_sandboxed_tool,
+    start_sandboxed_popen,
+    strip_lean_comments_and_strings,
+    terminate_process_group,
+)
 
 
 @dataclass
@@ -45,104 +62,33 @@ def find_lean_root(hint: pathlib.Path | None = None) -> pathlib.Path:
 
 
 def resolve_lean_bin(lean_root: pathlib.Path) -> str:
-    elan_home = pathlib.Path(os.environ.get("ELAN_HOME") or (pathlib.Path.home() / ".elan"))
-    tc_file = lean_root / "lean-toolchain"
-    if tc_file.is_file():
-        tc = tc_file.read_text(encoding="utf-8").strip()
-        dir_name = tc.replace("/", "--").replace(":", "---")
-        cand = elan_home / "toolchains" / dir_name / "bin" / "lean"
-        if cand.is_file():
-            return str(cand)
-    shim = elan_home / "bin" / "lean"
-    if shim.is_file():
-        return str(shim)
-    found = shutil.which("lean")
-    if found:
-        return found
-    raise FileNotFoundError("lean executable not found")
+    lean_bin, _ = resolve_lean_toolchain(lean_root)
+    return lean_bin
 
 
 def build_lean_env(
     lean_root: pathlib.Path | None = None,
     extra_lib_dirs: list[pathlib.Path] | None = None,
+    *,
+    bwrap_override: str | pathlib.Path | None = None,
 ) -> tuple[str, dict[str, str]]:
+    """Resolve the sandboxed Lean binary and return a minimal scrubbed environment dict."""
     root = find_lean_root(lean_root)
-    lean_bin = resolve_lean_bin(root)
-    parts: list[str] = []
-    if extra_lib_dirs:
-        parts.extend(str(p.resolve()) for p in extra_lib_dirs)
-    local_lib = root / ".lake/build/lib/lean"
-    if local_lib.is_dir():
-        parts.append(str(local_lib))
-    pkgs_dir = (root / ".lake/packages").resolve()
-    if pkgs_dir.is_dir():
-        for pkg in sorted(pkgs_dir.iterdir()):
-            lib = pkg / ".lake/build/lib/lean"
-            if lib.is_dir():
-                parts.append(str(lib))
-    sysroot = subprocess.check_output([lean_bin, "--print-prefix"], text=True).strip()
-    parts.append(str(pathlib.Path(sysroot) / "lib/lean"))
-
-    env = os.environ.copy()
-    env["LEAN_PATH"] = os.pathsep.join(parts)
-    env["LAKE_NO_CACHE"] = "true"
-    return lean_bin, env
+    ctx = resolve_sandboxed_lean_context(
+        root,
+        extra_lib_dirs=extra_lib_dirs,
+        bwrap_override=bwrap_override,
+    )
+    return ctx.lean_bin, build_scrubbed_lean_env(ctx)
 
 
 def strip_comments_preserve_offsets(text: str) -> str:
-    """Replace comments and string literals with spaces while keeping exact character offsets."""
-    chars = list(text)
-    n = len(text)
-    i = 0
-    depth = 0
-    in_str = False
-    while i < n:
-        ch = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if depth > 0:
-            if ch == "/" and nxt == "-":
-                chars[i] = chars[i + 1] = " "
-                depth += 1
-                i += 2
-            elif ch == "-" and nxt == "/":
-                chars[i] = chars[i + 1] = " "
-                depth -= 1
-                i += 2
-            else:
-                if ch != "\n":
-                    chars[i] = " "
-                i += 1
-            continue
-        if in_str:
-            if ch == "\\" and i + 1 < n:
-                chars[i] = " "
-                if nxt != "\n":
-                    chars[i + 1] = " "
-                i += 2
-            elif ch == '"':
-                chars[i] = " "
-                in_str = False
-                i += 1
-            else:
-                if ch != "\n":
-                    chars[i] = " "
-                i += 1
-            continue
-        if ch == '"':
-            chars[i] = " "
-            in_str = True
-            i += 1
-        elif ch == "/" and nxt == "-":
-            chars[i] = chars[i + 1] = " "
-            depth = 1
-            i += 2
-        elif ch == "-" and nxt == "-":
-            while i < n and text[i] != "\n":
-                chars[i] = " "
-                i += 1
-        else:
-            i += 1
-    return "".join(chars)
+    """Replace comments and non-interpolated string literals with spaces, preserving offsets.
+
+    Executable `{...}` expressions inside interpolated strings (`s!"..."`, `m!"..."`, etc.)
+    are preserved at their exact original character offsets.
+    """
+    return strip_lean_comments_and_strings(text, preserve_offsets=True)
 
 
 def extract_sorry_holes(text: str) -> list[SorryHole]:
@@ -175,47 +121,123 @@ def check_lean_file(
     lean_root: pathlib.Path | None = None,
     extra_lib_dirs: list[pathlib.Path] | None = None,
     timeout: float = 120.0,
+    allow_sorry: bool = True,
+    bwrap_override: str | pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Run Lean compiler directly against a single file and collect structured diagnostics."""
-    lean_bin, env = build_lean_env(lean_root=lean_root, extra_lib_dirs=extra_lib_dirs)
-    t0 = time.perf_counter()
-    proc = subprocess.run(
-        [lean_bin, "--json", str(lean_file)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
+    """Screen and compile a single Lean file inside minimal-root `bwrap`."""
+    reject_symlink_chain(lean_file, "lean_file")
+    source = lean_file.read_text(encoding="utf-8")
+    assert_static_safe(source, allow_sorry=allow_sorry, label=str(lean_file))
+
+    root = find_lean_root(lean_root)
+    ctx = resolve_sandboxed_lean_context(
+        root,
+        extra_lib_dirs=extra_lib_dirs,
+        bwrap_override=bwrap_override,
     )
-    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    with tempfile.TemporaryDirectory(prefix="ar-v6-lean-chk-") as stage_root_str:
+        stage_root = pathlib.Path(stage_root_str)
+        src_dir = stage_root / "src"
+        tmp_dir = stage_root / "tmp"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        staged_file = src_dir / lean_file.name
+        staged_file.write_text(source, encoding="utf-8")
+
+        spec = SandboxSpec(
+            work_dir=str(tmp_dir),
+            tmp_dir=str(tmp_dir),
+            lean_path=ctx.lean_path,
+            sysroot=ctx.sysroot,
+            ro_binds=(*ctx.ro_binds, str(src_dir)),
+            rw_binds=(str(tmp_dir),),
+        )
+        t0 = time.perf_counter()
+        try:
+            res = run_sandboxed_tool(
+                spec,
+                ctx.lean_bin,
+                ["--json", str(staged_file)],
+                timeout=timeout,
+                bwrap_override=bwrap_override,
+            )
+        except SandboxTimeoutError as exc:
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return {
+                "ok": False,
+                "returncode": -9,
+                "timed_out": True,
+                "sandbox_enforced": True,
+                "elapsed_ms": elapsed_ms,
+                "diagnostics": [{"severity": "error", "data": str(exc)}],
+                "raw_output": str(exc),
+            }
+
     diagnostics: list[dict[str, Any]] = []
     raw_lines: list[str] = []
-    for line in (proc.stdout + "\n" + proc.stderr).splitlines():
+    for line in (res.stdout + "\n" + res.stderr).splitlines():
         s = line.strip()
         if not s:
             continue
         if s.startswith("{") and s.endswith("}"):
             try:
-                diagnostics.append(json.loads(s))
-                continue
+                parsed = json.loads(s)
             except json.JSONDecodeError:
-                pass
+                raw_lines.append(s)
+            else:
+                if isinstance(parsed, dict):
+                    diagnostics.append(parsed)
+                else:
+                    raw_lines.append(s)
+                continue
         raw_lines.append(s)
+
+    ok = res.returncode == 0 and not res.output_truncated
     return {
-        "ok": proc.returncode == 0,
-        "returncode": proc.returncode,
-        "elapsed_ms": elapsed_ms,
+        "ok": ok,
+        "returncode": res.returncode,
+        "timed_out": False,
+        "output_truncated": res.output_truncated,
+        "sandbox_enforced": res.sandbox_enforced,
+        "elapsed_ms": res.elapsed_ms,
         "diagnostics": diagnostics,
         "raw_output": "\n".join(raw_lines),
     }
 
 
-class LeanLSPClient:
-    """Minimal deterministic LSP JSON-RPC 2.0 client over stdio to `lean --server`."""
+def _drain_pipe(stream: object) -> None:
+    if stream is None or not hasattr(stream, "read"):
+        return
+    try:
+        while stream.read(4096):
+            pass
+    except OSError:
+        return
 
-    def __init__(self, lean_root: pathlib.Path | None = None) -> None:
+
+class LeanLSPClient:
+    """Minimal deterministic LSP JSON-RPC 2.0 client over stdio to sandboxed `lean --server`."""
+
+    def __init__(
+        self,
+        lean_root: pathlib.Path | None = None,
+        *,
+        bwrap_override: str | pathlib.Path | None = None,
+    ) -> None:
         self.lean_root = find_lean_root(lean_root)
-        self.lean_bin, self.env = build_lean_env(self.lean_root)
+        self._bwrap_override = bwrap_override
+        self._ctx = resolve_sandboxed_lean_context(
+            self.lean_root,
+            bwrap_override=bwrap_override,
+        )
+        self.lean_bin = self._ctx.lean_bin
+        self.env = build_scrubbed_lean_env(self._ctx)
         self.proc: subprocess.Popen[bytes] | None = None
+        self._status_fd: int | None = None
+        self._stage_tmp: tempfile.TemporaryDirectory[str] | None = None
+        self._work_dir: pathlib.Path | None = None
+        self._stderr_thread: threading.Thread | None = None
         self._req_id = 0
 
     def __enter__(self) -> LeanLSPClient:
@@ -226,35 +248,65 @@ class LeanLSPClient:
         self.close()
 
     def start(self) -> None:
-        self.proc = subprocess.Popen(
-            [self.lean_bin, "--server"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=self.env,
-            cwd=str(self.lean_root),
+        self._stage_tmp = tempfile.TemporaryDirectory(prefix="ar-v6-lsp-")
+        stage_root = pathlib.Path(self._stage_tmp.name)
+        work_dir = stage_root / "work"
+        tmp_dir = stage_root / "tmp"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        self._work_dir = work_dir
+
+        spec = SandboxSpec(
+            work_dir=str(work_dir),
+            tmp_dir=str(tmp_dir),
+            lean_path=self._ctx.lean_path,
+            sysroot=self._ctx.sysroot,
+            ro_binds=self._ctx.ro_binds,
+            rw_binds=(str(work_dir), str(tmp_dir)),
         )
+        try:
+            proc, status_fd = start_sandboxed_popen(
+                spec,
+                self.lean_bin,
+                ["--server"],
+                bwrap_override=self._bwrap_override,
+            )
+        except Exception:
+            self._cleanup_stage()
+            raise
+
+        self.proc = proc
+        self._status_fd = status_fd
+        self._stderr_thread = threading.Thread(
+            target=_drain_pipe,
+            args=(proc.stderr,),
+            daemon=True,
+        )
+        self._stderr_thread.start()
+
         self.request(
             "initialize",
             {
-                "processId": os.getpid(),
-                "rootUri": self.lean_root.as_uri(),
+                # Inside --unshare-pid, host PID is invisible; null disables parent-PID polling
+                # while bwrap --die-with-parent enforces kernel lifecycle cleanup.
+                "processId": None,
+                "rootUri": work_dir.as_uri(),
                 "capabilities": {},
             },
         )
         self.notify("initialized", {})
 
     def _send(self, payload: dict[str, Any]) -> None:
-        assert self.proc is not None and self.proc.stdin is not None
+        if self.proc is None or self.proc.stdin is None:
+            raise RuntimeError("LeanLSPClient is not started")
         body = json.dumps(payload).encode("utf-8")
         header = f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
         self.proc.stdin.write(header + body)
         self.proc.stdin.flush()
 
     def _read_message(self, timeout_sec: float = 30.0) -> dict[str, Any] | None:
-        import select
-
-        assert self.proc is not None and self.proc.stdout is not None
+        if self.proc is None or self.proc.stdout is None:
+            raise RuntimeError("LeanLSPClient is not started")
         fd = self.proc.stdout.fileno()
         headers: dict[str, str] = {}
         line_buf = bytearray()
@@ -314,10 +366,15 @@ class LeanLSPClient:
     def inspect_goals(
         self, lean_file: pathlib.Path, timeout_sec: float = 30.0
     ) -> dict[str, Any]:
-        """Open a Lean file over LSP and extract exact plain-text goal states at each sorry."""
+        """Screen and open a Lean file over sandboxed LSP to extract goal states at each sorry."""
+        reject_symlink_chain(lean_file, "lean_file")
         text = lean_file.read_text(encoding="utf-8")
+        assert_static_safe(text, allow_sorry=True, label=str(lean_file))
+        if self._work_dir is None:
+            raise RuntimeError("LeanLSPClient is not started")
+
         holes = extract_sorry_holes(text)
-        uri = lean_file.resolve().as_uri()
+        uri = (self._work_dir / lean_file.name).as_uri()
         t0 = time.perf_counter()
         self.notify(
             "textDocument/didOpen",
@@ -332,29 +389,35 @@ class LeanLSPClient:
         )
         goals: list[dict[str, Any]] = []
         diagnostics: list[dict[str, Any]] = []
-        for hole in holes:
-            resp, notes = self.request(
-                "$/lean/plainGoal",
-                {
-                    "textDocument": {"uri": uri},
-                    "position": {"line": hole.line - 1, "character": hole.col},
-                },
-                timeout_sec=timeout_sec,
-            )
-            for n in notes:
-                if n.get("method") == "textDocument/publishDiagnostics":
-                    diagnostics.extend(n.get("params", {}).get("diagnostics", []))
-            goal_rendered = ""
-            if resp and isinstance(resp.get("result"), dict):
-                goal_rendered = str(resp["result"].get("rendered", ""))
-            goals.append(
-                {
-                    "index": hole.index,
-                    "line": hole.line,
-                    "col": hole.col,
-                    "goal": goal_rendered,
-                }
-            )
+        try:
+            for hole in holes:
+                resp, notes = self.request(
+                    "$/lean/plainGoal",
+                    {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": hole.line - 1, "character": hole.col},
+                    },
+                    timeout_sec=timeout_sec,
+                )
+                for n in notes:
+                    if n.get("method") == "textDocument/publishDiagnostics":
+                        diagnostics.extend(n.get("params", {}).get("diagnostics", []))
+                goal_rendered = ""
+                if resp and isinstance(resp.get("result"), dict):
+                    goal_rendered = str(resp["result"].get("rendered", ""))
+                goals.append(
+                    {
+                        "index": hole.index,
+                        "line": hole.line,
+                        "col": hole.col,
+                        "goal": goal_rendered,
+                    }
+                )
+        finally:
+            try:
+                self.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
+            except (OSError, RuntimeError):
+                pass
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return {
             "file": str(lean_file),
@@ -362,18 +425,39 @@ class LeanLSPClient:
             "goals": goals,
             "diagnostics": diagnostics,
             "elapsed_ms": elapsed_ms,
+            "sandbox_enforced": True,
         }
 
+    def _cleanup_stage(self) -> None:
+        if self._stage_tmp is not None:
+            try:
+                self._stage_tmp.cleanup()
+            except OSError:
+                pass
+            self._stage_tmp = None
+        self._work_dir = None
+
     def close(self) -> None:
-        if self.proc is None:
-            return
-        try:
-            self.notify("exit", {})
-        except Exception:
-            pass
-        try:
-            self.proc.terminate()
-            self.proc.wait(timeout=3)
-        except Exception:
-            self.proc.kill()
-        self.proc = None
+        if self.proc is not None:
+            try:
+                self.notify("exit", {})
+            except (OSError, RuntimeError):
+                pass
+            terminate_process_group(self.proc, timeout=3.0)
+            for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            self.proc = None
+        if self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=1.0)
+            self._stderr_thread = None
+        if self._status_fd is not None:
+            try:
+                os.close(self._status_fd)
+            except OSError:
+                pass
+            self._status_fd = None
+        self._cleanup_stage()
