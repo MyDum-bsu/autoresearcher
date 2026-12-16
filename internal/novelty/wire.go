@@ -21,13 +21,14 @@ var errHTTP = errors.New("HTTP status")
 
 type adapter struct {
 	*SourceResult
-	ctx    context.Context
-	s      *Sweeper
-	m      CandidateManifest
-	p      Policy
-	token  string
-	header http.Header
-	media  string
+	ctx         context.Context
+	s           *Sweeper
+	m           CandidateManifest
+	p           Policy
+	token       string
+	openAlexKey string
+	header      http.Header
+	media       string
 }
 
 func denyRedirect(*http.Request, []*http.Request) error { return errors.New("redirect denied") }
@@ -73,7 +74,7 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	if len(raw) > wireLimit {
 		return nil, errBodyLimit
 	}
-	if a.token != "" && bytes.Contains(raw, []byte(a.token)) {
+	if a.token != "" && bytes.Contains(raw, []byte(a.token)) || a.openAlexKey != "" && bytes.Contains(raw, []byte(a.openAlexKey)) {
 		return nil, errWire
 	}
 	if a.HTTPStatus != 200 {
@@ -100,7 +101,7 @@ func (a *adapter) getJSON(endpoint string, q url.Values, v any) error {
 func (a *adapter) add(class, title, link string) error {
 	title = strings.TrimSpace(title)
 	u, err := url.Parse(link)
-	if title == "" || a.token != "" && strings.Contains(title+link, a.token) || err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+	if title == "" || a.token != "" && strings.Contains(title+link, a.token) || a.openAlexKey != "" && strings.Contains(title+link, a.openAlexKey) || err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
 		return errWire
 	}
 	u.RawQuery = ""
@@ -121,6 +122,21 @@ func (a *adapter) run() error {
 		path = a.s.AlphaTokenFile
 		if path == "" {
 			return errors.New("missing alphaXiv credential")
+		}
+	case "openalex_works", "openalex_arxiv", "openalex_citations":
+		if a.s.OpenAlexKeyFile != "" {
+			if !external(a.s.OpenAlexKeyFile) {
+				return errors.New("untrusted openalex key file")
+			}
+			b, err := readFile(a.s.OpenAlexKeyFile, 512, true, true)
+			if err != nil {
+				return err
+			}
+			key := strings.TrimSpace(string(b))
+			if key == "" || strings.ContainsAny(key, " \n\r\t") {
+				return errors.New("invalid openalex key")
+			}
+			a.openAlexKey = key
 		}
 	}
 	if path != "" {
@@ -208,11 +224,13 @@ func doi(s string) string {
 }
 
 const (
-	worksEndpoint         = "https://api.openalex.org/works"
-	openAlexSelectFields  = "id,title,display_name"
-	openAlexWorksPerPage  = 100
-	openAlexWorksMaxPages = 5
-	openAlexWorksMaxCount = 500
+	worksEndpoint            = "https://api.openalex.org/works"
+	openAlexSelectFields     = "id,title,display_name"
+	openAlexWorksPerPage     = 100
+	openAlexWorksMaxPages    = 5
+	openAlexWorksMaxCount    = 500
+	openAlexCitationsMaxPage = 20
+	openAlexCitationsMax     = 2000
 )
 
 var workID = regexp.MustCompile(`^(?:https://openalex\.org/)?(W[0-9]+)$`)
@@ -233,6 +251,7 @@ func (w work) id() string {
 type worksPage struct {
 	Meta struct {
 		Count *int           `json:"count"`
+		Page  *int           `json:"page"`
 		Next  jsontext.Value `json:"next_cursor"`
 	} `json:"meta"`
 	Results []work `json:"results"`
@@ -254,7 +273,15 @@ func (a *adapter) recordOpenAlexCounts(reported, collected int) {
 }
 
 func (a *adapter) openAlexGetJSON(endpoint string, q url.Values, v any) error {
-	raw, err := a.request(endpoint, q, nil, nil)
+	params := q
+	if a.openAlexKey != "" {
+		params = make(url.Values, len(q)+1)
+		for k, vals := range q {
+			params[k] = vals
+		}
+		params.Set("api_key", a.openAlexKey)
+	}
+	raw, err := a.request(endpoint, params, nil, nil)
 	if err != nil {
 		if errors.Is(err, errBodyLimit) {
 			return errOpenAlexBodyLimit
@@ -279,7 +306,11 @@ func (a *adapter) page(q url.Values) (worksPage, error) {
 }
 
 func parseNextCursor(raw jsontext.Value) (string, bool, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", false, errOpenAlexInvalidJSON
+	}
+	if string(trimmed) == "null" {
 		return "", false, nil
 	}
 	var next string
@@ -287,6 +318,16 @@ func parseNextCursor(raw jsontext.Value) (string, bool, error) {
 		return "", false, errOpenAlexInvalidJSON
 	}
 	return next, true, nil
+}
+
+func checkWorksDrift(reported, collected int) error {
+	if reported > 0 && collected == 0 {
+		return errOpenAlexEmptyPage
+	}
+	if collected > reported+5 || (reported-collected) > max(5, reported/20) {
+		return errOpenAlexCountMismatch
+	}
+	return nil
 }
 
 func (a *adapter) paper(w work) error {
@@ -308,12 +349,23 @@ func (a *adapter) paper(w work) error {
 }
 
 func (a *adapter) works(q string) error {
+	if a.openAlexKey != "" {
+		return a.worksCursor(q)
+	}
+	return a.worksOffset(q)
+}
+
+func (a *adapter) worksCursor(q string) error {
 	cursors, seen := map[string]bool{}, map[string]bool{}
 	reported := -1
+	defer func() {
+		if reported >= 0 {
+			a.recordOpenAlexCounts(reported, len(seen))
+		}
+	}()
 	cursor := "*"
 	for pageNum := 0; pageNum < openAlexWorksMaxPages; pageNum++ {
 		if cursors[cursor] {
-			a.recordOpenAlexCounts(max(reported, 0), len(seen))
 			return errOpenAlexPaginationCap
 		}
 		cursors[cursor] = true
@@ -329,31 +381,24 @@ func (a *adapter) works(q string) error {
 		}
 		p, err := a.page(v)
 		if err != nil {
-			if reported >= 0 {
-				a.recordOpenAlexCounts(reported, len(seen))
-			}
 			return err
 		}
 		if reported < 0 || *p.Meta.Count > reported {
 			reported = *p.Meta.Count
 		}
 		if reported > openAlexWorksMaxCount {
-			a.recordOpenAlexCounts(reported, len(seen))
 			return errOpenAlexPaginationCap
 		}
 		if len(p.Results) > openAlexWorksPerPage {
-			a.recordOpenAlexCounts(reported, len(seen))
 			return errOpenAlexInvalidJSON
 		}
 		for _, w := range p.Results {
 			id := w.id()
 			if id == "" {
-				a.recordOpenAlexCounts(reported, len(seen))
 				return errOpenAlexBadID
 			}
 			if !seen[id] {
 				if err := a.paper(w); err != nil {
-					a.recordOpenAlexCounts(reported, len(seen))
 					return err
 				}
 				seen[id] = true
@@ -361,26 +406,94 @@ func (a *adapter) works(q string) error {
 		}
 		next, hasNext, err := parseNextCursor(p.Meta.Next)
 		if err != nil {
-			a.recordOpenAlexCounts(reported, len(seen))
 			return err
 		}
-		if !hasNext || len(p.Results) == 0 {
-			a.recordOpenAlexCounts(reported, len(seen))
-			if reported > 0 && len(seen) == 0 {
+		if pageNum == 0 && len(p.Results) == 0 {
+			if reported > 0 {
 				return errOpenAlexEmptyPage
 			}
-			if len(seen) > reported+5 || (reported-len(seen)) > max(5, reported/20) {
-				return errOpenAlexCountMismatch
+			if hasNext {
+				return errOpenAlexInvalidJSON
 			}
 			return nil
 		}
+		if !hasNext || (pageNum > 0 && len(p.Results) == 0) {
+			return checkWorksDrift(reported, len(seen))
+		}
 		if pageNum == openAlexWorksMaxPages-1 || len(seen) >= openAlexWorksMaxCount {
-			a.recordOpenAlexCounts(reported, len(seen))
 			return errOpenAlexPaginationCap
 		}
 		cursor = next
 	}
-	a.recordOpenAlexCounts(max(reported, 0), len(seen))
+	return errOpenAlexPaginationCap
+}
+
+func (a *adapter) worksOffset(q string) error {
+	seen := map[string]bool{}
+	reported := -1
+	defer func() {
+		if reported >= 0 {
+			a.recordOpenAlexCounts(reported, len(seen))
+		}
+	}()
+	for pageNum := 1; pageNum <= openAlexWorksMaxPages; pageNum++ {
+		v := url.Values{
+			"search":   {q},
+			"select":   {openAlexSelectFields},
+			"per-page": {strconv.Itoa(openAlexWorksPerPage)},
+			"page":     {strconv.Itoa(pageNum)},
+			"sort":     {"publication_date:desc"},
+		}
+		if a.Name == "openalex_arxiv" {
+			v.Set("filter", "primary_location.source.id:S4306400194")
+		}
+		p, err := a.page(v)
+		if err != nil {
+			return err
+		}
+		if p.Meta.Page != nil && *p.Meta.Page != pageNum {
+			return errOpenAlexInvalidJSON
+		}
+		if reported < 0 || *p.Meta.Count > reported {
+			reported = *p.Meta.Count
+		}
+		if reported > openAlexWorksMaxCount {
+			return errOpenAlexPaginationCap
+		}
+		if len(p.Results) > openAlexWorksPerPage {
+			return errOpenAlexInvalidJSON
+		}
+		for _, w := range p.Results {
+			id := w.id()
+			if id == "" {
+				return errOpenAlexBadID
+			}
+			if !seen[id] {
+				if err := a.paper(w); err != nil {
+					return err
+				}
+				seen[id] = true
+			}
+		}
+		if pageNum == 1 && len(p.Results) == 0 {
+			if reported > 0 {
+				return errOpenAlexEmptyPage
+			}
+			return nil
+		}
+		if len(p.Results) < openAlexWorksPerPage {
+			return checkWorksDrift(reported, len(seen))
+		}
+		if pageNum == openAlexWorksMaxPages {
+			if reported > openAlexWorksMaxCount || len(seen) < reported-max(5, reported/20) {
+				return errOpenAlexPaginationCap
+			}
+			return checkWorksDrift(reported, len(seen))
+		}
+		if pageNum*openAlexWorksPerPage >= reported {
+			return checkWorksDrift(reported, len(seen))
+		}
+	}
 	return errOpenAlexPaginationCap
 }
 
@@ -395,68 +508,157 @@ func (a *adapter) citations() error {
 		if resolved.id() == "" {
 			return errOpenAlexBadID
 		}
-		cursors, seen := map[string]bool{}, map[string]bool{}
-		count := -1
-		for cursor := "*"; cursor != ""; {
-			if cursors[cursor] || pages >= 20 || len(all) >= 2000 {
-				a.recordOpenAlexCounts(max(count, 0), len(seen))
-				return errOpenAlexPaginationCap
-			}
-			cursors[cursor] = true
-			pages++
-			page, err := a.page(url.Values{
-				"filter":   {"cites:" + resolved.id()},
-				"select":   {openAlexSelectFields},
-				"per-page": {strconv.Itoa(openAlexWorksPerPage)},
-				"cursor":   {cursor},
-			})
-			if err != nil {
-				if count >= 0 {
-					a.recordOpenAlexCounts(count, len(seen))
-				}
-				return err
-			}
-			if len(page.Results) > openAlexWorksPerPage {
-				a.recordOpenAlexCounts(max(count, *page.Meta.Count), len(seen))
-				return errOpenAlexInvalidJSON
-			}
-			if count != -1 && *page.Meta.Count != count {
-				a.recordOpenAlexCounts(max(count, *page.Meta.Count), len(seen))
-				return errOpenAlexCountMismatch
-			}
-			count = *page.Meta.Count
-			for _, w := range page.Results {
-				id := w.id()
-				if id == "" {
-					a.recordOpenAlexCounts(count, len(seen))
-					return errOpenAlexBadID
-				}
-				seen[id] = true
-				if !all[id] {
-					if err := a.paper(w); err != nil {
-						a.recordOpenAlexCounts(count, len(seen))
-						return err
-					}
-					all[id] = true
-				}
-			}
-			next, hasNext, err := parseNextCursor(page.Meta.Next)
-			if err != nil {
-				a.recordOpenAlexCounts(count, len(seen))
-				return err
-			}
-			if len(page.Results) == 0 || !hasNext {
-				break
-			}
-			cursor = next
+		var err error
+		if a.openAlexKey != "" {
+			err = a.citationsCursor(resolved.id(), all, &pages)
+		} else {
+			err = a.citationsOffset(resolved.id(), all, &pages)
 		}
-		a.recordOpenAlexCounts(max(count, 0), len(seen))
-		if count > 0 && len(seen) == 0 {
-			return errOpenAlexEmptyPage
+		if err != nil {
+			return err
 		}
-		if len(seen) != count {
+	}
+	return nil
+}
+
+func (a *adapter) citationsCursor(workID string, all map[string]bool, pages *int) error {
+	cursors, seen := map[string]bool{}, map[string]bool{}
+	count := -1
+	defer func() {
+		if count >= 0 {
+			a.recordOpenAlexCounts(count, len(seen))
+		}
+	}()
+	cursor := "*"
+	for parentPage := 0; cursor != ""; parentPage++ {
+		if cursors[cursor] || *pages >= openAlexCitationsMaxPage || len(all) >= openAlexCitationsMax {
+			return errOpenAlexPaginationCap
+		}
+		cursors[cursor] = true
+		*pages++
+		page, err := a.page(url.Values{
+			"filter":   {"cites:" + workID},
+			"select":   {openAlexSelectFields},
+			"per-page": {strconv.Itoa(openAlexWorksPerPage)},
+			"cursor":   {cursor},
+		})
+		if err != nil {
+			return err
+		}
+		if len(page.Results) > openAlexWorksPerPage {
+			return errOpenAlexInvalidJSON
+		}
+		if count != -1 && *page.Meta.Count != count {
 			return errOpenAlexCountMismatch
 		}
+		count = *page.Meta.Count
+		if count > openAlexCitationsMax {
+			return errOpenAlexPaginationCap
+		}
+		for _, w := range page.Results {
+			id := w.id()
+			if id == "" {
+				return errOpenAlexBadID
+			}
+			seen[id] = true
+			if !all[id] {
+				if err := a.paper(w); err != nil {
+					return err
+				}
+				all[id] = true
+			}
+		}
+		next, hasNext, err := parseNextCursor(page.Meta.Next)
+		if err != nil {
+			return err
+		}
+		if parentPage == 0 && len(page.Results) == 0 {
+			if count > 0 {
+				return errOpenAlexEmptyPage
+			}
+			if hasNext {
+				return errOpenAlexInvalidJSON
+			}
+			break
+		}
+		if !hasNext || (parentPage > 0 && len(page.Results) == 0) {
+			break
+		}
+		cursor = next
+	}
+	if count > 0 && len(seen) == 0 {
+		return errOpenAlexEmptyPage
+	}
+	if len(seen) != count {
+		return errOpenAlexCountMismatch
+	}
+	return nil
+}
+
+func (a *adapter) citationsOffset(workID string, all map[string]bool, pages *int) error {
+	seen := map[string]bool{}
+	count := -1
+	defer func() {
+		if count >= 0 {
+			a.recordOpenAlexCounts(count, len(seen))
+		}
+	}()
+	for parentPage := 1; ; parentPage++ {
+		if *pages >= openAlexCitationsMaxPage || len(all) >= openAlexCitationsMax {
+			return errOpenAlexPaginationCap
+		}
+		*pages++
+		page, err := a.page(url.Values{
+			"filter":   {"cites:" + workID},
+			"select":   {openAlexSelectFields},
+			"per-page": {strconv.Itoa(openAlexWorksPerPage)},
+			"page":     {strconv.Itoa(parentPage)},
+			"sort":     {"publication_date:desc"},
+		})
+		if err != nil {
+			return err
+		}
+		if page.Meta.Page != nil && *page.Meta.Page != parentPage {
+			return errOpenAlexInvalidJSON
+		}
+		if len(page.Results) > openAlexWorksPerPage {
+			return errOpenAlexInvalidJSON
+		}
+		if count != -1 && *page.Meta.Count != count {
+			return errOpenAlexCountMismatch
+		}
+		count = *page.Meta.Count
+		if count > openAlexCitationsMax {
+			return errOpenAlexPaginationCap
+		}
+		for _, w := range page.Results {
+			id := w.id()
+			if id == "" {
+				return errOpenAlexBadID
+			}
+			seen[id] = true
+			if !all[id] {
+				if err := a.paper(w); err != nil {
+					return err
+				}
+				all[id] = true
+			}
+		}
+		if parentPage == 1 && len(page.Results) == 0 {
+			if count > 0 {
+				return errOpenAlexEmptyPage
+			}
+			break
+		}
+		if len(page.Results) < openAlexWorksPerPage || parentPage*openAlexWorksPerPage >= count {
+			break
+		}
+	}
+	if count > 0 && len(seen) == 0 {
+		return errOpenAlexEmptyPage
+	}
+	if len(seen) != count {
+		return errOpenAlexCountMismatch
 	}
 	return nil
 }

@@ -155,7 +155,7 @@ func matchesPrivateField(candidate string, privates ...string) bool {
 	}
 	for _, priv := range privates {
 		np := normalizePrivateField(priv)
-		if np != "" && (strings.EqualFold(nc, np) || strings.ToLower(nc) == strings.ToLower(np)) {
+		if np != "" && strings.EqualFold(nc, np) {
 			return true
 		}
 	}

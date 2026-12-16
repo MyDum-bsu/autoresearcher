@@ -120,6 +120,7 @@ func classify(local Status, results []SourceResult) (string, string) {
 type Sweeper struct {
 	Offline                                         bool
 	PublishedIndex, GitHubTokenFile, AlphaTokenFile string
+	OpenAlexKeyFile                                 string
 	ChallengePath                                   string
 	Transport                                       http.RoundTripper
 	timeout                                         time.Duration

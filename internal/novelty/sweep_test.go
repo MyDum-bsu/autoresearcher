@@ -35,7 +35,7 @@ func fixtureName(r *http.Request, body []byte) string {
 		}
 		v := r.URL.Query()
 		if strings.HasPrefix(v.Get("filter"), "cites:") {
-			if v.Get("cursor") == "*" {
+			if v.Get("cursor") == "*" || v.Get("page") == "1" {
 				return "openalex_citations"
 			}
 			return "openalex_last"
@@ -97,6 +97,9 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 		if !strings.HasPrefix(name, "github_") && !strings.HasPrefix(name, "alphaxiv_") && name != "notify" && r.Header.Get("Authorization") != "" {
 			t.Error("credential leak", name)
 		}
+		if r.Host != "api.openalex.org" && (r.URL.Query().Get("api_key") != "" || strings.Contains(text+string(b), "oa-fixture-key")) {
+			t.Error("openalex key leaked to", name)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		raw := strings.ReplaceAll(files[name], "DATE", time.Now().UTC().Format(time.RFC1123Z))
 		switch name {
@@ -140,8 +143,9 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 				t.Error("missing select on", name, r.URL.Query())
 			}
 		case "openalex_last":
-			if r.URL.Query().Get("cursor") != "second==" || r.URL.Query().Get("select") != openAlexSelectFields {
-				t.Error("cursor/select", r.URL.Query())
+			q := r.URL.Query()
+			if q.Get("select") != openAlexSelectFields || (q.Get("cursor") != "" && q.Get("cursor") != "second==") {
+				t.Error("cursor/select", q)
 			}
 		case "loogle_mathlib4":
 			if r.URL.Query().Get("q") != "Nat → Nat" {
@@ -162,8 +166,9 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 	t.Cleanup(server.Close)
 	u, _ := url.Parse(server.URL)
 	key := writeTest(t, "credential", "fixture-secret", 0600)
+	oaKey := writeTest(t, "openalex-key", "oa-fixture-key", 0600)
 	chal := writeTest(t, "Challenge.lean", sampleChallenge, 0600)
-	return &Sweeper{Transport: reroute{u}, ChallengePath: chal, GitHubTokenFile: key, AlphaTokenFile: key}
+	return &Sweeper{Transport: reroute{u}, ChallengePath: chal, GitHubTokenFile: key, AlphaTokenFile: key, OpenAlexKeyFile: oaKey}
 }
 
 const sampleChallenge = "namespace Challenge\ndef target : Prop := True\nend Challenge\n"

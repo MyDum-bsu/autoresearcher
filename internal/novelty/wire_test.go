@@ -445,6 +445,20 @@ func TestOpenAlexTitlesAndWireCodes(t *testing.T) {
 				fmt.Fprint(w, `{"meta":{"count":12,"next_cursor":null},"results":[]}`)
 			},
 		},
+		{
+			name:     "p1_1_absent_next_cursor",
+			wantCode: "openalex_invalid_json",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":1},"results":[{"id":"https://openalex.org/W1","title":"One"}]}`)
+			},
+		},
+		{
+			name:     "p1_1_empty_page1_nonnull_cursor",
+			wantCode: "openalex_invalid_json",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":0,"next_cursor":"nonnull-after-empty"},"results":[]}`)
+			},
+		},
 	}
 	for _, tc := range wireCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -585,6 +599,331 @@ func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
 				if oa.EffectiveStatus != "failed" || oa.Reason != "openalex_count_mismatch" || r.State != Incomplete {
 					t.Fatalf("%s: expected openalex_count_mismatch, got state=%s oa=%+v", tc.name, r.State, oa)
 				}
+			}
+		})
+	}
+}
+
+func makeOpenAlexOffsetPage(count, page, startID, n int) string {
+	entries := make([]string, 0, n)
+	for i := range n {
+		id := startID + i
+		entries = append(entries, fmt.Sprintf(`{"id":"https://openalex.org/W%d","title":"Work %d","display_name":"Display %d"}`, id, id, id))
+	}
+	return fmt.Sprintf(`{"meta":{"count":%d,"page":%d,"per_page":100},"results":[%s]}`, count, page, strings.Join(entries, ","))
+}
+
+func TestOpenAlexCitationsCursorP1Probes(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"absent_next_cursor", `{"meta":{"count":1},"results":[{"id":"https://openalex.org/W1","title":"One"}]}`, "openalex_invalid_json"},
+		{"empty_page1_nonnull_cursor", `{"meta":{"count":0,"next_cursor":"nonnull-after-empty"},"results":[]}`, "openalex_invalid_json"},
+		{"empty_page1_count_gt_0", `{"meta":{"count":2,"next_cursor":"second=="},"results":[]}`, "openalex_empty_page"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_citations" {
+					return false
+				}
+				fmt.Fprint(w, tc.body)
+				return true
+			})
+			m := sample()
+			m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
+			r := s.Sweep(t.Context(), m, Policy{})
+			cit := source(t, r, "openalex_citations")
+			if r.State != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
+				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, r.State, cit, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
+	// 1. Keyless works() multipage (count=130: page 1=100 + page 2=30) with zero cursor/api_key params.
+	t.Run("works_multipage_130", func(t *testing.T) {
+		var pages atomic.Int32
+		s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			q := r.URL.Query()
+			if q.Get("api_key") != "" || q.Get("cursor") != "" || q.Get("select") != openAlexSelectFields || q.Get("per-page") != "100" || q.Get("sort") != "publication_date:desc" {
+				t.Errorf("unexpected keyless works query: %v", q)
+			}
+			p := int(pages.Add(1))
+			if q.Get("page") != fmt.Sprint(p) {
+				t.Errorf("page=%q, want %d", q.Get("page"), p)
+			}
+			if p == 1 {
+				fmt.Fprint(w, makeOpenAlexOffsetPage(130, 1, 1, 100))
+			} else {
+				fmt.Fprint(w, makeOpenAlexOffsetPage(130, 2, 101, 30))
+			}
+			return true
+		})
+		s.OpenAlexKeyFile = ""
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != WithHits || oa.EffectiveStatus != "success" || pages.Load() != 2 || len(oa.Evidence) != 130 {
+			t.Fatalf("expected keyless 130/130 pass: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
+		}
+		if oa.ReportedCount == nil || *oa.ReportedCount != 130 || oa.CollectedCount == nil || *oa.CollectedCount != 130 {
+			t.Fatalf("unexpected counts: %v %v", oa.ReportedCount, oa.CollectedCount)
+		}
+	})
+
+	// 2. Keyless works() exact 100 (1 page) & exact 500 (5 pages) stop cleanly without extra requests.
+	for _, total := range []int{100, 500} {
+		t.Run(fmt.Sprintf("works_exact_%d", total), func(t *testing.T) {
+			var pages atomic.Int32
+			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_works" {
+					return false
+				}
+				p := int(pages.Add(1))
+				fmt.Fprint(w, makeOpenAlexOffsetPage(total, p, (p-1)*100+1, 100))
+				return true
+			})
+			s.OpenAlexKeyFile = ""
+			r := s.Sweep(t.Context(), sample(), Policy{})
+			oa := source(t, r, "openalex_works")
+			wantPages := int32(total / 100)
+			if r.State != WithHits || oa.EffectiveStatus != "success" || pages.Load() != wantPages || len(oa.Evidence) != total {
+				t.Fatalf("total=%d: state=%s pages=%d oa=%+v", total, r.State, pages.Load(), oa)
+			}
+		})
+	}
+
+	// 3. Keyless works() cap overflow: count=501 and 5 full pages with duplicates leaving < reported - max(5,5%).
+	t.Run("works_cap_501", func(t *testing.T) {
+		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			fmt.Fprint(w, makeOpenAlexOffsetPage(501, 1, 1, 100))
+			return true
+		})
+		s.OpenAlexKeyFile = ""
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" {
+			t.Fatalf("expected cap on 501: state=%s oa=%+v", r.State, oa)
+		}
+	})
+	t.Run("works_cap_page5_undercollected", func(t *testing.T) {
+		var pages atomic.Int32
+		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			p := int(pages.Add(1))
+			// Page 5 repeats IDs from page 1 so unique collected = 400 < 500 - 25.
+			start := (p-1)*100 + 1
+			if p == 5 {
+				start = 1
+			}
+			fmt.Fprint(w, makeOpenAlexOffsetPage(500, p, start, 100))
+			return true
+		})
+		s.OpenAlexKeyFile = ""
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" || pages.Load() != 5 {
+			t.Fatalf("expected cap on page 5 undercollection: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
+		}
+	})
+
+	// 4. Keyless works() drift, empty page, and mismatched meta.page checks.
+	for _, tc := range []struct {
+		name       string
+		reported   int
+		pageSizes  []int
+		wrongPage2 bool
+		wantCode   string
+	}{
+		{"drift_pass_200_190", 200, []int{100, 90}, false, ""},
+		{"drift_fail_200_189", 200, []int{100, 89}, false, "openalex_count_mismatch"},
+		{"drift_pass_10_5", 10, []int{5}, false, ""},
+		{"drift_fail_10_4", 10, []int{4}, false, "openalex_count_mismatch"},
+		{"drift_up_pass_198_200", 198, []int{100, 100}, false, ""},
+		{"drift_up_fail_194_200", 194, []int{100, 100}, false, "openalex_count_mismatch"},
+		{"empty_page1_count_gt_0", 5, []int{0}, false, "openalex_empty_page"},
+		{"empty_page2_pass_105_100", 105, []int{100, 0}, false, ""},
+		{"empty_page2_fail_130_100", 130, []int{100, 0}, false, "openalex_count_mismatch"},
+		{"meta_page_mismatch", 130, []int{100, 30}, true, "openalex_invalid_json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var idx atomic.Int32
+			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_works" {
+					return false
+				}
+				i := int(idx.Add(1)) - 1
+				metaPage := i + 1
+				if tc.wrongPage2 && metaPage == 2 {
+					metaPage = 1
+				}
+				fmt.Fprint(w, makeOpenAlexOffsetPage(tc.reported, metaPage, i*100+1, tc.pageSizes[i]))
+				return true
+			})
+			s.OpenAlexKeyFile = ""
+			r := s.Sweep(t.Context(), sample(), Policy{})
+			oa := source(t, r, "openalex_works")
+			if tc.wantCode == "" {
+				if r.State != WithHits || oa.EffectiveStatus != "success" {
+					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, r.State, oa)
+				}
+			} else if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != tc.wantCode {
+				t.Fatalf("%s: got state=%s oa=%+v, want %q", tc.name, r.State, oa, tc.wantCode)
+			}
+		})
+	}
+
+	// 5. Keyless citations() offset pagination (page=1..20, max 2000, meta.page check, count check).
+	t.Run("citations_offset_130_pass", func(t *testing.T) {
+		var pages atomic.Int32
+		s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+			if name != "openalex_citations" && name != "openalex_last" {
+				return false
+			}
+			q := r.URL.Query()
+			if q.Get("api_key") != "" || q.Get("cursor") != "" || q.Get("select") != openAlexSelectFields || q.Get("sort") != "publication_date:desc" {
+				t.Errorf("unexpected keyless citations query: %v", q)
+			}
+			p := int(pages.Add(1))
+			if q.Get("page") != fmt.Sprint(p) {
+				t.Errorf("citations page=%q, want %d", q.Get("page"), p)
+			}
+			if p == 1 {
+				fmt.Fprint(w, makeOpenAlexOffsetPage(130, 1, 1, 100))
+			} else {
+				fmt.Fprint(w, makeOpenAlexOffsetPage(130, 2, 101, 30))
+			}
+			return true
+		})
+		s.OpenAlexKeyFile = ""
+		m := sample()
+		m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
+		r := s.Sweep(t.Context(), m, Policy{})
+		cit := source(t, r, "openalex_citations")
+		if r.State != WithHits || cit.EffectiveStatus != "success" || pages.Load() != 2 || len(cit.Evidence) != 130 {
+			t.Fatalf("expected keyless citations 130/130: state=%s pages=%d cit=%+v", r.State, pages.Load(), cit)
+		}
+	})
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"citations_cap_over_2000", makeOpenAlexOffsetPage(2001, 1, 1, 100), "openalex_pagination_cap"},
+		{"citations_meta_page_mismatch", makeOpenAlexOffsetPage(1, 2, 1, 1), "openalex_invalid_json"},
+		{"citations_empty_page", makeOpenAlexOffsetPage(3, 1, 1, 0), "openalex_empty_page"},
+		{"citations_count_mismatch", makeOpenAlexOffsetPage(5, 1, 1, 3), "openalex_count_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_citations" {
+					return false
+				}
+				fmt.Fprint(w, tc.body)
+				return true
+			})
+			s.OpenAlexKeyFile = ""
+			m := sample()
+			m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
+			r := s.Sweep(t.Context(), m, Policy{})
+			cit := source(t, r, "openalex_citations")
+			if r.State != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
+				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, r.State, cit, tc.want)
+			}
+		})
+	}
+}
+
+func TestOpenAlexKeyFileSecurityAndRedaction(t *testing.T) {
+	const secretKey = "oa-super-secret-api-key-987654"
+	keyFile := writeTest(t, "oa_key", secretKey+"\n", 0600)
+
+	// 1. Key is sent via api_key query param to OpenAlex, NEVER appears in SourceResult.Query/Reason/Evidence or Report.Reason even on errors.
+	for _, mode := range []string{"ok", "http_401", "echo_body", "cap"} {
+		t.Run("redaction_"+mode, func(t *testing.T) {
+			var sawKey atomic.Bool
+			s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+				if name != "openalex_works" {
+					return false
+				}
+				if r.URL.Query().Get("api_key") == secretKey {
+					sawKey.Store(true)
+				}
+				switch mode {
+				case "ok":
+					fmt.Fprint(w, `{"meta":{"count":1,"next_cursor":null},"results":[{"id":"https://openalex.org/W1","title":"Safe Title"}]}`)
+				case "http_401":
+					w.WriteHeader(http.StatusUnauthorized)
+					fmt.Fprint(w, `{"error":"bad key `+secretKey+`"}`)
+				case "echo_body":
+					fmt.Fprint(w, `{"meta":{"count":1,"next_cursor":null},"results":[{"id":"https://openalex.org/W1","title":"Leaked `+secretKey+`"}]}`)
+				case "cap":
+					fmt.Fprint(w, makeOpenAlexPage(501, 1, 100, "c2"))
+				}
+				return true
+			})
+			s.OpenAlexKeyFile = keyFile
+			r := s.Sweep(t.Context(), sample(), Policy{})
+			oa := source(t, r, "openalex_works")
+			if !sawKey.Load() {
+				t.Fatalf("%s: OpenAlex did not receive api_key", mode)
+			}
+			if strings.Contains(oa.Query, secretKey) || strings.Contains(oa.Reason, secretKey) || strings.Contains(r.Reason, secretKey) {
+				t.Fatalf("%s: OpenAlex API key leaked into result/report: query=%q reason=%q report=%q", mode, oa.Query, oa.Reason, r.Reason)
+			}
+			for _, ev := range oa.Evidence {
+				if strings.Contains(ev.Title+ev.URL, secretKey) {
+					t.Fatalf("%s: OpenAlex API key leaked into evidence: %+v", mode, ev)
+				}
+			}
+			if mode == "ok" && oa.EffectiveStatus != "success" {
+				t.Fatalf("expected ok success, got %+v", oa)
+			}
+			if mode != "ok" && oa.EffectiveStatus != "failed" {
+				t.Fatalf("%s: expected failed, got %+v", mode, oa)
+			}
+		})
+	}
+
+	// 2. Reject world-readable, symlink, in-repo, empty, and whitespace key files BEFORE any outbound OpenAlex request.
+	worldReadable := writeTest(t, "oa_world", secretKey, 0644)
+	symlinkTarget := writeTest(t, "oa_target", secretKey, 0600)
+	symlinkPath := symlinkTarget + ".link"
+	if err := os.Symlink(symlinkTarget, symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+	emptyFile := writeTest(t, "oa_empty", "   \n", 0600)
+	spaceFile := writeTest(t, "oa_space", "key with space", 0600)
+	inRepoPath, err := filepath.Abs("auth.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, path string }{
+		{"world_readable", worldReadable},
+		{"symlink", symlinkPath},
+		{"in_repo", inRepoPath},
+		{"empty", emptyFile},
+		{"whitespace", spaceFile},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			var oaCalls atomic.Int32
+			s := mock(t, func(name string, _ http.ResponseWriter, _ *http.Request, _ string) bool {
+				if strings.HasPrefix(name, "openalex_") {
+					oaCalls.Add(1)
+				}
+				return false
+			})
+			s.OpenAlexKeyFile = tc.path
+			r := s.Sweep(t.Context(), sample(), Policy{})
+			oa := source(t, r, "openalex_works")
+			if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.HTTPStatus != 0 || oaCalls.Load() != 0 {
+				t.Fatalf("%s: bad key file was not rejected before network: state=%s oa=%+v calls=%d", tc.name, r.State, oa, oaCalls.Load())
 			}
 		})
 	}
