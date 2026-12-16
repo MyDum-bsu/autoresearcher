@@ -119,7 +119,7 @@ CURATED_STARTER_PROBLEMS: list[dict[str, Any]] = [
         "strategy": "evolutionary_witness",
         "evaluator": "formal_conjecture_witness",
         "params": {"bins": 8},
-        "summary": "Sharpen upper and lower bounds for the Erdos minimum overlap constant c in [0.379005, 0.380924].",
+        "summary": "Strictly improve either endpoint of the minimum overlap interval in the December 2026 record registry.",
         "priority": 1,
         "tags": ["erdos", "minimum-overlap", "step-functions", "LP"],
     },

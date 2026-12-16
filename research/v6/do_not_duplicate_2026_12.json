@@ -221,6 +221,9 @@
     },
     {
       "id": "dnd-erdos36-dec2026-records",
+      "records": [
+        {"aliases": ["fc-erdos-0036", "erdos 36", "erdos problem 36", "minimum overlap"], "lower": "0.38063623", "upper": "0.380854891578882760"}
+      ],
       "title": "Erdos #36 (Minimum Overlap) Superseded Bounds Through Dec-2026 World Records (upper 0.38085489 / Lean 0.3808556355; lower 0.38063623)",
       "status": "SUPERSEDED_RECORD_2026",
       "attribution": "Upper 0.380854891578882760 / Lean 4 0.3808556355 (18,816-step, teorth/optimizationproblems & erdosproblemaday.com, Nov-Dec 2026); Lower 0.38063623 (J. P. Samar, Lean 4, 2026)",
@@ -247,6 +250,9 @@
     },
     {
       "id": "dnd-frankl-union-closed-oct2026-record",
+      "records": [
+        {"aliases": ["frankl", "union closed"], "lower": "0.3828852549667978"}
+      ],
       "title": "Frankl Union-Closed Conjecture Oct-2026 Record (0.38288525) & Single-Coordinate Mean-Weighted Ceiling (0.38288526)",
       "status": "SUPERSEDED_RECORD_2026",
       "attribution": "Simone Costa & Ankan Sadhu (arXiv:2610.02295, Oct 2026: 0.3828852549667978; single-coordinate uniform mean-weighted coupling ceiling 0.3828852599667)",
@@ -272,6 +278,11 @@
     },
     {
       "id": "dnd-kissing-4pt-sdp-nov2026-records",
+      "records": [
+        {"aliases": ["tau5", "kissing 5", "kissing number 5", "kissing number d 5"], "lower": "40", "upper": "43"},
+        {"aliases": ["tau6", "kissing 6", "kissing number 6", "kissing number d 6"], "lower": "72", "upper": "76"},
+        {"aliases": ["tau7", "kissing 7", "kissing number 7", "kissing number d 7"], "lower": "126", "upper": "132"}
+      ],
       "title": "Kissing Number 4-Point SDP Nov-2026 Records (tau_5 <= 43, tau_6 <= 76, tau_7 <= 132)",
       "status": "FORMALLY_SOLVED_LEAN4_2026",
       "attribution": "Tejasvi Singh Tomar (Nov 2026, exact rational 4-point Lasserre SDP + Lean 4: tau_5 <= 43, tau_6 <= 76, tau_7 <= 132; superseding 3-point bounds 44, 78, 134)",

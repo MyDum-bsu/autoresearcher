@@ -4,6 +4,10 @@
 
 This repository studies when a guaranteed control problem can be reformulated as adaptive robust optimization without changing the controller’s information. It pairs **SymPy exact-grid falsification (T1–T7)**, **exact rational LP and Bellman oracles**, the offline **Autoresearcher v5** Go engine, and a **174-entry `#print axioms` Lean 4 inventory (22 imported proof modules, `0 sorry`)**, alongside the **OPR-14** two-stage selection development (`research/opr14/`) and the revised 81-page BSU master's thesis (`thesis/`).
 
+## Novelty screening and proof archives
+
+[Autoresearcher v6.1](docs/V61_ENGINE.md) checks candidate claims against exact record thresholds and the arXiv Atom feed before launching a proof search. The Go CLI also exports offline proof explorers and reports research costs from SQLite.
+
 ## Offline research engine
 
 [Autoresearcher v5](docs/V5_ENGINE.md) freezes one problem, checks priority and attacks the claim before synthesis. The [worked examples](examples/v5/) cover two-stage selection, minimum overlap and Lean 4. The controller preserves refutations and binds independent review to the replayed evidence. A local run has no publication authority.

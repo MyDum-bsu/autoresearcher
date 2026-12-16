@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"autoresearcher/internal/novelty"
+	roi "autoresearcher/internal/telemetry"
 	"autoresearcher/internal/v6/tactics"
 	"autoresearcher/internal/v6/telemetry"
 	"autoresearcher/internal/v6/tracks"
@@ -21,6 +23,7 @@ import (
 
 // Options configures `ar-v6 loop`.
 type Options struct {
+	Literature  novelty.Literature
 	Track       string
 	MaxWaves    int
 	Infinite    bool
@@ -106,6 +109,24 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		return openProblems[i].ID < openProblems[j].ID
 	})
 
+	var ledger *roi.Store
+	if !opts.DryRun {
+		if opts.TelemetryDB == "" {
+			opts.TelemetryDB = roi.DefaultDB
+		}
+		opts.TelemetryDB, err = filepath.Abs(opts.TelemetryDB)
+		if err != nil {
+			return Summary{}, err
+		}
+		ledger, err = roi.Open(opts.TelemetryDB)
+		if err != nil {
+			return Summary{}, err
+		}
+		defer ledger.Close()
+		if opts.Literature == nil {
+			opts.Literature = novelty.NewArXiv()
+		}
+	}
 	var store *telemetry.Store
 	if opts.TelemetryDB != "" {
 		store, err = telemetry.Open(opts.TelemetryDB)
@@ -144,16 +165,6 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		prob := openProblems[(wave-1)%len(openProblems)]
 		t0 := time.Now()
 
-		// Hard fail-closed Do-Not-Duplicate gate before spending any compute.
-		dnd, derr := reg.CheckDup(prob.ID + " " + prob.Title)
-		if derr != nil {
-			return sum, derr
-		}
-		if dnd.Blocked {
-			return sum, fmt.Errorf("HARD STOP: problem %s (%s) matched Do-Not-Duplicate entry %s (%s)",
-				prob.ID, prob.Title, dnd.EntryID, dnd.Policy)
-		}
-
 		strategy := prob.Strategy
 		if strategy == "" {
 			if prob.Evaluator == "lean_proof_search" {
@@ -176,6 +187,13 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		}
 
 		if opts.DryRun {
+			dnd, err := reg.CheckDup(prob.ID + " " + prob.Title)
+			if err != nil {
+				return sum, err
+			}
+			if dnd.Blocked {
+				return sum, fmt.Errorf("HARD STOP: %s matched %s", prob.ID, dnd.EntryID)
+			}
 			wr.Status = "dry_run_ok"
 			wr.ElapsedMS = time.Since(t0).Milliseconds()
 			if store != nil {
@@ -201,6 +219,18 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			continue
 		}
 
+		candidate := novelty.Candidate{ProblemID: prob.ID, Title: prob.Title, Keywords: prob.Tags[:min(2, len(prob.Tags))]}
+		gate, err := ledger.Screen(ctx, reg, opts.Track, candidate, opts.Literature)
+		if err != nil {
+			return sum, err
+		}
+		if gate.Verdict != novelty.Pass {
+			return sum, fmt.Errorf("HARD STOP: %s %s (%s)", prob.ID, gate.Verdict, gate.Reason)
+		}
+		if err := ctx.Err(); err != nil {
+			return sum, err
+		}
+		computeStart := time.Now()
 		waveDir := filepath.Join(outDir, fmt.Sprintf("wave_%03d_%s", wave, prob.ID))
 		if err := os.MkdirAll(waveDir, 0o755); err != nil {
 			return sum, err
@@ -269,6 +299,11 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			wr.SorryAfter = repairRes.SorryAfter
 			wr.ApolloTargetFile = targetLean
 			wr.ApolloOutputFile = repairedLean
+			// Account for orchestration in addition to the latency already
+			// recorded in lemma_events, without counting that latency twice.
+			if err := ledger.RecordSearch(gate, overhead(computeStart, repairRes.ReplLatencyMS), status == "lean_proof_search_executed"); err != nil {
+				return sum, err
+			}
 			wr.ElapsedMS = time.Since(t0).Milliseconds()
 			sum.Waves = append(sum.Waves, wr)
 			sum.WavesCompleted = wave
@@ -317,6 +352,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			return sum, rerr
 		}
 		var parsed struct {
+			ElapsedMS      float64 `json:"elapsed_ms"`
 			BestFitness    float64 `json:"best_fitness"`
 			BestCertified  bool    `json:"best_certified"`
 			PrunedBranches int     `json:"pruned_branches"`
@@ -327,12 +363,19 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		wr.BestFitness = parsed.BestFitness
 		wr.Certified = parsed.BestCertified
 		wr.PrunedBranches = parsed.PrunedBranches
+		if err := ledger.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.Certified); err != nil {
+			return sum, err
+		}
 		wr.ElapsedMS = time.Since(t0).Milliseconds()
 		sum.Waves = append(sum.Waves, wr)
 		sum.WavesCompleted = wave
 	}
 
 	return sum, nil
+}
+
+func overhead(start time.Time, loggedMS float64) roi.Usage {
+	return roi.Usage{WallMS: max(0, float64(time.Since(start))/float64(time.Millisecond)-loggedMS)}
 }
 
 func problemDim(prob tracks.Problem) int {

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Proof explorer</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 30 16 5 30 30Z"/><path d="M7 30 20 8 33 30ZM13 30 24 12 34 30"/></g></svg>
+    Autoresearcher</div>
+  <span>Proof explorer</span>
+  <button id="print">Print <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 8V3h12v5M6 18H2V8h20v10h-4M6 14h12v8H6zM17 11h2"/></svg></button>
+</header>
+<main>
+  <section id="intro">
+    <div class="summary">
+      <h1 id="title"></h1>
+      <div id="formula" hidden></div>
+      <p id="counts"></p>
+    </div>
+    <figure>
+      <h2 id="chart-title"></h2>
+      <div id="legend"></div>
+      <svg id="chart" viewBox="0 0 520 202" role="img" aria-labelledby="chart-title"></svg>
+      <label for="point" id="reading"></label>
+      <input type="range" min="0" id="point" aria-label="Comparison point">
+      <figcaption id="source"></figcaption>
+    </figure>
+  </section>
+  <section id="atlas">
+    <div class="line"><h2>Theorems</h2><span id="position"></span></div>
+    <nav aria-label="Theorems" id="proofs"></nav>
+    <div class="workspace">
+      <section class="map">
+        <div class="line"><h3>Dependency map</h3><button id="reset">Return to theorem</button></div>
+        <div id="graph"></div>
+        <p id="graph-note">Direct references in the Lean source. Select a declaration to follow its dependencies.</p>
+        <details id="index">
+          <summary id="index-label">All declarations</summary>
+          <input type="search" id="search" placeholder="Find a lemma or definition" aria-label="Search declarations">
+          <div id="results"></div>
+        </details>
+      </section>
+      <section class="inspector">
+        <div class="line"><h3>Lean 4</h3>
+          <div id="tabs"><button id="proof">Source</button><button id="goal">Frozen goal</button></div>
+        </div>
+        <p id="location"></p>
+        <pre tabindex="0"><code id="code"></code></pre>
+      </section>
+    </div>
+    <details id="ledger">
+      <summary><span class="check">✓</span> Theorem receipt <span id="passed">bwrap + leanchecker</span><span>sorry=0</span><span>SHA-256 matched</span></summary>
+      <div id="audit"></div>
+    </details>
+  </section>
+</main>
+<footer>Autoresearcher · 6.1 <span>Local proof archive</span></footer>
+<script>/*KATEX*/</script>
+<script>const data = /*DATA*/;
+/*SCRIPT*/</script>
+</body>
+</html>

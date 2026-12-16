@@ -1,0 +1,125 @@
+:root {
+  --paper: #f8f7f1;
+  --ink: #162b32;
+  --soft: #4f6062;
+  --line: #c7cdc6;
+  --blue: #005f99;
+  --rust: #a64714;
+  --well: #eeeee7;
+  font: 16px/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper);
+  color: var(--ink);
+}
+* {box-sizing:border-box}
+body {width:min(1320px,91%);margin:0 auto 2rem}
+header,footer,.line, #legend, #reading, .brand, #print {display:flex;align-items:center;gap:1rem}
+header {height:76px;border-bottom:1px solid var(--ink)}
+header span,#position,footer,figcaption,#graph-note,#location,small {color:var(--soft);font-size:.84rem}
+.brand {font-weight:650;gap:.65rem;letter-spacing:-.03em;font-size:1.15rem}
+.brand svg,.check {color:var(--blue)}
+#print {margin-left:auto;gap:.5rem}
+button,input,summary,.vertex {touch-action:manipulation}
+button,input,summary {font:inherit;color:inherit}
+button,summary {cursor:pointer}
+button {background:none;border:0;font-size:.88rem;padding:0 12px;min-height:44px;transition:background .15s ease-out,color .15s ease-out}
+button:hover,summary:hover {color:var(--blue);background:var(--well)}
+button:active {transform:translateY(1px)}
+button:disabled {pointer-events:none;color:var(--soft)}
+:focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
+h1,h2,h3,p,figure,pre {margin:0}
+h1,h2 {font-family:Georgia,"Times New Roman",serif;font-weight:400;line-height:1.08;letter-spacing:-.036em}
+#intro {display:grid;grid-template-columns:1.23fr 1fr;gap:6%;padding:48px 0 42px;align-items:center}
+#intro>*, .workspace>* {min-width:0}
+h1 {font-size:clamp(2.3rem,3.45vw,3.65rem);text-wrap:balance;overflow-wrap:anywhere}
+#formula {margin:1.5rem 0;overflow:auto;font-size:1.4rem;color:var(--blue)}
+math {text-align:left}
+#counts {white-space:pre-wrap;font-size:.9rem;margin-top:1.4rem;color:var(--soft)}
+figure h2 {font-size:1.6rem}
+#legend {font-size:.85rem;margin:.65rem 0;flex-wrap:wrap;gap:.25rem 1.2rem}
+#legend span:before,#reading span:before {display:inline-block;content:"";width:1.3em;margin-right:.5em;vertical-align:middle;border-top:2px solid}
+#legend .prior:before,#reading .prior:before {border-top-style:dashed}
+.prior {color:var(--rust)}
+.current {color:var(--blue)}
+#chart {display:block;width:100%;cursor:crosshair;overflow:visible}
+polyline,.rule,.edge,.cursor {fill:none;stroke:currentColor;stroke-width:2.6}
+polyline.prior {stroke-dasharray:6 4}
+circle {fill:currentColor;stroke:var(--paper);stroke-width:1.5}
+.rule,.cursor {stroke:var(--line);stroke-width:1}
+.cursor {stroke:var(--soft);stroke-dasharray:2 3}
+text {fill:var(--soft);font-size:14px}
+#reading {font-size:.89rem;font-weight:600;flex-wrap:wrap;gap:.3rem 1rem}
+#point {width:100%;margin:0;height:32px;accent-color:var(--blue);cursor:ew-resize}
+figcaption {line-height:1.4}
+#atlas {border-top:1px solid var(--ink)}
+.line,footer {justify-content:space-between}
+.line {min-height:60px}
+.line h2 {font-size:1.95rem}
+h3 {font-size:1.05rem;font-weight:600;letter-spacing:-.025em}
+#proofs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,206px),1fr));border-block:1px solid var(--line)}
+#proofs button {display:flex;gap:.72rem;text-align:left;align-items:baseline;padding:1.1rem;font-size:.94rem;line-height:1.35;overflow-wrap:anywhere}
+#proofs button+button {border-left:1px solid var(--line)}
+button[aria-pressed=true] {color:var(--blue);background:#e5eff2;box-shadow:inset 0 2px currentColor}
+#proofs small {color:inherit;font-size:.78rem;white-space:nowrap}
+.workspace {display:grid;grid-template-columns:1fr 1.1fr;gap:4%;padding:16px 0 28px}
+#graph {max-height:360px;overflow:auto;background:var(--well);border-radius:5px}
+#graph svg {width:100%;display:block}
+.vertex {cursor:pointer}
+.vertex rect {fill:var(--paper);stroke:#a9b8b8;transition:fill .15s ease-out}
+.vertex text {font-size:16px;fill:var(--ink);font-weight:500}
+.vertex .kind {font-size:13px;fill:var(--soft);font-weight:400}
+.vertex:is(:hover,:focus-visible) rect {fill:#e0ecf3;stroke:var(--blue)}
+.vertex.active {cursor:default}
+.vertex.active rect {fill:var(--ink);stroke:var(--ink)}
+.vertex.active text {fill:var(--paper)}
+.vertex.active .kind {fill:#c8dce4}
+.edge {stroke:#708790;stroke-width:1.4}
+#graph-note {padding:.7rem 0}
+summary {min-height:44px;padding:.7rem 0;font-size:.91rem}
+#search {background:var(--well);border:1px solid var(--line);padding:.6rem .9rem;width:100%;border-radius:4px;min-height:44px}
+#results {max-height:295px;overflow:auto}
+#results button {text-align:left;display:block;width:100%;padding:.62rem;overflow-wrap:anywhere}
+#results small {display:block}
+#tabs {display:flex}
+#tabs button[aria-pressed=true] {background:var(--paper);box-shadow:inset 0 -2px currentColor}
+#location {background:#233b43;color:#dbe5e3;padding:.75rem 1rem;border-radius:5px 5px 0 0;overflow-wrap:anywhere}
+pre {background:#142a32;color:#f0f1e8;padding:1.2rem;border-radius:0 0 5px 5px;max-height:354px;min-height:170px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;tab-size:2}
+code {font: .86rem/1.65 ui-monospace,monospace;font-variant-ligatures:none}
+code b {font-weight:500;color:#f4b97b}
+#ledger {border-block:1px solid var(--line)}
+#ledger summary {padding:1.1rem 0;line-height:2}
+#ledger span {margin:0 .8rem}
+#passed,.check {color:#086450;font-weight:600}
+#audit {display:grid;grid-template-columns:minmax(150px,25%) auto;gap:12px;padding:1.5rem 0;overflow-wrap:anywhere;font-size:.88rem}
+#audit strong {font-weight:550}
+footer {padding:1.1rem 0}
+@media(max-width:940px) {
+  #intro,.workspace {grid-template-columns:1fr;gap:24px}
+  #intro {padding:30px 0}
+  #proofs {grid-template-columns:1fr}
+  #proofs button {padding:.7rem .5rem}
+  #proofs button+button {border-left:0;border-top:1px solid var(--line)}
+  #chart text,.vertex .kind {font-size:16px}
+  .vertex text {font-size:19px}
+  .line h2 {font-size:1.6rem}
+  #ledger span {margin:0 .4rem}
+  #ledger #passed {display:block}
+  #audit {display:block}
+  #audit strong {display:block;margin:.8rem 0 .25rem}
+  header {height:62px;gap:.5rem}
+  header span {display:none}
+  #formula {font-size:1.17rem}
+  #counts {font-size:.8rem}
+  #reading {font-size:.82rem}
+  h1 {font-size:clamp(1.87rem,7vw,2.5rem)}
+}
+@media(prefers-reduced-motion:reduce){* {transition:none!important;transform:none!important}}
+@media print {
+  body {width:100%;margin:0}
+  #print,#index,#reset,#point {display:none}
+  pre,#graph,#proofs {max-height:none;overflow:visible}
+  pre,code b {background:none;color:var(--ink)}
+  #proofs {display:block}
+  #proofs button[aria-pressed=false] {display:none}
+  figure,#graph,pre {break-inside:avoid}
+}

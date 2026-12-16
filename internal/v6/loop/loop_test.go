@@ -6,8 +6,34 @@ import (
 	"path/filepath"
 	"testing"
 
+	"autoresearcher/internal/novelty"
+	roi "autoresearcher/internal/telemetry"
 	"autoresearcher/internal/v6/telemetry"
 )
+
+func TestIncompleteLiteratureStopsBeforeCompute(t *testing.T) {
+	tmp := t.TempDir()
+	dir, db := filepath.Join(tmp, "waves"), filepath.Join(tmp, "ledger.db")
+	sum, err := Run(t.Context(), Options{
+		Track: "track3", TelemetryDB: db, OutDir: dir,
+		Literature: novelty.SearchFunc(func(context.Context, []string) ([]novelty.Paper, error) { return nil, context.DeadlineExceeded }),
+	})
+	if err == nil || sum.WavesCompleted != 0 {
+		t.Fatal("failed to block computation")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("wave artifacts before pass")
+	}
+	s, err := roi.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := s.Stats()
+	if err != nil || r.Total.Manual != 1 || r.Total.LeanAttempts != 0 {
+		t.Fatal(r, err)
+	}
+}
 
 func TestDryRunAllThreeTracksAndStopFile(t *testing.T) {
 	ctx := context.Background()
@@ -75,6 +101,7 @@ func TestP17Track3RoutesLeanProofSearchWithoutNumericalProbe(t *testing.T) {
 	// and lean_proof_search (fc-erdos-0028, fc-hadwiger-nelson). Run enough waves to hit both.
 	sum, err := Run(ctx, Options{
 		Track:       "track3",
+		Literature:  novelty.SearchFunc(func(context.Context, []string) ([]novelty.Paper, error) { return nil, nil }),
 		MaxWaves:    6,
 		TelemetryDB: db,
 		DryRun:      false,

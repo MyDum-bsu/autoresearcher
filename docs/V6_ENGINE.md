@@ -1,5 +1,7 @@
 # Autoresearcher v6 Engine Reference
 
+See [v6.1](V61_ENGINE.md) for the live pre-proof gate on non-dry loop waves, the local proof explorer, and the SQLite development library now required to build the loop.
+
 Autoresearcher v6 upgrades the offline `v5` verifier into a Mathlib-enabled frontier formal proof, evolutionary witness discovery, telemetry, and publication engine (`bin/ar-v6` + `engine/v6/`), while keeping `go.mod` zero-external-dependency (`GOPROXY=off`) and preserving all `v5` contracts and `verification/lean/.lake/packages` caches (`LAKE_NO_CACHE=true`, never `lake update`).
 
 ## 1. CLI Quick Reference (`bin/ar-v6`)

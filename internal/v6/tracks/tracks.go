@@ -30,6 +30,14 @@ type DNDEntry struct {
 	Aliases        []string `json:"aliases"`
 	Patterns       []string `json:"patterns"`
 	OpenExceptions []string `json:"open_exceptions"`
+	Records        []Record `json:"records,omitempty"`
+}
+
+// Record keeps decimal and rational thresholds exact across JSON round trips.
+type Record struct {
+	Aliases []string `json:"aliases"`
+	Lower   string   `json:"lower,omitempty"`
+	Upper   string   `json:"upper,omitempty"`
 }
 
 // DNDMatch describes why a query was blocked by the Do-Not-Duplicate registry.

@@ -331,7 +331,9 @@ def test_p17_p18_exactness_regressions(tmp_path: pathlib.Path) -> None:
         make_evaluator("lean_proof_search", problem_id="fc-kakeya-d4")
 
     track_files = sorted((REPO_ROOT / "research/v6/tracks").glob("track*.json"))
-    assert len(track_files) == 3
+    assert [path.name.split("_", 1)[0] for path in track_files] == [
+        "track1", "track2", "track3", "track4", "track5"
+    ]
     rng_all = random.Random(7)
     for tf in track_files:
         pack = json.loads(tf.read_text(encoding="utf-8"))
@@ -473,6 +475,7 @@ def test_conjectures_importer_blocks_dnd_compound_and_fall2026(tmp_path: pathlib
     assert match_dnd("Hadwiger-Nelson 6 vs 7", reg) is None
     assert match_dnd("Hadwiger\u2013Nelson 6 vs 7", reg) is None
     assert match_dnd("Lonely Runner n=11", reg) is None
+    assert match_dnd("Erdos #36 <= 0.380924", reg) is not None
 
     synthetic = [
         {"id": "bad-rh", "title": "Riemann Hypothesis", "summary": "RH"},
@@ -500,6 +503,7 @@ def test_conjectures_importer_blocks_dnd_compound_and_fall2026(tmp_path: pathlib
 
     pack_out = tmp_path / "track3.json"
     pack = build_track3_pack(out_path=pack_out, fetch_live=False)
+    assert "fc-erdos-0036" in {p["id"] for p in pack["problems"]}
     assert len(pack["problems"]) >= 15
     assert pack["filtered_out_count"] == 0
 
