@@ -275,3 +275,24 @@ func TestExactVerifierPredicate(t *testing.T) {
 	assertProofs(t, report.TrackSummary, trusted, 0.166667)
 	assertReport(t, s, pythonReport(t, s.DBPath))
 }
+
+func TestPythonComparatorRequiresOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "python-input.db")
+	var events []map[string]any
+	for _, value := range []any{true, false, 2, 1.5, "false", "0"} {
+		events = append(events, map[string]any{
+			"stage": "verify", "source": "verifier", "comparator_pass": value,
+		})
+	}
+	py := pythonReport(t, path, events...)
+	r := assertReport(t, openStore(t, path), py)
+	assertProofs(t, r.TrackSummary, 1, 0.166667)
+	if len(r.Events) != len(events) {
+		t.Fatalf("got %d events, want %d", len(r.Events), len(events))
+	}
+	for i, e := range r.Events {
+		if e.ComparatorPass != (i == 0) {
+			t.Errorf("input %v stored comparator_pass=%v", events[i]["comparator_pass"], e.ComparatorPass)
+		}
+	}
+}

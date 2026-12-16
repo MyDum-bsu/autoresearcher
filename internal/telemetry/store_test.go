@@ -3,6 +3,7 @@ package telemetry
 import (
 	"encoding/json"
 	"encoding/xml"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -118,5 +119,23 @@ func TestInvalidPaths(t *testing.T) {
 			s2.Close()
 			t.Fatalf("expected non-persistent path %q to be rejected", bad)
 		}
+	}
+}
+
+func TestOpenPreservesInvalidFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-sqlite.db")
+	const data = "not a SQLite database\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{path, filepath.Join(path, "nested.db")} {
+		if s, err := Open(name); err == nil {
+			s.Close()
+			t.Fatalf("unexpectedly opened %q", name)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != data {
+		t.Fatalf("invalid file changed on open: %q, err = %v", got, err)
 	}
 }
