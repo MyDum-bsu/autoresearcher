@@ -26,6 +26,7 @@ import sys
 import tempfile
 from typing import Any
 
+from engine.v6.compressor import replay_args, replay_env
 from engine.v6.path_guard import reject_symlink_chain
 from engine.v6.publish.dag_parser import parse_lemma_dag
 from engine.v6.publish.explorer import write_explorer_html
@@ -199,20 +200,19 @@ def _run_live_verifier_replay(
             target_decl,
             "--receipt",
             str(live_receipt_path),
+            *replay_args(),
         ]
         if challenge_decl:
             cmd.extend(["--challenge-decl", challenge_decl])
         proc = subprocess.run(
             cmd,
-            capture_output=True,
-            text=True,
+            env=replay_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             timeout=300,
         )
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
-            raise ValueError(
-                f"live verifier replay rejected target {target_decl!r} (exit {proc.returncode}): {detail[:600]}"
-            )
+            raise ValueError(f"live verifier replay rejected target {target_decl!r} (exit {proc.returncode})")
         if not live_receipt_path.is_file():
             raise ValueError("live verifier replay exited 0 without writing audit receipt")
         live_receipt = validate_receipt_and_sources(challenge, solution, live_receipt_path)

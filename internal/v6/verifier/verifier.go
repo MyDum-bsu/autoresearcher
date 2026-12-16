@@ -1,6 +1,7 @@
 package verifier
 
 import (
+	"autoresearcher/internal/novelty"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -30,14 +31,17 @@ var validTargetDeclRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z
 
 // Options configures a Zero-Drift Mathlib Lean 4 verification run.
 type Options struct {
-	ChallengePath string
-	SolutionPath  string
-	TargetDecl    string
-	ChallengeDecl string
-	ReceiptPath   string
-	LeanRoot      string
-	BwrapPath     string
-	Timeout       time.Duration
+	Clearance        novelty.Config
+	Track, ProblemID string
+	Snapshot         *novelty.TargetSnapshot
+	ChallengePath    string
+	SolutionPath     string
+	TargetDecl       string
+	ChallengeDecl    string
+	ReceiptPath      string
+	LeanRoot         string
+	BwrapPath        string
+	Timeout          time.Duration
 }
 
 // FileDigest records path, SHA-256 hash, and line count of a Solution Lean file.
@@ -50,6 +54,7 @@ type FileDigest struct {
 // Receipt is emitted as audit-receipt.json for both verified and rejected runs.
 type Receipt struct {
 	SchemaVersion     string       `json:"schema_version"`
+	Outcome           string       `json:"outcome,omitempty"`
 	Status            string       `json:"status"`
 	FailureCode       string       `json:"failure_code"`
 	FailureDetail     string       `json:"failure_detail,omitempty"`
@@ -357,7 +362,8 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.ExtraFiles = []*os.File{statusW}
 
-	var stdoutBuf, stderrBuf bytes.Buffer
+	novelty.ProcessGroup(cmd)
+	var stdoutBuf, stderrBuf novelty.LimitedBuffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
 
@@ -378,7 +384,7 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 	statusDone := make(chan struct{})
 	go func() {
 		defer close(statusDone)
-		statusBytes, _ = io.ReadAll(statusR)
+		statusBytes, _ = io.ReadAll(io.LimitReader(statusR, 2<<20))
 		_ = statusR.Close()
 	}()
 
@@ -739,6 +745,20 @@ func copyFileStrict(src, dst string, perm os.FileMode) error {
 	return os.WriteFile(dst, data, perm)
 }
 
+// Preflight is shared by both CLI front doors and the verifier. The second
+// check revalidates policy and freshness without reopening the challenge.
+func (o *Options) Preflight(ctx context.Context) (novelty.Authorized, error) {
+	params := map[string]any{}
+	if o.ChallengeDecl != "" {
+		params["challenge_decl"] = o.ChallengeDecl
+	}
+	a, err := novelty.RequireClearance(ctx, novelty.Request{Config: o.Clearance, Track: o.Track, ProblemID: o.ProblemID, Path: o.ChallengePath, Kind: novelty.Lean, TargetDecl: o.TargetDecl, Snapshot: o.Snapshot, Params: params, VerifyOnly: true})
+	if err == nil {
+		o.Snapshot = a.Snapshot()
+	}
+	return a, err
+}
+
 // Verify runs the full Zero-Drift Mathlib Lean 4 verification pipeline with
 // pre-compilation static screening, full ancestor-chain symlink rejection,
 // mandatory Linux kernel sandboxing (`bwrap --unshare-net --die-with-parent`),
@@ -779,7 +799,11 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return receipt, err
 	}
 
-	if opts.ChallengePath == "" || opts.SolutionPath == "" || opts.TargetDecl == "" {
+	if opts.ChallengePath == "" {
+		receipt.FailureCode = novelty.ErrMissingTarget.Error()
+		return receipt, novelty.ErrMissingTarget
+	}
+	if opts.SolutionPath == "" || opts.TargetDecl == "" {
 		return finalize("COMPILE_ERROR", "challenge, solution, and target are required", nil)
 	}
 	if !validTargetDeclRe.MatchString(opts.TargetDecl) {
@@ -812,6 +836,10 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	}
 
 	chalInfo, err := ensureNoSymlink(challengeAbs, "Challenge.lean")
+	if errors.Is(err, os.ErrNotExist) {
+		receipt.FailureCode = novelty.ErrMissingTarget.Error()
+		return receipt, novelty.ErrMissingTarget
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "symlink forbidden") {
 			return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
@@ -822,11 +850,19 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize("FORBIDDEN_CONSTRUCT", "Challenge.lean must be a regular file", nil)
 	}
 
-	challengeBytes, err := os.ReadFile(challengeAbs)
+	authorized, err := opts.Preflight(ctx)
 	if err != nil {
-		return finalize("COMPILE_ERROR", fmt.Sprintf("read Challenge.lean: %v", err), err)
+		receipt.FailureCode = "BLOCKED_CLEARANCE"
+		if errors.Is(err, novelty.ErrMissingTarget) {
+			receipt.FailureCode = err.Error()
+		}
+		return receipt, err
 	}
-	receipt.ChallengeSHA256 = sha256Hex(challengeBytes)
+	if authorized.Archive() {
+		receipt.Outcome = "archive_replay"
+	}
+	challengeBytes := authorized.Bytes()
+	receipt.ChallengeSHA256 = authorized.Snapshot().Digest()
 
 	solEntries, err := collectSolutionFiles(challengeAbs, solutionAbs)
 	if err != nil {
@@ -940,10 +976,11 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		}
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
-	stageChallengeFile := filepath.Join(challengeSrcDir, "Challenge.lean")
-	if err := os.WriteFile(stageChallengeFile, challengeBytes, 0o444); err != nil {
+	stageChallengeFile, err := authorized.MaterializeImmutableTarget(challengeSrcDir)
+	if err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
+	challengeSrcDir = filepath.Dir(stageChallengeFile)
 	trustedChallengeOlean := filepath.Join(challengeOleanDir, "Challenge.olean")
 	if out, cerr := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
 		WorkRoot: workRoot,

@@ -16,7 +16,7 @@ OFFLINE_PYTHON = $(if $(findstring /,$(PYTHON)),$(abspath $(PYTHON)),$(PYTHON))
 
 verify: verify-claim
 
-verify-all: verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+verify-all: verify-tables verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
 
 .PHONY: verify-v5 verify-offline
 # Go 1.27 reads telemetry mode from its configuration directory. Leave the host setting alone.
@@ -27,7 +27,15 @@ verify-v5:
 		$(OFFLINE_GO_ENV) go vet ./...; \
 		$(OFFLINE_GO_ENV) go test -count=1 -timeout=40m ./...
 
-verify-offline:
+.PHONY: verify-tables
+verify-tables:
+	@set -eu; config=$$(mktemp -d); tmpbin=$$(mktemp -d); \
+		trap 'rm -rf "$$config" "$$tmpbin"' EXIT; \
+		$(OFFLINE_GO_ENV) go telemetry off; \
+		$(OFFLINE_GO_ENV) go build -o "$$tmpbin/autoresearcher" ./cmd/autoresearcher; \
+		$(OFFLINE_GO_ENV) "$$tmpbin/autoresearcher" table-check --producer star-convex --tex internal/tablecheck/testdata/star_convex_p3.tex --label tab:pep
+
+verify-offline: verify-tables
 	@test -f "$$ARO_LH_REPO/.next/standalone/server.js" && \
 		test -f "$$ARO_LH_REPO/skills/learnharness/scripts/graph.py" && command -v node >/dev/null || \
 		{ echo 'Set ARO_LH_REPO to a built LearnHarness v0.7.0 checkout and install Node.js' >&2; exit 1; }
@@ -36,8 +44,11 @@ verify-offline:
 	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -c 'import json, os, pathlib, sys; \
 		root = pathlib.Path(os.environ["ARO_LH_REPO"]); \
 		json.loads((root/"package.json").read_text()).get("version") == "0.7.0" or sys.exit("Expected LearnHarness v0.7.0")'
-	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -m pytest --require-complete -q -rs
-	@$(OFFLINE_TEST_ENV) $(PYTHON) -B -O -m pytest --require-complete -q -rs
+	@set -eu; config=$$(mktemp -d); trap 'rm -rf "$$config"' EXIT; \
+		$(OFFLINE_GO_ENV) go telemetry off; \
+		replay=$$($(OFFLINE_GO_ENV) go run ./internal/novelty/testdata/offline "$$config"); \
+		$(OFFLINE_TEST_ENV) AR_V6_VERIFY_ARGS="$$replay" $(PYTHON) -B -m pytest --require-complete -q -rs; \
+		$(OFFLINE_TEST_ENV) AR_V6_VERIFY_ARGS="$$replay" $(PYTHON) -B -O -m pytest --require-complete -q -rs
 	@$(OFFLINE_TEST_ENV) $(MAKE_COMMAND) PYTHON="$(OFFLINE_PYTHON)" verify-v5 verify-all verify-lean-compile
 
 verify-engine:

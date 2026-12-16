@@ -1,28 +1,30 @@
 package tactics
 
 import (
+	"autoresearcher/internal/novelty"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 // RepairOptions configures an APOLLO cheap-first tactic repair cascade run.
 type RepairOptions struct {
-	File        string
-	Out         string
-	LeanRoot    string
-	TelemetryDB string
-	RunID       string
-	Track       string
-	ProblemID   string
-	Wave        int
-	Stage       string
+	Clearance                  novelty.Config
+	Snapshot                   *novelty.TargetSnapshot
+	TargetDecl, MaterializeDir string
+	File                       string
+	Out                        string
+	LeanRoot                   string
+	TelemetryDB                string
+	RunID                      string
+	Track                      string
+	ProblemID                  string
+	Wave                       int
+	Stage                      string
 }
 
 // RepairResult captures the JSON output of engine.v6.apollo_cascade.
@@ -46,6 +48,7 @@ type RepairResult struct {
 
 // CompressOptions configures a grh-lean 3-stage proof compression run.
 type CompressOptions struct {
+	Clearance   novelty.Config
 	Challenge   string
 	Solution    string
 	Target      string
@@ -107,7 +110,18 @@ func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 	if err != nil {
 		return RepairResult{}, err
 	}
-	args := []string{"-B", "-m", "engine.v6.apollo_cascade", "--file", opts.File, "--out", opts.Out}
+	a, err := novelty.RequireClearance(ctx, novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: opts.ProblemID, Kind: novelty.Lean, Path: opts.File, Snapshot: opts.Snapshot, TargetDecl: opts.TargetDecl})
+	if err != nil {
+		return RepairResult{}, err
+	}
+	path, err := a.MaterializeImmutableTarget(opts.MaterializeDir)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	if opts.MaterializeDir == "" {
+		defer os.RemoveAll(filepath.Dir(path))
+	}
+	args := []string{"-B", "-m", "engine.v6.apollo_cascade", "--file", path, "--out", opts.Out}
 	if opts.LeanRoot != "" {
 		args = append(args, "--lean-root", opts.LeanRoot)
 	}
@@ -130,23 +144,12 @@ func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 		args = append(args, "--stage", opts.Stage)
 	}
 
-	cmd := exec.CommandContext(ctx, pyBin, args...)
-	cmd.Dir = repoRoot
-	cmd.Env = append(os.Environ(), "LAKE_NO_CACHE=true")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-
+	stdout, runErr := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, nil)
 	var res RepairResult
-	if jerr := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &res); jerr != nil {
-		return RepairResult{}, fmt.Errorf("apollo_cascade parse failed (err=%v): stdout=%q stderr=%q",
-			runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err != nil {
+		return RepairResult{}, fmt.Errorf("apollo_cascade invalid output (exit=%v)", runErr)
 	}
-	if runErr != nil {
-		return res, fmt.Errorf("apollo_cascade exited with error: %w (%s)", runErr, strings.TrimSpace(stderr.String()))
-	}
-	return res, nil
+	return res, runErr
 }
 
 // Compress invokes grh-lean 3-stage proof compression with Pillar 1 zero-drift re-verification.
@@ -154,6 +157,9 @@ func Compress(ctx context.Context, opts CompressOptions) (CompressResult, error)
 	repoRoot, pyBin, err := FindRepoRootAndPython()
 	if err != nil {
 		return CompressResult{}, err
+	}
+	if opts.Clearance.Offline {
+		return CompressResult{}, fmt.Errorf("offline: runner disabled")
 	}
 	args := []string{
 		"-B", "-m", "engine.v6.compressor",
@@ -178,21 +184,10 @@ func Compress(ctx context.Context, opts CompressOptions) (CompressResult, error)
 		args = append(args, "--problem-id", opts.ProblemID)
 	}
 
-	cmd := exec.CommandContext(ctx, pyBin, args...)
-	cmd.Dir = repoRoot
-	cmd.Env = append(os.Environ(), "LAKE_NO_CACHE=true")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-
+	stdout, runErr := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, opts.Clearance.VerifyArgs(opts.Track, opts.ProblemID))
 	var res CompressResult
-	if jerr := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &res); jerr != nil {
-		return CompressResult{}, fmt.Errorf("compressor parse failed (err=%v): stdout=%q stderr=%q",
-			runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err != nil {
+		return CompressResult{}, fmt.Errorf("compressor invalid output (exit=%v)", runErr)
 	}
-	if runErr != nil {
-		return res, fmt.Errorf("compressor exited with error: %w (%s)", runErr, strings.TrimSpace(stderr.String()))
-	}
-	return res, nil
+	return res, runErr
 }

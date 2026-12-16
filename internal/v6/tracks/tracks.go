@@ -2,8 +2,10 @@ package tracks
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -125,8 +127,38 @@ func LoadDNDRegistry(repoRoot string) (*DNDRegistry, error) {
 		return nil, err
 	}
 	var reg DNDRegistry
-	if err := json.Unmarshal(raw, &reg); err != nil {
+	if err := jsonv2.Unmarshal(raw, &reg, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("parse dnd registry: %w", err)
+	}
+	if reg.SchemaVersion != "ar-v6.dnd.v1" || len(reg.Entries) == 0 {
+		return nil, errors.New("invalid DND registry")
+	}
+	ids := map[string]bool{}
+	for _, e := range reg.Entries {
+		if e.ID == "" || ids[e.ID] || e.Title == "" || e.Policy == "" || len(e.Aliases)+len(e.Patterns) == 0 {
+			return nil, errors.New("invalid DND entry")
+		}
+		ids[e.ID] = true
+		for _, p := range e.Patterns {
+			if _, err := regexp.Compile("(?i)" + p); err != nil {
+				return nil, err
+			}
+		}
+		for _, r := range e.Records {
+			if len(r.Aliases) == 0 || r.Lower == "" && r.Upper == "" {
+				return nil, errors.New("invalid DND record")
+			}
+			for _, s := range []string{r.Lower, r.Upper} {
+				if _, ok := new(big.Rat).SetString(s); s != "" && !ok {
+					return nil, errors.New("invalid DND bound")
+				}
+			}
+		}
+	}
+	// v6.2 supplement to the frozen v1 file. The two public claims are
+	// references for manual review, never inferred merged-PR evidence.
+	if !ids["wowii-conj-402"] {
+		reg.Entries = append(reg.Entries, DNDEntry{ID: "wowii-conj-402", Title: "WOWII conjecture 402", Policy: "do not duplicate", Attribution: "google-deepmind/formal-conjectures #10209, #10549", Aliases: []string{"wowii-conj-402", "wowii-402", "WOWII conjecture 402"}})
 	}
 	return &reg, nil
 }

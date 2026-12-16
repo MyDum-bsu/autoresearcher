@@ -24,7 +24,7 @@ type ArXiv struct {
 
 func NewArXiv() *ArXiv {
 	return &ArXiv{
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   &http.Client{Timeout: 10 * time.Second, CheckRedirect: denyRedirect},
 		endpoint: "https://export.arxiv.org/api/query",
 		interval: 3 * time.Second,
 		sem:      make(chan struct{}, 1),
@@ -111,7 +111,7 @@ func parseFeed(r io.Reader) ([]Paper, error) {
 	}
 	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil || len(data) > limit || xml.Unmarshal(data, &feed) != nil || len(feed.Totals) != 1 {
+	if err != nil || len(data) > limit || xmlDoc(data, &feed) != nil || len(feed.Totals) != 1 {
 		return nil, errors.New("invalid or incomplete arXiv feed")
 	}
 	totalText := strings.TrimSpace(feed.Totals[0])

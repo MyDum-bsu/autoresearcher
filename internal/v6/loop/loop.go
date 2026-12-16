@@ -1,16 +1,15 @@
 package loop
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -23,7 +22,8 @@ import (
 
 // Options configures `ar-v6 loop`.
 type Options struct {
-	Literature  novelty.Literature
+	Clearance   novelty.Config
+	catalog     *tracks.Catalog
 	Track       string
 	MaxWaves    int
 	Infinite    bool
@@ -71,6 +71,9 @@ type Summary struct {
 // Run executes the infinite/bounded track discovery loop with fail-closed DND gating
 // and graceful stop-file pausing.
 func Run(ctx context.Context, opts Options) (Summary, error) {
+	if opts.Clearance.Offline {
+		return Summary{}, errors.New("offline: runners disabled")
+	}
 	if opts.Track == "" {
 		return Summary{}, errors.New("--track is required (track1..track5)")
 	}
@@ -85,7 +88,10 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	cat, err := tracks.LoadCatalog("")
+	cat := opts.catalog
+	if cat == nil {
+		cat, err = tracks.LoadCatalog("")
+	}
 	if err != nil {
 		return Summary{}, err
 	}
@@ -123,9 +129,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			return Summary{}, err
 		}
 		defer ledger.Close()
-		if opts.Literature == nil {
-			opts.Literature = novelty.NewArXiv()
-		}
+
 	}
 	var store *telemetry.Store
 	if opts.TelemetryDB != "" {
@@ -140,6 +144,12 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 	outDir := opts.OutDir
+	if outDir != "" {
+		outDir, err = filepath.Abs(outDir)
+		if err != nil {
+			return Summary{}, err
+		}
+	}
 	if outDir == "" {
 		outDir = filepath.Join(repoRoot, "out", "loops", opts.Track)
 	}
@@ -186,14 +196,14 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			Status:       "completed",
 		}
 
+		dnd, err := reg.CheckDup(prob.ID + " " + prob.Title)
+		if err != nil {
+			return sum, err
+		}
+		if dnd.Blocked {
+			return sum, fmt.Errorf("HARD STOP: %s matched %s", prob.ID, dnd.EntryID)
+		}
 		if opts.DryRun {
-			dnd, err := reg.CheckDup(prob.ID + " " + prob.Title)
-			if err != nil {
-				return sum, err
-			}
-			if dnd.Blocked {
-				return sum, fmt.Errorf("HARD STOP: %s matched %s", prob.ID, dnd.EntryID)
-			}
 			wr.Status = "dry_run_ok"
 			wr.ElapsedMS = time.Since(t0).Milliseconds()
 			if store != nil {
@@ -219,45 +229,51 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			continue
 		}
 
-		candidate := novelty.Candidate{ProblemID: prob.ID, Title: prob.Title, Keywords: prob.Tags[:min(2, len(prob.Tags))]}
-		gate, err := ledger.Screen(ctx, reg, opts.Track, candidate, opts.Literature)
+		req, err := waveRequest(repoRoot, opts, prob, wave)
 		if err != nil {
 			return sum, err
 		}
-		if gate.Verdict != novelty.Pass {
-			return sum, fmt.Errorf("HARD STOP: %s %s (%s)", prob.ID, gate.Verdict, gate.Reason)
+		authorized, err := novelty.RequireClearance(ctx, req)
+		if err != nil {
+			_, logErr := ledger.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: "blocked clearance"}, opts.Clearance.Offline)
+			return sum, errors.Join(err, logErr)
+		}
+		gate, err := ledger.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
+		if err != nil {
+			return sum, err
 		}
 		if err := ctx.Err(); err != nil {
 			return sum, err
 		}
 		computeStart := time.Now()
-		waveDir := filepath.Join(outDir, fmt.Sprintf("wave_%03d_%s", wave, prob.ID))
-		if err := os.MkdirAll(waveDir, 0o755); err != nil {
+		if err := os.MkdirAll(outDir, 0700); err != nil {
 			return sum, err
 		}
-
-		// P1-7: Analytic / symbolic formal conjectures execute the real APOLLO tactic cascade runner
-		// (engine/v6/apollo_cascade.py) on a per-problem Lean 4 target file or generated skeleton,
-		// logging real tactic_cascade_attempts, hits, repl_latency_ms, sorry_before/after, and comparator_pass=false.
-		if strategy == "lean_proof_search" || prob.Evaluator == "lean_proof_search" {
-			targetLean, lerr := resolveOrGenerateProofSearchLean(repoRoot, waveDir, prob)
-			if lerr != nil {
-				return sum, fmt.Errorf("wave %d lean_proof_search target setup failed: %w", wave, lerr)
-			}
+		waveDir, err := os.MkdirTemp(outDir, fmt.Sprintf("wave_%03d_%s-", wave, prob.ID))
+		if err != nil {
+			return sum, err
+		}
+		if req.Kind == novelty.Lean {
+			targetLean := req.Path
 			repairedLean := filepath.Join(waveDir, "Repaired.lean")
 			repairRes, repairErr := tactics.Repair(ctx, tactics.RepairOptions{
-				File:        targetLean,
-				Out:         repairedLean,
-				TelemetryDB: opts.TelemetryDB,
-				RunID:       opts.RunID,
-				Track:       opts.Track,
-				ProblemID:   prob.ID,
-				Wave:        wave,
-				Stage:       "lean_proof_search",
+				File:           targetLean,
+				Clearance:      req.Config,
+				Snapshot:       authorized.Snapshot(),
+				TargetDecl:     req.TargetDecl,
+				MaterializeDir: waveDir,
+				Out:            repairedLean,
+				TelemetryDB:    opts.TelemetryDB,
+				RunID:          opts.RunID,
+				Track:          opts.Track,
+				ProblemID:      prob.ID,
+				Wave:           wave,
+				Stage:          "lean_proof_search",
 			})
 			if repairErr != nil && repairRes.InputFile == "" {
 				return sum, fmt.Errorf("wave %d lean_proof_search apollo failed: %w", wave, repairErr)
 			}
+			targetLean = repairRes.InputFile
 			if repairRes.SorryBefore > 0 && repairRes.TacticCascadeAttempts == 0 {
 				return sum, fmt.Errorf("wave %d lean_proof_search apollo recorded 0 tactic attempts on %d sorry holes",
 					wave, repairRes.SorryBefore)
@@ -317,35 +333,35 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		if evalName == "" {
 			return sum, fmt.Errorf("problem %s has strategy=%q but missing evaluator", prob.ID, strategy)
 		}
-		dimVal := problemDim(prob)
+		params := req.Params
+		evaluatorPath, err := authorized.MaterializeImmutableTarget(waveDir)
+		if err != nil {
+			return sum, err
+		}
 		args := []string{
-			"-B", "-m", "engine.v6.evolve.runner",
+			"-B", "-c", loadEvaluator, evaluatorPath,
 			"--problem", evalName,
-			"--dim", strconv.Itoa(dimVal),
-			"--generations", "3",
-			"--pop-size", "8",
-			"--seed", strconv.Itoa(20261214 + wave),
+			"--dim", fmt.Sprint(params["problemDim"]),
+			"--generations", fmt.Sprint(params["generations"]),
+			"--pop-size", fmt.Sprint(params["pop_size"]),
+			"--islands", fmt.Sprint(params["islands"]),
+			"--seed", fmt.Sprint(params["seed"]),
 			"--out", evOut,
 			"--emit-lean", leanCert,
 			"--run-id", opts.RunID,
 			"--track", opts.Track,
 			"--problem-id", prob.ID,
 		}
-		if len(prob.Params) > 0 {
-			if rawParams, merr := json.Marshal(prob.Params); merr == nil {
-				args = append(args, "--params-json", string(rawParams))
-			}
+		rawParams, err := novelty.Canonical(params["params"])
+		if err != nil {
+			return sum, err
 		}
+		args = append(args, "--params-json", string(rawParams))
 		if opts.TelemetryDB != "" {
 			args = append(args, "--telemetry-db", opts.TelemetryDB)
 		}
-		cmd := exec.CommandContext(ctx, pyBin, args...)
-		cmd.Dir = repoRoot
-		cmd.Env = append(os.Environ(), "LAKE_NO_CACHE=true")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if rerr := cmd.Run(); rerr != nil {
-			return sum, fmt.Errorf("wave %d evolve failed: %w (%s)", wave, rerr, strings.TrimSpace(stderr.String()))
+		if _, err := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, nil); err != nil {
+			return sum, fmt.Errorf("wave %d evolve failed: %w", wave, err)
 		}
 		rawEv, rerr := os.ReadFile(evOut)
 		if rerr != nil {
@@ -396,212 +412,83 @@ func problemDim(prob tracks.Problem) int {
 	return 5
 }
 
-func resolveOrGenerateProofSearchLean(repoRoot, waveDir string, prob tracks.Problem) (string, error) {
-	candidates := []string{}
-	if prob.LeanFile != "" {
-		if filepath.IsAbs(prob.LeanFile) {
-			candidates = append(candidates, prob.LeanFile)
-		} else {
-			candidates = append(
-				candidates,
-				filepath.Join(repoRoot, prob.LeanFile),
-				filepath.Join(repoRoot, "verification", "lean", prob.LeanFile),
-			)
+// Load the authenticated module under its real import name before runner.py
+// imports make_evaluator. No workspace evaluator or bytecode cache is read.
+const loadEvaluator = `import sys, types, runpy
+path = sys.argv.pop(1)
+name = 'engine.v6.evolve.evaluators'
+module = types.ModuleType(name)
+module.__file__ = path
+module.__package__ = 'engine.v6.evolve'
+sys.modules[name] = module
+with open(path, 'rb') as source:
+    exec(compile(source.read(), path, 'exec'), module.__dict__)
+runpy.run_module('engine.v6.evolve.runner', run_name='__main__')`
+
+func waveRequest(root string, opts Options, p tracks.Problem, wave int) (novelty.Request, error) {
+	r := novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: p.ID, Title: p.Title, Statement: p.Summary}
+	if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(p.ID) {
+		return r, errors.New("invalid catalog id")
+	}
+	if st, err := os.Stat(r.Config.ClearancePath); err == nil && st.IsDir() {
+		r.Config.ClearancePath = filepath.Join(r.Config.ClearancePath, fmt.Sprintf("wave_%03d_%s.json", wave, p.ID))
+	}
+	if p.Strategy == "lean_proof_search" || p.Evaluator == "lean_proof_search" {
+		r.Kind = novelty.Lean
+		var paths []string
+		if p.LeanFile != "" {
+			if filepath.IsAbs(p.LeanFile) {
+				paths = append(paths, p.LeanFile)
+			} else {
+				paths = append(paths, filepath.Join(root, p.LeanFile), filepath.Join(root, "verification/lean", p.LeanFile))
+			}
 		}
-	}
-	if prob.LeanModule != "" {
-		modRel := strings.ReplaceAll(prob.LeanModule, ".", string(filepath.Separator)) + ".lean"
-		candidates = append(candidates, filepath.Join(repoRoot, "verification", "lean", modRel))
-	}
-	for _, cand := range candidates {
-		if st, err := os.Lstat(cand); err == nil && st.Mode()&os.ModeSymlink == 0 && st.Mode().IsRegular() {
-			return cand, nil
+		if p.LeanModule != "" {
+			paths = append(paths, filepath.Join(root, "verification/lean", strings.ReplaceAll(p.LeanModule, ".", "/")+".lean"))
 		}
-	}
-	targetPath := filepath.Join(waveDir, "Target.lean")
-	src := renderProofSearchSkeleton(prob)
-	if err := os.WriteFile(targetPath, []byte(src), 0o644); err != nil {
-		return "", err
-	}
-	return targetPath, nil
-}
-
-func sanitizeLeanIdent(raw string) string {
-	var b strings.Builder
-	for _, r := range raw {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
+		for _, path := range paths {
+			if _, err := os.Lstat(path); os.IsNotExist(err) {
+				continue
+			}
+			snap, err := novelty.ResolveTargetSnapshot(path, r.Kind)
+			if err != nil {
+				return r, err
+			}
+			r.Path = path
+			r.Snapshot = snap
+			r.TargetDecl = snap.Declaration()
+			if r.TargetDecl == "" {
+				return r, novelty.ErrMissingTarget
+			}
+			return r, nil
 		}
+		return r, novelty.ErrMissingTarget
 	}
-	out := b.String()
-	if out == "" || (out[0] >= '0' && out[0] <= '9') {
-		out = "P_" + out
+	if p.Evaluator == "" {
+		return r, novelty.ErrMissingTarget
 	}
-	return out
-}
-
-func renderProofSearchSkeleton(prob tracks.Problem) string {
-	header := fmt.Sprintf("-- Autoresearcher v6 APOLLO Proof Search Target: %s\n-- Title: %s\n-- Ref: %s\n\n",
-		prob.ID, prob.Title, prob.FormalConjecturesRef)
-	switch prob.ID {
-	case "fc-erdos-0003":
-		return header + `namespace ProofSearch.Erdos0003
-
-def ContainsAP (A : Nat → Prop) (k : Nat) : Prop :=
-  ∃ a d : Nat, d > 0 ∧ ∀ i : Nat, i < k → A (a + i * d)
-
-def DivergentReciprocals (A : Nat → Prop) : Prop :=
-  ∀ M : Nat, ∃ L : List Nat,
-    L.Nodup ∧ (∀ n ∈ L, n > 0 ∧ A n) ∧
-    let denom := L.foldl (fun acc n => acc * n) 1
-    let numer := L.foldl (fun acc n => acc + denom / n) 0
-    numer ≥ M * denom
-
-theorem erdos_0003_target (A : Nat → Prop) (hDiv : DivergentReciprocals A) (k : Nat) :
-    ContainsAP A k := by
-  sorry
-
-end ProofSearch.Erdos0003
-`
-	case "fc-erdos-0009":
-		return header + `namespace ProofSearch.Erdos0009
-
-def IsPrimeNat (p : Nat) : Prop :=
-  p ≥ 2 ∧ ∀ d : Nat, d ∣ p → d = 1 ∨ d = p
-
-def IsSumPrimeTwoPowers (n : Nat) : Prop :=
-  ∃ p k l : Nat, IsPrimeNat p ∧ n = p + 2 ^ k + 2 ^ l
-
-def ExceptionalOdd (n : Nat) : Prop :=
-  n % 2 = 1 ∧ ¬ IsSumPrimeTwoPowers n
-
-theorem erdos_0009_target :
-    ∃ c : Nat, c > 0 ∧ ∀ N₀ : Nat, ∃ N : Nat, N ≥ N₀ ∧
-      ∃ L : List Nat, L.Nodup ∧ (∀ x ∈ L, x ≤ N ∧ ExceptionalOdd x) ∧ c * L.length ≥ N := by
-  sorry
-
-end ProofSearch.Erdos0009
-`
-	case "fc-erdos-0028":
-		return header + `namespace ProofSearch.Erdos0028
-
-def IsAdditiveBasis2 (A : Nat → Prop) : Prop :=
-  ∃ N₀ : Nat, ∀ n : Nat, n ≥ N₀ → ∃ a b : Nat, A a ∧ A b ∧ a + b = n
-
-def HasBoundedRep (A : Nat → Prop) (M : Nat) : Prop :=
-  ∀ n : Nat, ∀ L : List (Nat × Nat),
-    L.Nodup → (∀ p ∈ L, A p.1 ∧ A p.2 ∧ p.1 + p.2 = n) → L.length ≤ M
-
-theorem erdos_turan_0028_target (A : Nat → Prop) (hBasis : IsAdditiveBasis2 A) :
-    ∀ M : Nat, ¬ HasBoundedRep A M := by
-  sorry
-
-end ProofSearch.Erdos0028
-`
-	case "fc-erdos-0090":
-		return header + `namespace ProofSearch.Erdos0090
-
-structure IntPoint2 where
-  x : Int
-  y : Int
-  deriving DecidableEq
-
-def IsUnitPair (scale : Int) (p q : IntPoint2) : Prop :=
-  (p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 = scale ^ 2
-
-theorem erdos_0090_unit_distance_target (scale : Int) (hScale : scale > 0) :
-    ∃ C : Nat, ∀ pts : List IntPoint2, pts.Nodup →
-      ∀ pairs : List (IntPoint2 × IntPoint2), pairs.Nodup →
-        (∀ e ∈ pairs, e.1 ∈ pts ∧ e.2 ∈ pts ∧ e.1 ≠ e.2 ∧ IsUnitPair scale e.1 e.2) →
-        pairs.length ^ 10 ≤ C * (pts.length + 1) ^ 11 := by
-  sorry
-
-end ProofSearch.Erdos0090
-`
-	case "fc-kakeya-d4":
-		return header + `namespace ProofSearch.KakeyaD4
-
-structure Vec4 where
-  x1 : Int
-  x2 : Int
-  x3 : Int
-  x4 : Int
-  deriving DecidableEq
-
-def ContainsDiscreteLine (S : Vec4 → Prop) (base dir : Vec4) (N : Nat) : Prop :=
-  ∀ t : Nat, t < N →
-    S ⟨base.x1 + Int.ofNat t * dir.x1, base.x2 + Int.ofNat t * dir.x2,
-       base.x3 + Int.ofNat t * dir.x3, base.x4 + Int.ofNat t * dir.x4⟩
-
-theorem kakeya_d4_minkowski_target :
-    ∃ C : Nat, C > 0 ∧ ∀ (N : Nat) (dirs : List Vec4) (pts : List Vec4),
-      N ≥ 2 → dirs.Nodup → pts.Nodup →
-      (∀ d ∈ dirs, ∃ b : Vec4, ContainsDiscreteLine (fun p => p ∈ pts) b d N) →
-      C * pts.length ^ 4 ≥ dirs.length * N ^ 4 := by
-  sorry
-
-end ProofSearch.KakeyaD4
-`
-	case "fc-hadwiger-nelson":
-		return header + `namespace ProofSearch.HadwigerNelson
-
-structure UnitDistGraph (V : Type) where
-  adj : V → V → Prop
-  symm : ∀ u v, adj u v → adj v u
-  irrefl : ∀ u, ¬ adj u u
-
-def IsProperColoring {V : Type} (G : UnitDistGraph V) (k : Nat) (col : V → Fin k) : Prop :=
-  ∀ u v, G.adj u v → col u ≠ col v
-
-theorem hadwiger_nelson_6_colorable_target {V : Type} (G : UnitDistGraph V)
-    (h7 : ∃ c7 : V → Fin 7, IsProperColoring G 7 c7) :
-    ∃ c6 : V → Fin 6, IsProperColoring G 6 c6 := by
-  sorry
-
-end ProofSearch.HadwigerNelson
-`
-	case "fc-singmaster":
-		return header + `namespace ProofSearch.Singmaster
-
-def binom : Nat → Nat → Nat
-  | _, 0 => 1
-  | 0, _ + 1 => 0
-  | n + 1, k + 1 => binom n k + binom n (k + 1)
-
-theorem singmaster_multiplicity_target :
-    ∃ C : Nat, ∀ t : Nat, t > 1 →
-      ∀ L : List (Nat × Nat), L.Nodup →
-        (∀ p ∈ L, p.2 ≤ p.1 ∧ binom p.1 p.2 = t) →
-        L.length ≤ C := by
-  sorry
-
-end ProofSearch.Singmaster
-`
-	case "fc-littlewood":
-		return header + `namespace ProofSearch.Littlewood
-
-def DistToIntScaled (q num : Int) : Int :=
-  let r := num % q
-  if 2 * r ≤ q then r else q - r
-
-theorem littlewood_rational_target (q : Int) (hq : q > 0) (a b : Int) :
-    ∀ epsDenom : Int, epsDenom > 0 →
-      ∃ n : Nat, n > 0 ∧
-        Int.ofNat n * DistToIntScaled q (Int.ofNat n * a) * DistToIntScaled q (Int.ofNat n * b) * epsDenom < q ^ 2 := by
-  sorry
-
-end ProofSearch.Littlewood
-`
-	default:
-		ident := sanitizeLeanIdent(prob.ID)
-		return header + fmt.Sprintf(`namespace ProofSearch.%s
-
-theorem target_%s (Claim : Prop) : Claim := by
-  sorry
-
-end ProofSearch.%s
-`, ident, ident, ident)
+	r.Kind = novelty.Evolution
+	r.Path = filepath.Join(root, "engine/v6/evolve/evaluators.py")
+	r.EvaluatorID = p.Evaluator
+	if p.Params == nil {
+		p.Params = map[string]any{}
 	}
+	r.Params = map[string]any{"params": p.Params}
+	method := p.Strategy
+	if method == "" {
+		method = "evolutionary_witness"
+	}
+	r.Params["strategy"] = method
+	r.Params["method"] = method
+	if v, ok := p.Params["method"]; ok {
+		r.Params["method"] = v
+	}
+	r.Params["problemDim"] = problemDim(p)
+	r.Params["generations"] = 3
+	r.Params["pop_size"] = 8
+	r.Params["islands"] = 3
+	r.Params["seed"] = 20261214 + wave
+	var err error
+	r.Snapshot, err = novelty.ResolveTargetSnapshot(r.Path, r.Kind)
+	return r, err
 }

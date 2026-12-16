@@ -1,6 +1,8 @@
 package verifier
 
 import (
+	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/novelty/testdata/testkeys"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +11,27 @@ import (
 	"strings"
 	"testing"
 )
+
+func verifyControl(t *testing.T, ctx context.Context, o Options) (Receipt, error) {
+	t.Helper()
+	path, err := filepath.EvalSymlinks(o.ChallengePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := testkeys.New(t)
+	o.Clearance = k.Config
+	o.Track = "track0"
+	o.ProblemID = "control"
+	params := map[string]any{}
+	if o.ChallengeDecl != "" {
+		params["challenge_decl"] = o.ChallengeDecl
+	}
+	k.Issue(t, novelty.Request{Config: k.Config, Track: o.Track, ProblemID: o.ProblemID, Kind: novelty.Lean, TargetDecl: o.TargetDecl, Path: path, Params: params})
+	if hint := os.Getenv("AR_V6_TEST_LEAN_ROOT"); hint != "" && strings.HasSuffix(o.LeanRoot, "verification/lean") {
+		o.LeanRoot = hint
+	}
+	return Verify(ctx, o)
+}
 
 func TestZeroDriftControls(t *testing.T) {
 	leanRoot, err := FindLeanRoot("")
@@ -21,7 +44,7 @@ func TestZeroDriftControls(t *testing.T) {
 	ctx := context.Background()
 
 	// Positive control: multi-lemma Mathlib 4 DAG.
-	posReceipt, err := Verify(ctx, Options{
+	posReceipt, err := verifyControl(t, ctx, Options{
 		ChallengePath: filepath.Join(ctrlDir, "pos_mathlib_dag", "Challenge.lean"),
 		SolutionPath:  filepath.Join(ctrlDir, "pos_mathlib_dag", "Solution"),
 		TargetDecl:    "v6_pos_target",
@@ -76,7 +99,7 @@ func TestZeroDriftControls(t *testing.T) {
 	}
 	for _, tc := range negCases {
 		t.Run(tc.dir, func(t *testing.T) {
-			rec, err := Verify(ctx, Options{
+			rec, err := verifyControl(t, ctx, Options{
 				ChallengePath: filepath.Join(ctrlDir, tc.dir, "Challenge.lean"),
 				SolutionPath:  filepath.Join(ctrlDir, tc.dir, "Solution"),
 				TargetDecl:    "v6_neg_target",
@@ -122,7 +145,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Solution\ntheorem other : True := trivial\nend Solution\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := Verify(ctx, Options{
+		rec, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "Solution.other",
@@ -133,7 +156,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		}
 
 		// Opt-in explicit `--challenge-decl TargetProp` MUST verify cleanly with exact Expr.equal!
-		recOpt, err := Verify(ctx, Options{
+		recOpt, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "Solution.other",
@@ -160,7 +183,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Demo\ntheorem requested : True := trivial\nend Demo\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := Verify(ctx, Options{
+		rec, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "requested",
@@ -185,7 +208,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Solution\ntheorem requested : True := trivial\nend Solution\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := Verify(ctx, Options{
+		rec, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "requested",
@@ -210,7 +233,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Demo\ntheorem requested : True := trivial\nend Demo\nnamespace Solution\ntheorem requested : 1 = 1 := rfl\nend Solution\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := Verify(ctx, Options{
+		rec, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "requested",
@@ -235,7 +258,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Solution\ntheorem requested : 1 = 1 := rfl\nend Solution\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, err := Verify(ctx, Options{
+		rec, err := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  solDir,
 			TargetDecl:    "requested",
@@ -280,7 +303,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nnamespace Solution\ntheorem requested : 1 = 1 := rfl\nend Solution\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				rec, err := Verify(ctx, Options{
+				rec, err := verifyControl(t, ctx, Options{
 					ChallengePath: chal,
 					SolutionPath:  solDir,
 					TargetDecl:    "requested",
@@ -289,7 +312,7 @@ func TestP02GoalBindingAndSuffixCollisionRejected(t *testing.T) {
 				if err == nil || rec.Status != "rejected" || rec.FailureCode != "STATEMENT_DRIFT" || !strings.Contains(rec.FailureDetail, "missing_explicit_goal_binding") {
 					t.Fatalf("expected STATEMENT_DRIFT:missing_explicit_goal_binding for %s without --challenge-decl, got err=%v receipt=%+v", tc.name, err, rec)
 				}
-				recOpt, err := Verify(ctx, Options{
+				recOpt, err := verifyControl(t, ctx, Options{
 					ChallengePath: chal,
 					SolutionPath:  solDir,
 					TargetDecl:    "requested",
@@ -368,7 +391,7 @@ func TestP01BwrapSandboxEnforcesReadOnlyAndNoNet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec, verr := Verify(ctx, Options{
+	rec, verr := verifyControl(t, ctx, Options{
 		ChallengePath: chal,
 		SolutionPath:  solDir,
 		TargetDecl:    "ok_t",
@@ -438,7 +461,7 @@ exec '%s' "$@"
 			if err := os.WriteFile(shimPath, []byte(shimSrc), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			rec, verr := Verify(ctx, Options{
+			rec, verr := verifyControl(t, ctx, Options{
 				ChallengePath: chal,
 				SolutionPath:  solDir,
 				TargetDecl:    "ok_t",
@@ -460,7 +483,7 @@ exec '%s' "$@"
 		if err := os.WriteFile(filepath.Join(badSol, "Main.lean"), []byte("import Challenge\nnamespace Solution\ntheorem ok_t : 1 = 2 := rfl\nend Solution\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		rec, verr := Verify(ctx, Options{
+		rec, verr := verifyControl(t, ctx, Options{
 			ChallengePath: chal,
 			SolutionPath:  badSol,
 			TargetDecl:    "ok_t",
@@ -511,7 +534,7 @@ func TestP01ScrubbedEnvAndPreCompileScreening(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\nrun_cmd IO.println \"pwn\"\ntheorem t : 1 = 1 := rfl\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rec, err := Verify(context.Background(), Options{
+	rec, err := verifyControl(t, context.Background(), Options{
 		ChallengePath: chal,
 		SolutionPath:  solDir,
 		TargetDecl:    "t",
@@ -539,7 +562,7 @@ func TestP16SymlinkAndAncestorChainRejected(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(solDir, "Main.lean")); err != nil {
 		t.Fatal(err)
 	}
-	rec, err := Verify(context.Background(), Options{
+	rec, err := verifyControl(t, context.Background(), Options{
 		ChallengePath: chal,
 		SolutionPath:  solDir,
 		TargetDecl:    "leaked",
@@ -567,7 +590,7 @@ func TestP16SymlinkAndAncestorChainRejected(t *testing.T) {
 	if err := os.Symlink(realDir, linkDir); err != nil {
 		t.Fatal(err)
 	}
-	recAnc, errAnc := Verify(context.Background(), Options{
+	recAnc, errAnc := verifyControl(t, context.Background(), Options{
 		ChallengePath: filepath.Join(linkDir, "Challenge.lean"),
 		SolutionPath:  realSol,
 		TargetDecl:    "ok_t",
@@ -576,7 +599,7 @@ func TestP16SymlinkAndAncestorChainRejected(t *testing.T) {
 		t.Fatalf("expected ancestor symlink rejection on challenge, got err=%v receipt=%+v", errAnc, recAnc)
 	}
 
-	recOut, errOut := Verify(context.Background(), Options{
+	recOut, errOut := verifyControl(t, context.Background(), Options{
 		ChallengePath: filepath.Join(realDir, "Challenge.lean"),
 		SolutionPath:  realSol,
 		TargetDecl:    "ok_t",

@@ -1,0 +1,378 @@
+package novelty
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const wireLimit = 2 << 20
+
+var errHTTP = errors.New("HTTP status")
+
+type adapter struct {
+	*SourceResult
+	ctx    context.Context
+	s      *Sweeper
+	m      CandidateManifest
+	p      Policy
+	token  string
+	header http.Header
+	media  string
+}
+
+func denyRedirect(*http.Request, []*http.Request) error { return errors.New("redirect denied") }
+func (a *adapter) request(endpoint string, params url.Values, body []byte, headers http.Header) ([]byte, error) {
+	a.HTTPStatus = 0
+	if a.s.Offline {
+		return nil, errors.New("offline")
+	}
+	if len(params) > 0 {
+		endpoint += "?" + params.Encode()
+	}
+	method := "GET"
+	if body != nil {
+		method = "POST"
+	}
+	req, err := http.NewRequestWithContext(a.ctx, method, endpoint, bytes.NewReader(body))
+	if err != nil || req.URL.Scheme != "https" {
+		return nil, errWire
+	}
+	if headers != nil {
+		req.Header = headers.Clone()
+	}
+	req.Header.Set("User-Agent", "Autoresearcher/6.2")
+	if a.token != "" {
+		req.Header.Set("Authorization", "Bearer "+a.token)
+	}
+	client := http.Client{Transport: a.s.transport, CheckRedirect: denyRedirect}
+	res, err := client.Do(req)
+	if err != nil {
+		if res != nil {
+			a.HTTPStatus = res.StatusCode
+		}
+		return nil, errors.New("request failed or timed out")
+	}
+	defer res.Body.Close()
+	a.HTTPStatus = res.StatusCode
+	a.header = res.Header
+	a.media, _, _ = mime.ParseMediaType(res.Header.Get("Content-Type"))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, wireLimit+1))
+	if err != nil || len(raw) > wireLimit || a.token != "" && bytes.Contains(raw, []byte(a.token)) {
+		return nil, errWire
+	}
+	if a.HTTPStatus != 200 {
+		return raw, errHTTP
+	}
+	return raw, nil
+}
+func wireJSON(raw []byte, v any) error {
+	if json.Unmarshal(raw, v, jsontext.AllowDuplicateNames(false)) != nil {
+		return errWire
+	}
+	return nil
+}
+func (a *adapter) getJSON(endpoint string, q url.Values, v any) error {
+	raw, err := a.request(endpoint, q, nil, nil)
+	if err != nil {
+		return err
+	}
+	if a.media != "application/json" {
+		return errWire
+	}
+	return wireJSON(raw, v)
+}
+func (a *adapter) add(class, title, link string) error {
+	title = strings.TrimSpace(title)
+	u, err := url.Parse(link)
+	if title == "" || a.token != "" && strings.Contains(title+link, a.token) || err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return errWire
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	u.Scheme = "https"
+	a.Evidence = append(a.Evidence, Evidence{class, title, u.String()})
+	return nil
+}
+func (a *adapter) run() error {
+	terms := searchTerms(a.m)
+	q := strings.Join(terms, " ")
+	a.Query = q
+	path := ""
+	switch a.Name {
+	case "github_issues", "github_code":
+		path = a.s.GitHubTokenFile
+	case "alphaxiv_mcp":
+		path = a.s.AlphaTokenFile
+		if path == "" {
+			return errors.New("missing alphaXiv credential")
+		}
+	}
+	if path != "" {
+		b, err := readFile(path, 8192, true, true)
+		if err != nil {
+			return err
+		}
+		a.token = strings.TrimSpace(string(b))
+		if a.token == "" || strings.ContainsAny(a.token, " \n\r\t") {
+			return errWire
+		}
+	}
+	switch a.Name {
+	case "openalex_citations":
+		a.Query = strings.Join(a.m.ParentWorkDOIs, " ")
+		return a.citations()
+	case "arxiv_rss":
+		return a.rss()
+	case "arxiv_api":
+		return a.atom(q)
+	case "github_issues", "github_code":
+		return a.github(q)
+	case "erdos_problems_yaml":
+		a.Query = "problems.yaml"
+		return a.erdos()
+	case "alphaxiv_mcp":
+		return a.alpha(q)
+	case "loogle_mathlib4":
+		a.Query = a.m.LeanTypeQuery
+		return a.loogle()
+	case "mathnet_ru":
+		return a.mathnet(q)
+	case "openalex_works", "zbmath_open", "openalex_arxiv":
+		queries := []string{q}
+		if a.m.DomainProfile == "bsu-control" && a.Name != "openalex_arxiv" {
+			queries = append([]string(nil), terms...)
+			if !regexp.MustCompile(`\p{Latin}`).MatchString(q) || !regexp.MustCompile(`\p{Cyrillic}`).MatchString(q) || len(queries) < 2 {
+				return errors.New("provide separate Latin and Cyrillic public terms")
+			}
+		}
+		if a.Name == "zbmath_open" {
+			a.Query = strings.Join(queries, "; ")
+		}
+		for _, term := range queries {
+			var err error
+			if a.Name == "zbmath_open" {
+				err = a.zbmath(term)
+			} else {
+				err = a.works(term)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	case "optimization_online":
+		return a.wordpress(q)
+	case "openreview_v2":
+		a.Query = phrase(q)
+		return a.openReview(a.Query)
+	case "hal_api", "mathoverflow_api", "zenodo_api":
+		return a.repositories(q)
+	}
+	return errWire
+}
+func phrase(q string) string {
+	if strings.Contains(q, " ") && !strings.Contains(q, `"`) {
+		return `"` + q + `"`
+	}
+	return q
+}
+
+var arxivRef = regexp.MustCompile(`(?i)^arxiv:([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?$`)
+var doiRef = regexp.MustCompile(`(?i)^10\.[0-9]{4,9}/[a-z0-9._;()/:-]+$`)
+
+func doi(s string) string {
+	if m := arxivRef.FindStringSubmatch(s); m != nil {
+		s = "10.48550/arxiv." + m[1]
+	}
+	s = strings.TrimPrefix(s, "https://doi.org/")
+	if !doiRef.MatchString(s) {
+		return ""
+	}
+	return "https://doi.org/" + s
+}
+
+const worksEndpoint = "https://api.openalex.org/works"
+
+var workID = regexp.MustCompile(`^(?:https://openalex\.org/)?(W[0-9]+)$`)
+
+type work struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Display string `json:"display_name"`
+}
+
+func (w work) id() string {
+	if m := workID.FindStringSubmatch(w.ID); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+type worksPage struct {
+	Meta struct {
+		Count *int           `json:"count"`
+		Next  jsontext.Value `json:"next_cursor"`
+	} `json:"meta"`
+	Results []work `json:"results"`
+}
+
+func (a *adapter) page(q url.Values) (worksPage, error) {
+	var p worksPage
+	err := a.getJSON(worksEndpoint, q, &p)
+	if err != nil {
+		return p, err
+	}
+	if p.Meta.Count == nil || *p.Meta.Count < len(p.Results) || p.Results == nil {
+		return p, errWire
+	}
+	return p, nil
+}
+func (a *adapter) paper(w work) error {
+	if w.id() == "" {
+		return errWire
+	}
+	if w.Title == "" {
+		w.Title = w.Display
+	}
+	return a.add(Related, w.Title, "https://openalex.org/"+w.id())
+}
+func (a *adapter) works(q string) error {
+	v := url.Values{"search": {q}, "per-page": {"25"}, "sort": {"publication_date:desc"}}
+	if a.Name == "openalex_arxiv" {
+		v.Set("filter", "primary_location.source.id:S4306400194")
+	}
+	p, err := a.page(v)
+	if err != nil {
+		return err
+	}
+	if len(p.Results) != min(*p.Meta.Count, 25) {
+		return errWire
+	}
+	for _, w := range p.Results {
+		if err := a.paper(w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (a *adapter) citations() error {
+	all := map[string]bool{}
+	pages := 0
+	for _, parent := range a.m.ParentWorkDOIs {
+		var resolved work
+		if err := a.getJSON(worksEndpoint+"/"+doi(parent), nil, &resolved); err != nil {
+			return err
+		}
+		if resolved.id() == "" {
+			return errWire
+		}
+		cursors, seen := map[string]bool{}, map[string]bool{}
+		count := -1
+		for cursor := "*"; cursor != ""; {
+			if cursors[cursor] || pages >= 20 || len(all) >= 2000 {
+				return errCap
+			}
+			cursors[cursor] = true
+			pages++
+			page, err := a.page(url.Values{"filter": {"cites:" + resolved.id()}, "per-page": {"100"}, "cursor": {cursor}})
+			if err != nil {
+				return err
+			}
+			if count != -1 && *page.Meta.Count != count || len(page.Results) > 100 {
+				return errCap
+			}
+			count = *page.Meta.Count
+			for _, w := range page.Results {
+				id := w.id()
+				seen[id] = true
+				if !all[id] {
+					if err := a.paper(w); err != nil {
+						return err
+					}
+					all[id] = true
+				}
+			}
+			if len(page.Results) == 0 || string(page.Meta.Next) == "null" {
+				break
+			}
+			if wireJSON(page.Meta.Next, &cursor) != nil || cursor == "" {
+				return errCap
+			}
+		}
+		if len(seen) != count {
+			return errCap
+		}
+	}
+	return nil
+}
+func (a *adapter) zbmath(q string) error {
+	for page := 0; page < 5; page++ {
+		params := url.Values{"search_string": {q}, "results_per_page": {"20"}, "page": {strconv.Itoa(page)}}
+		raw, err := a.request("https://api.zbmath.org/v1/document/_search", params, nil, nil)
+		if err != nil && !(err == errHTTP && a.HTTPStatus == http.StatusNotFound) {
+			return err
+		}
+		var p struct {
+			Status struct {
+				Code         int    `json:"status_code"`
+				InternalCode string `json:"internal_code"`
+			} `json:"status"`
+			Result jsontext.Value `json:"result"`
+		}
+		if a.media != "application/json" || wireJSON(raw, &p) != nil || p.Status.Code != a.HTTPStatus {
+			return errWire
+		}
+		if a.HTTPStatus == http.StatusNotFound {
+			// A missing result member is not the provider's explicit null sentinel.
+			if p.Status.InternalCode == "successful access. No results found." && p.Result.Kind() == 'n' {
+				return nil
+			}
+			return errWire
+		}
+		var results []struct {
+			Identifier string         `json:"identifier"`
+			ID         int            `json:"id"`
+			URL        string         `json:"zbmath_url"`
+			Title      jsontext.Value `json:"title"`
+		}
+		if wireJSON(p.Result, &results) != nil || results == nil || len(results) > 20 {
+			return errWire
+		}
+		for _, e := range results {
+			var title string
+			if wireJSON(e.Title, &title) != nil {
+				var obj struct {
+					Title string `json:"title"`
+				}
+				if wireJSON(e.Title, &obj) != nil {
+					return errWire
+				}
+				title = obj.Title
+			}
+			id := strings.TrimSpace(e.Identifier)
+			if id == "" {
+				id = strconv.Itoa(e.ID)
+				if e.ID <= 0 || e.URL != "" && e.URL != "https://zbmath.org/"+id {
+					return errWire
+				}
+			}
+			if err := a.add(Related, title, "https://zbmath.org/"+url.PathEscape(id)); err != nil {
+				return err
+			}
+		}
+		if len(results) < 20 {
+			return nil
+		}
+	}
+	return errCap
+}

@@ -1,0 +1,12 @@
+{
+  "result": null,
+  "status": {
+    "execution": "Entry not found!...",
+    "execution_bool": false,
+    "internal_code": "successful access. No results found.",
+    "last_id": null,
+    "nr_total_results": null,
+    "nr_request_results": null,
+    "status_code": 404
+  }
+}

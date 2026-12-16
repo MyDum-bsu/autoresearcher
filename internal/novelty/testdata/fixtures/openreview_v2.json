@@ -1,0 +1,7 @@
+{
+  "count": 2,
+  "notes": [
+    {"id": "paper1", "forum": "paper1", "content": {"title": {"value": "Submission"}}},
+    {"id": "review2", "forum": "paper1", "content": {"summary": {"value": "Review summary"}}}
+  ]
+}

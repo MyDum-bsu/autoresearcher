@@ -1,0 +1,332 @@
+package novelty
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"autoresearcher/internal/v5/review"
+	"autoresearcher/internal/v6/tracks"
+)
+
+const (
+	manifestDomain = "autoresearcher/v6/candidate-manifest/v2\x00"
+	policyDomain   = "autoresearcher/v6/novelty-policy/v2\x00"
+	sweepDomain    = "autoresearcher/v6/novelty-sweep/v2\x00"
+	voteDomain     = "autoresearcher/v6/novelty-redteam/v2\x00"
+	archiveDomain  = "autoresearcher/v6/archive-manifest/v2\x00"
+	Lean           = "lean_proof"
+	Evolution      = "evolutionary_search"
+)
+
+var (
+	hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	benchmark   = regexp.MustCompile(`^(fc|wowii|erdos|graphconjecture)-[a-z0-9-]+$`)
+	repository  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	declPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+)
+
+func sha(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
+func Canonical(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	r := jsontext.Value(b)
+	err = r.Canonicalize(jsontext.AllowDuplicateNames(false))
+	return r, err
+}
+func digest(domain string, v any) string {
+	b, err := Canonical(v)
+	if err != nil {
+		return ""
+	}
+	return sha(append([]byte(domain), b...))
+}
+
+// Round-trip in addition to closed decoding: omitted fields, nulls, and case
+// aliases cannot acquire the semantics of explicit zeroes in signed data.
+func Decode(b []byte, v any) error {
+	if err := json.Unmarshal(b, v, json.RejectUnknownMembers(true), jsontext.AllowDuplicateNames(false)); err != nil {
+		return errors.New("invalid or unknown JSON member")
+	}
+	raw := jsontext.Value(b).Clone()
+	enc, err := json.Marshal(v)
+	normalized := jsontext.Value(enc)
+	sort := jsontext.ReorderRawObjects(true)
+	if err != nil || raw.Format(sort) != nil || normalized.Format(sort) != nil || !bytes.Equal(raw, normalized) {
+		return errors.New("missing, null, lossy or noncanonical JSON member")
+	}
+	return nil
+}
+func readFile(path string, limit int64, owner, secret bool) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errors.New("required file unavailable")
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || owner && (st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || st.Mode().Perm()&022 != 0) || secret && st.Mode().Perm() != 0600 {
+		return nil, errors.New("unsafe file owner, type or permissions")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(b) == 0 || int64(len(b)) > limit {
+		return nil, errors.New("empty, oversized or unreadable file")
+	}
+	return b, nil
+}
+func external(path string) bool {
+	a, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(a)
+	if err != nil || a != real {
+		return false
+	}
+	root, err := tracks.FindRepoRoot("")
+	if err != nil {
+		return false
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, real)
+	return err == nil && !filepath.IsLocal(rel)
+}
+
+type Bound struct {
+	Direction string `json:"direction"`
+	Value     string `json:"value"`
+}
+type CandidateManifest struct {
+	SchemaVersion       string         `json:"schema_version"`
+	ProblemID           string         `json:"problem_id"`
+	Title               string         `json:"title"`
+	Statement           string         `json:"statement"`
+	DomainProfile       string         `json:"domain_profile"`
+	Track               string         `json:"track"`
+	ExecutionKind       string         `json:"execution_kind"`
+	TargetDecl          string         `json:"target_decl"`
+	ChallengeSHA256     string         `json:"challenge_sha256"`
+	EvaluatorID         string         `json:"evaluator_id"`
+	EvaluatorSHA256     string         `json:"evaluator_sha256"`
+	CanonicalParams     map[string]any `json:"canonical_params"`
+	PublicBenchmark     bool           `json:"public_benchmark"`
+	PublicSearchTerms   []string       `json:"public_search_terms"`
+	ExplicitGitHubRepos []string       `json:"explicit_github_repos"`
+	ParentWorkDOIs      []string       `json:"parent_work_dois"`
+	LeanTypeQuery       string         `json:"lean_type_query"`
+	Bounds              []Bound        `json:"bounds"`
+}
+
+func (m CandidateManifest) Digest() string { return digest(manifestDomain, m) }
+func Profile(track, explicit string) (string, error) {
+	def, ok := map[string]string{"track0": "", "track1": "bsu-control", "track2": "general-math", "track3": "conjectures-graphs", "track4": "optimization", "track5": "general-math"}[track]
+	if explicit == "" {
+		explicit = def
+	}
+	if !ok || !slices.Contains([]string{"optimization", "bsu-control", "conjectures-graphs", "general-math"}, explicit) || def != "" && def != "general-math" && explicit != def {
+		return "", errors.New("missing --domain or track profile mismatch")
+	}
+	return explicit, nil
+}
+func (m CandidateManifest) validateSearch() error {
+	profile, err := Profile(m.Track, m.DomainProfile)
+	if err != nil || profile != m.DomainProfile || words(m.ProblemID) == "" {
+		return errors.New("invalid problem or domain")
+	}
+	if m.PublicBenchmark && !benchmark.MatchString(m.ProblemID) || !m.PublicBenchmark && len(m.PublicSearchTerms) == 0 {
+		return errors.New("invalid benchmark or missing public search terms")
+	}
+	for _, s := range m.PublicSearchTerms {
+		if strings.TrimSpace(s) == "" || len(s) > 512 || !m.PublicBenchmark && (s == m.ProblemID || s == m.Statement || s == m.Title) {
+			return errors.New("invalid search terms")
+		}
+	}
+	for i, r := range m.ExplicitGitHubRepos {
+		if !repository.MatchString(r) || i > 0 && r <= m.ExplicitGitHubRepos[i-1] {
+			return errors.New("invalid or unsorted repositories")
+		}
+	}
+	for _, d := range m.ParentWorkDOIs {
+		if doi(d) == "" {
+			return errors.New("invalid parent DOI")
+		}
+	}
+	if m.LeanTypeQuery != "" {
+		q := strings.TrimSpace(m.LeanTypeQuery)
+		if !validType(m.LeanTypeQuery) || !m.PublicBenchmark && (q == m.ProblemID || q == m.Statement || q == m.Title) {
+			return errors.New("invalid Mathlib type query")
+		}
+	}
+	for _, b := range m.Bounds {
+		if _, err := rational(b.Value); err != nil || b.Direction != "upper" && b.Direction != "lower" {
+			return errors.New("invalid bound")
+		}
+	}
+	return nil
+}
+func (m CandidateManifest) Validate() error {
+	if err := m.validateSearch(); err != nil {
+		return err
+	}
+	if m.SchemaVersion != "ar.candidate.v2" || m.CanonicalParams == nil || m.Digest() == "" {
+		return errors.New("invalid candidate schema")
+	}
+	switch m.ExecutionKind {
+	case Lean:
+		if hashPattern.MatchString(m.ChallengeSHA256) && declPattern.MatchString(m.TargetDecl) && m.EvaluatorID == "" && m.EvaluatorSHA256 == "" {
+			return nil
+		}
+	case Evolution:
+		method, _ := m.CanonicalParams["method"].(string)
+		dim, err := Canonical(m.CanonicalParams["problemDim"])
+		if err != nil {
+			return err
+		}
+		if m.ChallengeSHA256 == "" && m.TargetDecl == "" && strings.TrimSpace(m.EvaluatorID) != "" && hashPattern.MatchString(m.EvaluatorSHA256) && method != "" && regexp.MustCompile(`^[1-9][0-9]*$`).Match(dim) {
+			return nil
+		}
+	}
+	return errors.New("invalid execution binding")
+}
+
+type Policy struct {
+	SchemaVersion         int               `json:"schema_version"`
+	SweepPub              []byte            `json:"sweep_pub"`
+	OwnerPub              []byte            `json:"owner_pub"`
+	ArchiveManifestSHA256 string            `json:"archive_manifest_sha256,omitempty"`
+	RedTeamPubs           map[string][]byte `json:"redteam_pubs"`
+	ModelFamilyMap        map[string]string `json:"model_family_map"`
+	RequireAlphaXiv       bool              `json:"require_alphaxiv"`
+	AlphaXivToolNames     []string          `json:"alphaxiv_tool_names"`
+	AllowPrivate          bool              `json:"allow_private_statement_to_redteam"`
+	MaxTTLHours           int               `json:"max_ttl_hours"`
+	Skew                  int               `json:"max_clock_skew_sec"`
+}
+
+func (p Policy) Digest() string                    { return digest(policyDomain, p) }
+func (p Policy) ModelToFamily(model string) string { return p.ModelFamilyMap[model] }
+func (p Policy) validate() error {
+	keys := p.RedTeamPubs
+	if p.SchemaVersion != 2 || len(keys) != 3 || p.Skew != 300 || p.MaxTTLHours < 1 || p.MaxTTLHours > 24 || p.ArchiveManifestSHA256 != "" && !hashPattern.MatchString(p.ArchiveManifestSHA256) || p.Digest() == "" {
+		return errors.New("invalid policy")
+	}
+	for model, f := range p.ModelFamilyMap {
+		if strings.TrimSpace(model) == "" || keys[f] == nil {
+			return errors.New("invalid model family")
+		}
+	}
+	// Reuse the v5 point, small-order, and negated-key enrollment checks.
+	b, err := json.Marshal(review.Policy{SchemaVersion: 1, L1: p.SweepPub, Owner: p.OwnerPub, Google: keys["google"], OpenAI: keys["openai"], Anthropic: keys["anthropic"]})
+	if err != nil {
+		return err
+	}
+	return review.ValidatePolicy(b)
+}
+func LoadPolicy(path string) (Policy, error) {
+	var p Policy
+	if !external(path) {
+		return p, errors.New("trusted --clearance-policy required outside workspace")
+	}
+	b, err := readFile(path, 1<<20, true, false)
+	if err != nil {
+		return p, err
+	}
+	if err = Decode(b, &p); err != nil {
+		return p, err
+	}
+	return p, p.validate()
+}
+
+type SweepReceipt struct {
+	SchemaVersion  int            `json:"schema_version"`
+	ManifestSHA256 string         `json:"manifest_sha256"`
+	PolicySHA256   string         `json:"policy_sha256"`
+	CheckedAt      string         `json:"checked_at"`
+	TTLHours       int            `json:"ttl_hours"`
+	Layer1Verdict  Status         `json:"layer1_verdict"`
+	Layer2State    string         `json:"layer2_state"`
+	Sources        []SourceResult `json:"required_sources"`
+	EvidenceSHA256 string         `json:"evidence_sha256"`
+}
+type RedTeamVote struct {
+	SchemaVersion  int      `json:"schema_version"`
+	ManifestSHA256 string   `json:"manifest_sha256"`
+	PolicySHA256   string   `json:"policy_sha256"`
+	SweepSHA256    string   `json:"sweep_receipt_sha256"`
+	EvidenceSHA256 string   `json:"evidence_sha256"`
+	RequestSHA256  string   `json:"request_sha256"`
+	ResponseSHA256 string   `json:"response_sha256"`
+	Family         string   `json:"family"`
+	ServedModel    string   `json:"served_model"`
+	CheckedAt      string   `json:"checked_at"`
+	Verdict        string   `json:"verdict"`
+	Summary        string   `json:"summary"`
+	KilledByURLs   []string `json:"killed_by_urls"`
+}
+type ClearanceBundle struct {
+	Manifest       CandidateManifest `json:"manifest"`
+	Sweep          SweepReceipt      `json:"sweep"`
+	SweepSignature []byte            `json:"sweep_signature"`
+	Vote           RedTeamVote       `json:"vote"`
+	VoteSignature  []byte            `json:"vote_signature"`
+}
+
+func authentic(key []byte, domain string, value any, sig []byte) bool {
+	raw, err := Canonical(value)
+	return err == nil && len(key) == 32 && ed25519.Verify(key, append([]byte(domain), raw...), sig)
+}
+func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	if err := b.Manifest.Validate(); err != nil {
+		return err
+	}
+	s, v := b.Sweep, b.Vote
+	if !authentic(p.SweepPub, sweepDomain, s, b.SweepSignature) || !authentic(p.RedTeamPubs[v.Family], voteDomain, v, b.VoteSignature) {
+		return errors.New("invalid sweep or red-team signature")
+	}
+	if p.RedTeamPubs[prover] == nil || prover == v.Family || p.ModelToFamily(v.ServedModel) != v.Family {
+		return errors.New("untrusted or non-independent transport")
+	}
+	if s.SchemaVersion != 2 || v.SchemaVersion != 2 || s.PolicySHA256 != p.Digest() || v.PolicySHA256 != p.Digest() || s.ManifestSHA256 != b.Manifest.Digest() || v.ManifestSHA256 != s.ManifestSHA256 || v.SweepSHA256 != digest("", s) || v.EvidenceSHA256 != s.EvidenceSHA256 || s.EvidenceSHA256 != digest("", s.Sources) || !hashPattern.MatchString(v.RequestSHA256) || !hashPattern.MatchString(v.ResponseSHA256) {
+		return errors.New("clearance digest mismatch")
+	}
+	st, se := time.Parse(time.RFC3339, s.CheckedAt)
+	vt, ve := time.Parse(time.RFC3339, v.CheckedAt)
+	if se != nil || ve != nil || !strings.HasSuffix(s.CheckedAt, "Z") || !strings.HasSuffix(v.CheckedAt, "Z") || s.TTLHours < 1 || s.TTLHours > p.MaxTTLHours || vt.Before(st) || vt.After(now.Add(time.Duration(p.Skew)*time.Second)) || now.After(st.Add(time.Duration(s.TTLHours)*time.Hour)) {
+		return errors.New("expired or invalid chronology")
+	}
+	if s.Layer1Verdict != Pass || v.Verdict != "NO_PRIOR_ART_FOUND" || len(v.KilledByURLs) != 0 || !complete(s.Layer2State) {
+		return errors.New("novelty not cleared")
+	}
+	required := RequiredSources(b.Manifest, p)
+	seen := map[string]bool{}
+	for _, r := range s.Sources {
+		if seen[r.Name] || !slices.Contains(required, r.Name) || !covered(r) || r.Query == "" {
+			return errors.New("invalid source coverage")
+		}
+		seen[r.Name] = true
+	}
+	state, _ := classify(Pass, s.Sources)
+	if len(seen) != len(required) || state != s.Layer2State {
+		return errors.New("missing sources or inconsistent state")
+	}
+	return nil
+}

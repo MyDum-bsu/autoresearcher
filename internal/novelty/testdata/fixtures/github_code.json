@@ -1,0 +1,15 @@
+{
+  "incomplete_results": false,
+  "total_count": 1,
+  "items": [
+    {
+      "html_url": "https://github.com/google-deepmind/formal-conjectures/blob/123/graph.lean",
+      "name": "graph.lean",
+      "text_matches": [
+        {
+          "fragment": "theorem graph : True := by sorry"
+        }
+      ]
+    }
+  ]
+}

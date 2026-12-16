@@ -1,12 +1,31 @@
 package main
 
 import (
+	"autoresearcher/internal/novelty/testdata/testkeys"
 	"context"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
+func TestMissingRedTeamNoAttempt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Challenge.lean")
+	if err := os.WriteFile(path, []byte("def target : Prop := True"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := testkeys.MissingVote(t, path)
+	receipt, db := path+".receipt", path+".db"
+	args = append(args, "--solution", dir, "--receipt", receipt, "--telemetry-db", db)
+	if cmdVerify(t.Context(), args) != 2 {
+		t.Fatal("did not block")
+	}
+	for _, f := range []string{db, receipt} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Fatal(f, err)
+		}
+	}
+}
 func TestCLITrackAndLoopDryRun(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -57,8 +76,9 @@ func TestCLITrackAndLoopDryRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
 		t.Fatalf("write sol: %v", err)
 	}
+	r := testkeys.Lean(t, chal, "ok_t", "test")
 	if code := run(ctx, []string{
-		"verify",
+		"verify", "--clearance", r.Config.ClearancePath, "--clearance-policy", r.Config.PolicyPath, "--domain", r.Config.Domain, "--prover-family", r.Config.ProverFamily, "--problem-id", r.ProblemID,
 		"--challenge", chal,
 		"--solution", solDir,
 		"--target", "ok_t",

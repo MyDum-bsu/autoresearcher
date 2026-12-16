@@ -1,7 +1,9 @@
 package tactics
 
 import (
+	"autoresearcher/internal/novelty/testdata/testkeys"
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -22,7 +24,8 @@ func TestRepairSmoke(t *testing.T) {
 		t.Fatalf("FindRepoRootAndPython: %v", err)
 	}
 	tmp := t.TempDir()
-	res, err := Repair(context.Background(), RepairOptions{
+	r := testkeys.Lean(t, filepath.Join(root, "verification/v6_controls/apollo_demo/Broken.lean"), "hole_rfl", "apollo-demo")
+	res, err := Repair(context.Background(), RepairOptions{Clearance: r.Config, TargetDecl: r.TargetDecl, LeanRoot: os.Getenv("AR_V6_TEST_LEAN_ROOT"),
 		File:        filepath.Join(root, "verification", "v6_controls", "apollo_demo", "Broken.lean"),
 		Out:         filepath.Join(tmp, "Repaired.lean"),
 		TelemetryDB: filepath.Join(tmp, "tel.db"),

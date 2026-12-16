@@ -3,14 +3,14 @@
 package main
 
 import (
-	"bytes"
+	"autoresearcher/internal/novelty"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
+
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -36,6 +36,20 @@ Subcommands:
 `
 
 func main() {
+	// The legacy SQLite helper also starts Python. Scrub once at the CLI
+	// boundary so even helpers outside the execution packages inherit no tokens.
+	env := map[string]string{}
+	for _, k := range []string{"PATH", "HOME", "LANG", "LC_ALL", "ELAN_HOME", "LEAN_NUM_THREADS", "AR_V6_PYTHON"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env[k] = v
+		}
+	}
+	os.Clearenv()
+	for k, v := range env {
+		if err := os.Setenv(k, v); err != nil {
+			os.Exit(2)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	code := run(ctx, os.Args[1:])
@@ -52,6 +66,12 @@ func run(ctx context.Context, args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Print(usageText)
 		return 0
+	}
+	for _, arg := range args[1:] {
+		if arg == "--offline" || arg == "-offline" || arg == "--offline=true" || arg == "-offline=true" {
+			fmt.Fprintln(os.Stderr, "offline: runners disabled")
+			return 2
+		}
 	}
 	switch args[0] {
 	case "verify":
@@ -76,6 +96,8 @@ func run(ctx context.Context, args []string) int {
 
 func cmdVerify(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	var config novelty.Config
+	config.Flags(fs, true)
 	challenge := fs.String("challenge", "", "path to immutable Challenge.lean")
 	solution := fs.String("solution", "", "path to Solution directory or .lean file")
 	target := fs.String("target", "", "target theorem declaration name")
@@ -90,14 +112,28 @@ func cmdVerify(ctx context.Context, args []string) int {
 		return 2
 	}
 
-	rec, err := verifier.Verify(ctx, verifier.Options{
+	opts := verifier.Options{Clearance: config, Track: *track, ProblemID: *problemID,
 		ChallengePath: *challenge,
 		SolutionPath:  *solution,
 		TargetDecl:    *target,
 		ChallengeDecl: *challengeDecl,
 		ReceiptPath:   *receiptPath,
 		LeanRoot:      *leanRoot,
-	})
+	}
+	auth, err := opts.Preflight(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	stage := "verify"
+	if auth.Archive() {
+		stage = "archive_replay"
+	}
+	rec, err := verifier.Verify(ctx, opts)
+	if strings.HasPrefix(rec.FailureCode, "BLOCKED_") {
+		printJSON(rec)
+		return 2
+	}
 	var telErr error
 	if *telDB != "" {
 		st, serr := telemetry.Open(*telDB)
@@ -117,7 +153,7 @@ func cmdVerify(ctx context.Context, args []string) int {
 				Track:          *track,
 				ProblemID:      pid,
 				Wave:           1,
-				Stage:          "verify",
+				Stage:          stage,
 				LemmaName:      *target,
 				SorryBefore:    rec.SorryCount,
 				SorryAfter:     rec.SorryCount,
@@ -153,6 +189,9 @@ func boolFloat(b bool) float64 {
 
 func cmdRepair(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
+	var config novelty.Config
+	config.Flags(fs, false)
+	target := fs.String("target", "", "target declaration")
 	file := fs.String("file", "", "input Lean file containing sorry holes")
 	out := fs.String("out", "", "repaired output Lean file")
 	leanRoot := fs.String("lean-root", "", "optional path to verification/lean")
@@ -167,7 +206,12 @@ func cmdRepair(ctx context.Context, args []string) int {
 		fmt.Fprintln(os.Stderr, "repair requires --file and --out")
 		return 2
 	}
-	res, err := tactics.Repair(ctx, tactics.RepairOptions{
+	a, err := novelty.RequireClearance(ctx, novelty.Request{Config: config, Track: *track, ProblemID: *problemID, Path: *file, Kind: novelty.Lean, TargetDecl: *target})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	res, err := tactics.Repair(ctx, tactics.RepairOptions{Clearance: config, Snapshot: a.Snapshot(), TargetDecl: *target,
 		File:        *file,
 		Out:         *out,
 		LeanRoot:    *leanRoot,
@@ -189,6 +233,8 @@ func cmdRepair(ctx context.Context, args []string) int {
 
 func cmdCompress(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("compress", flag.ContinueOnError)
+	var config novelty.Config
+	config.Flags(fs, true)
 	challenge := fs.String("challenge", "", "immutable Challenge.lean")
 	solution := fs.String("solution", "", "input Solution directory or file")
 	target := fs.String("target", "", "target theorem declaration name")
@@ -211,7 +257,7 @@ func cmdCompress(ctx context.Context, args []string) int {
 			vbin = self
 		}
 	}
-	res, err := tactics.Compress(ctx, tactics.CompressOptions{
+	res, err := tactics.Compress(ctx, tactics.CompressOptions{Clearance: config,
 		Challenge:   *challenge,
 		Solution:    *solution,
 		Target:      *target,
@@ -378,6 +424,10 @@ func cmdTelemetry(ctx context.Context, args []string) int {
 
 func cmdPublish(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
+	var config novelty.Config
+	config.Flags(fs, true)
+	track := fs.String("track", "track0", "research track")
+	id := fs.String("problem-id", "", "candidate id")
 	challenge := fs.String("challenge", "", "Challenge.lean path")
 	solution := fs.String("solution", "", "Solution dir or file path")
 	receipt := fs.String("receipt", "", "audit-receipt.json path")
@@ -450,21 +500,22 @@ func cmdPublish(ctx context.Context, args []string) int {
 		pyArgs = append(pyArgs, "--screenshot")
 	}
 
-	cmd := exec.CommandContext(ctx, pyBin, pyArgs...)
-	cmd.Dir = repoRoot
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "publish failed: %v\n%s\n", err, strings.TrimSpace(stderr.String()))
+	if config.Offline {
+		return 2
+	}
+	stdout, err := novelty.RunCommand(ctx, repoRoot, pyBin, pyArgs, nil, config.VerifyArgs(*track, *id))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "publish failed:", err)
 		return 1
 	}
-	fmt.Print(stdout.String())
+	fmt.Print(string(stdout))
 	return 0
 }
 
 func cmdLoop(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("loop", flag.ContinueOnError)
+	var config novelty.Config
+	config.Flags(fs, false)
 	track := fs.String("track", "", "track ID (track1..track5)")
 	maxWaves := fs.Int("max-waves", 1, "maximum waves to run")
 	infinite := fs.Bool("infinite", false, "run indefinitely until stop-file or signal")
@@ -476,7 +527,10 @@ func cmdLoop(ctx context.Context, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	sum, err := loop.Run(ctx, loop.Options{
+	if config.Offline {
+		return 2
+	}
+	sum, err := loop.Run(ctx, loop.Options{Clearance: config,
 		Track:       *track,
 		MaxWaves:    *maxWaves,
 		Infinite:    *infinite,

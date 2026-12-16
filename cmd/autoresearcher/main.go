@@ -17,21 +17,23 @@ import (
 
 	"autoresearcher/internal/explorer"
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/tablecheck"
 	"autoresearcher/internal/telemetry"
-	"autoresearcher/internal/v6/tracks"
 	"autoresearcher/internal/v6/verifier"
+	"slices"
 )
 
-const usage = `autoresearcher v6.1
+const usage = `autoresearcher v6.2
+  table-check --tex FILE [--label LABEL] (--producer star-convex | --metrics FILE)
   novelty-check --problem-id ID [--title TITLE] [--keywords A,B] [--direction upper|lower --bound VALUE] [--offline]
   verify --problem-id ID --challenge FILE --solution DIR --target NAME [--receipt FILE]
   stats [--json] [--markdown FILE] [--html FILE] [--svg FILE]
   explore --dir DIR --out FILE_OR_DIR [--showcase FILE]
-Use --db to select the telemetry database. Only PASS_NOVEL permits proof work.`
+Use --db to select the telemetry database. Proof work requires --clearance-policy, --clearance, --prover-family and a track profile (--domain for track0).`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code, err := run(ctx, os.Args[1:], os.Stdout, novelty.NewArXiv())
+	code, err := run(ctx, os.Args[1:], os.Stdout, nil)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -49,6 +51,22 @@ func run(ctx context.Context, args []string, out io.Writer, lit novelty.Literatu
 	switch args[0] {
 	case "novelty-check", "verify":
 		return screen(ctx, fs, args[1:], out, lit)
+	case "table-check":
+		path := fs.String("tex", "", "LaTeX source")
+		producer := fs.String("producer", "", "registered producer")
+		metrics := fs.String("metrics", "", "ar.metrics.v1 JSON")
+		label := fs.String("label", "", "required table label")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 1, err
+		}
+		if fs.NArg() != 0 {
+			return 1, errors.New("unexpected positional argument")
+		}
+		if err := tablecheck.Run(*path, *producer, *metrics, *label); err != nil {
+			return 1, err
+		}
+		fmt.Fprintln(out, "TABLE CHECK OK", *producer, *label)
+		return 0, nil
 	case "stats":
 		return stats(fs, args[1:], out)
 	case "explore":
@@ -83,9 +101,34 @@ func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer,
 	fs.StringVar(&c.Bound, "bound", "", "exact decimal or fraction")
 	fs.StringVar(&c.Direction, "direction", "", "lower or upper")
 	keywords := fs.String("keywords", "", "comma-separated arXiv keywords")
-	offline := fs.Bool("offline", false, "skip arXiv and require manual review for locally clear claims")
+	var config novelty.Config
+	config.Flags(fs, verify)
+	var sweeper novelty.Sweeper
+	var signing novelty.SigningConfig
+	var m novelty.CandidateManifest
+	var manifest, recheck, save string
+	if !verify {
+		fs.StringVar(&manifest, "manifest", "", "candidate manifest JSON")
+		fs.StringVar(&recheck, "recheck", "", "recheck a signed bundle without extending its TTL")
+		fs.StringVar(&save, "out", "", "new signed bundle file")
+		fs.StringVar(&m.Statement, "statement", "", "private claim statement")
+		fs.BoolVar(&m.PublicBenchmark, "public-benchmark", false, "search a public benchmark identifier")
+		for name, list := range map[string]*[]string{"public-search-terms": &m.PublicSearchTerms, "github-repo": &m.ExplicitGitHubRepos, "parent-doi": &m.ParentWorkDOIs} {
+			fs.Func(name, "repeatable public query field", func(s string) error { *list = append(*list, s); return nil })
+		}
+		fs.StringVar(&m.LeanTypeQuery, "lean-type-query", "", "public Mathlib type query")
+		fs.StringVar(&sweeper.PublishedIndex, "published-index", "", "local published registry")
+		fs.StringVar(&sweeper.GitHubTokenFile, "github-token-file", "", "0600 token file")
+		fs.StringVar(&sweeper.AlphaTokenFile, "alphaxiv-token-file", "", "0600 token file")
+		fs.StringVar(&signing.SweepKey, "sweep-key", "", "trusted sweep signing key file")
+		fs.StringVar(&signing.RedTeamKey, "redteam-key", "", "trusted transport signing key file")
+		fs.StringVar(&signing.Family, "redteam-family", "", "transport family")
+		fs.StringVar(&signing.Runner, "redteam-runner", "", "trusted absolute transport executable")
+		fs.IntVar(&signing.TTLHours, "ttl-hours", 0, "clearance TTL (default policy maximum)")
+	}
 	if verify {
 		fs.StringVar(&opts.ChallengePath, "challenge", "", "frozen challenge")
+		fs.StringVar(&opts.ChallengeDecl, "challenge-decl", "", "explicit challenge declaration")
 		fs.StringVar(&opts.SolutionPath, "solution", "", "Lean solution")
 		fs.StringVar(&opts.TargetDecl, "target", "", "proof declaration")
 		fs.StringVar(&opts.ReceiptPath, "receipt", "", "audit receipt path")
@@ -109,6 +152,41 @@ func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer,
 	} else if fs.NArg() != 0 {
 		return 1, errors.New("unexpected positional claim")
 	}
+	if recheck != "" || manifest != "" {
+		if c.ProblemID != "" || verify || manifest != "" && recheck != "" {
+			return 1, errors.New("use one candidate input")
+		}
+		if recheck != "" {
+			b, err := novelty.LoadBundle(recheck)
+			if err != nil {
+				return 1, errors.New("RECHECK_REQUIRES_NEW_REDTEAM")
+			}
+			m = b.Manifest
+		} else {
+			raw, err := os.ReadFile(manifest)
+			if err != nil {
+				return 1, err
+			}
+			if err = novelty.Decode(raw, &m); err != nil {
+				return 1, err
+			}
+			if err = m.Validate(); err != nil {
+				return 1, err
+			}
+		}
+		c.ProblemID = m.ProblemID
+		*track = m.Track
+	}
+	profile, err := novelty.Profile(*track, config.Domain)
+	if err != nil {
+		return 1, err
+	}
+	if config.Domain == "" && (*track == "track2" || *track == "track5") && m.DomainProfile != "" {
+		profile = m.DomainProfile
+	}
+	if m.DomainProfile != "" && profile != m.DomainProfile {
+		return 1, errors.New("manifest domain mismatch")
+	}
 	if c.ProblemID == "" || *track == "" {
 		return 1, errors.New("provide a problem ID and track")
 	}
@@ -131,30 +209,122 @@ func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer,
 			}
 		}
 	}
-	if *offline {
-		lit = nil
-	}
-	reg, err := tracks.LoadDNDRegistry("")
-	if err != nil {
-		return 1, err
-	}
 	s, err := telemetry.Open(*db)
 	if err != nil {
 		return 1, err
 	}
 	defer s.Close()
-	gate, err := s.Screen(ctx, reg, *track, c, lit)
-	if err != nil {
-		return 1, err
-	}
 	enc := json.NewEncoder(out)
-	if gate.Verdict != novelty.Pass {
-		return 2, enc.Encode(gate)
+	if manifest == "" && recheck == "" {
+		m.ProblemID = c.ProblemID
+		m.Title = c.Title
+		m.Track = *track
+		m.DomainProfile = profile
+		if len(m.PublicSearchTerms) == 0 {
+			m.PublicSearchTerms = c.Keywords
+		}
+		slices.Sort(m.ExplicitGitHubRepos)
+		m.ExplicitGitHubRepos = slices.Compact(m.ExplicitGitHubRepos)
+		if c.Bound != "" || c.Direction != "" {
+			m.Bounds = []novelty.Bound{{Direction: c.Direction, Value: c.Bound}}
+		}
 	}
 	if !verify {
-		return 0, enc.Encode(gate)
+		sweeper.Offline = config.Offline
+		signing.ProverFamily = config.ProverFamily
+		var policy novelty.Policy
+		if config.PolicyPath != "" {
+			policy, err = novelty.LoadPolicy(config.PolicyPath)
+			if err != nil {
+				return 1, err
+			}
+		}
+		if recheck != "" {
+			b, err := novelty.LoadBundle(recheck)
+			if err != nil || b.Manifest.Digest() != m.Digest() {
+				return 1, errors.New("RECHECK_REQUIRES_NEW_REDTEAM")
+			}
+			rep, err := novelty.Recheck(ctx, &sweeper, b, policy, config.ProverFamily)
+			if err != nil {
+				return 1, err
+			}
+			return 0, enc.Encode(rep)
+		}
+		var rep novelty.Report
+		var bundle novelty.ClearanceBundle
+		if signing.SweepKey != "" || signing.Runner != "" || save != "" {
+			bundle, rep, err = novelty.RunSweep(ctx, &sweeper, m, policy, signing)
+			if err != nil {
+				return 1, err
+			}
+			if save != "" {
+				raw, err := novelty.Canonical(bundle)
+				if err != nil {
+					return 1, err
+				}
+				f, err := os.OpenFile(save, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err != nil {
+					return 1, err
+				}
+				_, err = f.Write(raw)
+				if err = errors.Join(err, f.Close()); err != nil {
+					return 1, err
+				}
+			}
+		} else {
+			rep = sweeper.Sweep(ctx, m, policy)
+		}
+		v := rep.Local
+		code := 2
+		switch rep.State {
+		case "DUPLICATE":
+			v.Verdict = novelty.Duplicate
+		case "WEAKER_BOUND":
+			v.Verdict = novelty.Weaker
+		case novelty.Incomplete:
+			v.Verdict = novelty.Manual
+		default:
+			code = 0
+			v.Verdict = novelty.Manual
+			if len(bundle.VoteSignature) > 0 {
+				v.Verdict = novelty.Pass
+			}
+		}
+		if _, err := s.RecordGate(*track, c.ProblemID, v, config.Offline); err != nil {
+			return 1, err
+		}
+		if len(bundle.SweepSignature) > 0 && save == "" {
+			return code, enc.Encode(bundle)
+		}
+		return code, enc.Encode(rep)
 	}
-	if err := ctx.Err(); err != nil {
+	opts.Clearance = config
+	opts.Track = *track
+	opts.ProblemID = c.ProblemID
+	auth, err := opts.Preflight(ctx)
+	if err != nil {
+		v := novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: err.Error()}
+		if local, e := novelty.Layer1(m, ""); e == nil && (local.Verdict == novelty.Weaker || local.Verdict == novelty.Duplicate) {
+			v = local
+		}
+		g, e := s.RecordGate(*track, c.ProblemID, v, config.Offline)
+		if e != nil {
+			return 1, e
+		}
+		return 2, enc.Encode(g)
+	}
+	if auth.Archive() {
+		rec, err := verifier.Verify(ctx, opts)
+		if e := s.RecordReplay(*track, c.ProblemID, rec); e != nil {
+			return 1, e
+		}
+		if err != nil {
+			return 1, err
+		}
+		return 0, enc.Encode(map[string]any{"outcome": "archive_replay", "receipt": rec})
+	}
+	gate, err := s.RecordGate(*track, c.ProblemID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
+	if err != nil {
 		return 1, err
 	}
 	rec, verifyErr := verifier.Verify(ctx, opts)

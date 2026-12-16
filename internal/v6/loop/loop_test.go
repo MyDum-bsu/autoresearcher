@@ -1,9 +1,14 @@
 package loop
 
 import (
+	"autoresearcher/internal/novelty/testdata/testkeys"
+	"autoresearcher/internal/v6/tracks"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	"autoresearcher/internal/novelty"
@@ -11,12 +16,126 @@ import (
 	"autoresearcher/internal/v6/telemetry"
 )
 
+func catalogFixture(t *testing.T, count int) (*tracks.Catalog, novelty.Config) {
+	t.Helper()
+	root, err := tracks.FindRepoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := tracks.LoadCatalog(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, _ := cat.GetTrack("track3")
+	ps := tp.Problems
+	sort.Slice(ps, func(i, j int) bool {
+		if ps[i].Priority == ps[j].Priority {
+			return ps[i].ID < ps[j].ID
+		}
+		return ps[i].Priority < ps[j].Priority
+	})
+	if ps[2].ID != "fc-erdos-0028" {
+		t.Fatal(ps[2])
+	}
+	ps[2].LeanFile = filepath.Join(t.TempDir(), "Erdos.lean")
+	if err := os.WriteFile(ps[2].LeanFile, []byte("theorem erdos28 (r : Nat → Nat) (h : ∀ n, 0 < r n) : ∀ m, ∃ n, m < r n := by\n  sorry\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	k := testkeys.New(t)
+	cfg := k.Config
+	cfg.Domain = ""
+	cfg.ClearancePath = t.TempDir()
+	for i, p := range ps[:count] {
+		r, err := waveRequest(root, Options{Track: "track3", Clearance: cfg}, p, i+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.Issue(t, r)
+	}
+	return cat, cfg
+}
+func TestWave2BlockedBeforeArtifacts(t *testing.T) {
+	cat, cfg := catalogFixture(t, 1)
+	dir := t.TempDir()
+	s, err := Run(t.Context(), Options{Track: "track3", catalog: cat, Clearance: cfg, OutDir: dir, TelemetryDB: filepath.Join(t.TempDir(), "db"), Infinite: true})
+	files, _ := os.ReadDir(dir)
+	if err == nil || s.WavesCompleted != 1 || len(files) != 1 || !strings.HasPrefix(files[0].Name(), "wave_001_") {
+		t.Fatal(s, err, files)
+	}
+}
+func TestProductionTargetAndDispatch(t *testing.T) {
+	root, _ := tracks.FindRepoRoot("")
+	cat, err := tracks.LoadCatalog(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, _ := cat.GetTrack("track3")
+	found := false
+	for _, p := range tp.Problems {
+		if p.ID == "fc-erdos-0028" {
+			found = true
+			if _, err := waveRequest(root, Options{Track: "track3"}, p, 3); !errors.Is(err, novelty.ErrMissingTarget) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing catalog control")
+	}
+	tp, _ = cat.GetTrack("track1")
+	for _, p := range tp.Problems {
+		r, err := waveRequest(root, Options{Track: "track1"}, p, 1)
+		if err != nil || r.Kind != novelty.Evolution || r.EvaluatorID != "robust_polytope" || r.Params["problemDim"] != problemDim(p) {
+			t.Fatal(r, err)
+		}
+	}
+}
+func TestInjectedWOWIICatalog(t *testing.T) {
+	p := tracks.Problem{ID: "wowii-conj-402", Title: "WOWII conjecture 402", Strategy: "evolutionary_witness", Evaluator: "formal_conjecture_witness"}
+	cat := &tracks.Catalog{Tracks: []tracks.TrackPack{{ID: "track3", Problems: []tracks.Problem{p}}}}
+	v, err := novelty.Layer1(novelty.CandidateManifest{ProblemID: p.ID, Title: p.Title}, "")
+	if err != nil || v.Verdict != novelty.Duplicate {
+		t.Fatal(v, err)
+	}
+	dir := t.TempDir()
+	s, err := Run(t.Context(), Options{Track: "track3", catalog: cat, OutDir: filepath.Join(dir, "waves"), TelemetryDB: filepath.Join(dir, "db")})
+	if err == nil || s.WavesCompleted != 0 {
+		t.Fatal(s, err)
+	}
+}
+func TestEvolutionParameterBinding(t *testing.T) {
+	root, _ := tracks.FindRepoRoot("")
+	cat, _ := tracks.LoadCatalog(root)
+	tp, _ := cat.GetTrack("track1")
+	k := testkeys.New(t)
+	cfg := k.Config
+	cfg.Domain = ""
+	r, err := waveRequest(root, Options{Track: "track1", Clearance: cfg}, tp.Problems[0], 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.Issue(t, r)
+	if _, err := novelty.RequireClearance(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"problemDim", "method", "seed"} {
+		old := r.Params[key]
+		r.Params[key] = 123
+		if _, err := novelty.RequireClearance(t.Context(), r); err == nil {
+			t.Fatal(key)
+		}
+		r.Params[key] = old
+	}
+	r.EvaluatorID = "different"
+	if _, err := novelty.RequireClearance(t.Context(), r); err == nil {
+		t.Fatal("wrong evaluator accepted")
+	}
+}
 func TestIncompleteLiteratureStopsBeforeCompute(t *testing.T) {
 	tmp := t.TempDir()
 	dir, db := filepath.Join(tmp, "waves"), filepath.Join(tmp, "ledger.db")
 	sum, err := Run(t.Context(), Options{
 		Track: "track3", TelemetryDB: db, OutDir: dir,
-		Literature: novelty.SearchFunc(func(context.Context, []string) ([]novelty.Paper, error) { return nil, context.DeadlineExceeded }),
 	})
 	if err == nil || sum.WavesCompleted != 0 {
 		t.Fatal("failed to block computation")
@@ -97,11 +216,9 @@ func TestP17Track3RoutesLeanProofSearchWithoutNumericalProbe(t *testing.T) {
 	db := filepath.Join(tmp, "track3_live.db")
 	outDir := filepath.Join(tmp, "waves")
 
-	// Track 3 priority-1 problems include both evolutionary_witness (e.g. fc-erdos-0001)
-	// and lean_proof_search (fc-erdos-0028, fc-hadwiger-nelson). Run enough waves to hit both.
+	cat, config := catalogFixture(t, 6)
 	sum, err := Run(ctx, Options{
-		Track:       "track3",
-		Literature:  novelty.SearchFunc(func(context.Context, []string) ([]novelty.Paper, error) { return nil, nil }),
+		Track: "track3", catalog: cat, Clearance: config,
 		MaxWaves:    6,
 		TelemetryDB: db,
 		DryRun:      false,

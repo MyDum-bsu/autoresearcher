@@ -1,0 +1,11 @@
+{
+  "status": {"status_code": 200, "internal_code": "ok", "nr_total_results": 1},
+  "result": [
+    {
+      "id": 8207781,
+      "identifier": null,
+      "zbmath_url": "https://zbmath.org/8207781",
+      "title": {"title": "Recent paper"}
+    }
+  ]
+}

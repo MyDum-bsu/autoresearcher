@@ -14,6 +14,8 @@ type Metrics struct {
 	Duplicate       int      `json:"duplicates"`
 	Weaker          int      `json:"weaker_bounds"`
 	Manual          int      `json:"manual"`
+	Offline         int      `json:"offline"`
+	Replays         int      `json:"archive_replay"`
 	Verified        int      `json:"verified_novel"`
 	DeadEnds        int      `json:"dead_ends"`
 	CostPerVerified *float64 `json:"cost_per_verified_usd"`
@@ -56,6 +58,10 @@ func (m *Metrics) add(e event) {
 		}
 	}
 	switch e.Outcome {
+	case "offline":
+		m.Offline++
+	case "archive_replay":
+		m.Replays++
 	case "verified":
 		m.Verified++
 	case "dead_end":
@@ -73,7 +79,8 @@ const legacySQL = `SELECT json_object('day',substr(created_at,1,10),'track',trac
  'candidate_id',coalesce(nullif(problem_id,''),nullif(lemma_name,''),run_id),
  'wall_ms',repl_latency_ms,'tokens_in',tokens_in,'tokens_out',tokens_out,
  'cost_usd',cost_usd,'sorry_before',sorry_before,'sorry_after',sorry_after,
- 'lean_attempts',CASE WHEN stage='verify' THEN 1 ELSE tactic_cascade_attempts END)
+ 'outcome',CASE WHEN stage='archive_replay' THEN 'archive_replay' ELSE '' END,
+ 'lean_attempts',CASE WHEN stage IN ('verify','archive_replay') THEN 1 ELSE tactic_cascade_attempts END)
  FROM lemma_events WHERE stage!='loop_dry_run' ORDER BY id`
 
 func (s *Store) Stats() (Report, error) {

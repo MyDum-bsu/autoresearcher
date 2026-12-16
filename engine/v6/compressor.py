@@ -223,6 +223,30 @@ def _receipt_is_strictly_verified(receipt: dict[str, Any], target: str) -> bool:
     )
 
 
+def replay_args() -> list[str]:
+    """Only forward authority flags; never override challenge, solution or receipt."""
+    args = json.loads(os.environ.get("AR_V6_VERIFY_ARGS", "[]"))
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise ValueError("invalid verifier configuration")
+    allowed = {
+        "--domain", "--track", "--problem-id", "--prover-family",
+        "--clearance-policy", "--clearance", "--archive-manifest", "--replay-archive",
+    }
+    it = iter(args)
+    for option in it:
+        if option not in allowed:
+            raise ValueError("unexpected verifier configuration option")
+        allowed.remove(option)
+        if option != "--replay-archive" and next(it, None) is None:
+            raise ValueError("missing verifier configuration value")
+    return args
+
+
+def replay_env() -> dict[str, str]:
+    allowed = ("PATH", "HOME", "ELAN_HOME", "LANG", "LC_ALL", "LEAN_NUM_THREADS")
+    return {key: os.environ[key] for key in allowed if key in os.environ}
+
+
 def _verify_zero_drift(
     verifier_bin: pathlib.Path,
     challenge: pathlib.Path,
@@ -246,9 +270,11 @@ def _verify_zero_drift(
                 target,
                 "--receipt",
                 str(receipt_path),
+                *replay_args(),
             ],
-            capture_output=True,
-            text=True,
+            env=replay_env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             timeout=240,
         )
         receipt: dict[str, Any] = {}

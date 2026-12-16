@@ -1,0 +1,7 @@
+- number: "1"
+  informal_status:
+    state: "proved"
+  status:
+    state: "open"
+- number: 2
+  status: { state: "proved (Lean)" }

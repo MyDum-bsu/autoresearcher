@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "count": 2,
+    "next_cursor": "second=="
+  },
+  "results": [
+    {
+      "title": "First reference",
+      "id": "https://openalex.org/W10"
+    }
+  ]
+}

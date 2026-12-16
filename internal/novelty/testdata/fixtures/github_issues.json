@@ -1,0 +1,24 @@
+{
+  "incomplete_results": false,
+  "total_count": 2,
+  "items": [
+    {
+      "html_url": "https://github.com/google-deepmind/formal-conjectures/issues/10209",
+      "state": "open",
+      "title": "WOWII Conjecture 402 counterexample"
+    },
+    {
+      "html_url": "https://github.com/google-deepmind/formal-conjectures/pull/10549",
+      "title": "GraphConjecture402",
+      "state": "closed",
+      "labels": [
+        {
+          "name": "solved"
+        }
+      ],
+      "pull_request": {
+        "merged_at": null
+      }
+    }
+  ]
+}

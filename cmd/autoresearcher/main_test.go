@@ -9,9 +9,36 @@ import (
 	"testing"
 
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/novelty/testdata/testkeys"
 	"autoresearcher/internal/telemetry"
 )
 
+func TestMissingRedTeamNoAttempt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Challenge.lean")
+	if err := os.WriteFile(path, []byte("def target : Prop := True"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := testkeys.MissingVote(t, path)
+	receipt, db := path+".receipt", path+".db"
+	args = append(args, "--solution", t.TempDir(), "--receipt", receipt, "--db", db)
+	var out bytes.Buffer
+	if code, err := run(t.Context(), append([]string{"verify"}, args...), &out, nil); err != nil || code != 2 || !bytes.Contains(out.Bytes(), []byte("signature")) {
+		t.Fatal(code, err, out.String())
+	}
+	if _, err := os.Stat(receipt); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	s, err := telemetry.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := s.Stats()
+	if err != nil || r.Total.LeanAttempts != 0 {
+		t.Fatal(r, err)
+	}
+}
 func TestCLI(t *testing.T) {
 	tmp := t.TempDir()
 	db := filepath.Join(tmp, "run.db")
@@ -25,15 +52,24 @@ func TestCLI(t *testing.T) {
 		}
 	}
 	receipt := filepath.Join(tmp, "receipt.json")
-	call(2, "verify", "--challenge", "missing", "--solution", "missing", "--target", "sample", "--receipt", receipt, "--problem-id", "tau_6", "--bound", "77", "--direction", "upper")
+	call(2, "verify", "--domain", "general-math", "--challenge", "missing", "--solution", "missing", "--target", "sample", "--receipt", receipt, "--problem-id", "tau_6", "--bound", "77", "--direction", "upper")
 	if _, err := os.Stat(receipt); !os.IsNotExist(err) {
 		t.Fatal("reached verifier after rejection")
 	}
-	call(2, "novelty-check", "--offline", "synthetic result")
-	call(0, "novelty-check", "--keywords", "toy,example", "synthetic result")
+	call(2, "novelty-check", "--domain", "general-math", "--offline", "synthetic result")
+	chal := filepath.Join(tmp, "Verified.lean")
+	sol := filepath.Join(tmp, "Solution.lean")
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef sample : Prop := True\nend Challenge\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sol, []byte("import Challenge\nnamespace Solution\ntheorem sample : True := trivial\nend Solution\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := testkeys.Lean(t, chal, "sample", "toy")
+	call(0, "verify", append(r.Config.VerifyArgs(r.Track, r.ProblemID), "--challenge", chal, "--target", "sample", "--solution", sol)...)
 	call(0, "stats", "--json", "--markdown", db+".md", "--html", db+".html", "--svg", db+".svg")
 	var report telemetry.Report
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Manual != 1 || report.Total.Passed != 1 || report.Total.Weaker != 1 || report.Total.LeanAttempts != 0 {
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Manual != 1 || report.Total.Passed != 1 || report.Total.Weaker != 1 || report.Total.LeanAttempts != 1 || report.Total.Offline != 1 {
 		t.Fatal(err, out.String())
 	}
 	for _, ext := range []string{".md", ".html", ".svg"} {

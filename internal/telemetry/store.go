@@ -198,6 +198,20 @@ func (s *Store) Screen(ctx context.Context, reg *tracks.DNDRegistry, track strin
 	return Gate{id, track, c.ProblemID, v}, nil
 }
 
+// RecordGate only records the decision; it is never an execution capability.
+func (s *Store) RecordGate(track, id string, v novelty.NoveltyVerdict, offline bool) (Gate, error) {
+	outcome := ""
+	if offline {
+		outcome = "offline"
+	}
+	row, err := s.append(event{Track: track, ID: id, Verdict: &v, Outcome: outcome})
+	return Gate{row, track, id, v}, err
+}
+func (s *Store) RecordReplay(track, id string, r verifier.Receipt) error {
+	_, err := s.append(event{Track: track, ID: id, Outcome: "archive_replay", Target: r.TargetDecl, ChallengeSHA: r.ChallengeSHA256, Usage: Usage{LeanAttempts: 1, WallMS: float64(r.ElapsedMS)}})
+	return err
+}
+
 func (s *Store) RecordSearch(g Gate, u Usage, exhausted bool) error {
 	outcome := "search"
 	if exhausted {
