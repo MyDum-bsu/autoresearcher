@@ -11,138 +11,305 @@ var (
 	charLitRe        = regexp.MustCompile(`^'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'`)
 	importLineRe     = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z0-9_.]+)`)
 	wordSorryRe      = regexp.MustCompile(`\b(?:sorry|admit)\b`)
+	wordAxiomRe      = regexp.MustCompile(`\baxiom\b`)
 	wordNativeDecRe  = regexp.MustCompile(`\bnative_decide\b`)
 	wordUnsafeRe     = regexp.MustCompile(`\bunsafe\b`)
 	wordPartialRe    = regexp.MustCompile(`\b(?:partial|partial_fixpoint)\b`)
 	wordImplByRe     = regexp.MustCompile(`\bimplemented_by\b`)
-	attrExternRe     = regexp.MustCompile(`@\[[^\]]*\bextern\b[^\]]*\]`)
+	wordExternRe     = regexp.MustCompile(`\bextern\b`)
+	wordIncludeStrRe = regexp.MustCompile(`\binclude_str\b`)
 	declNameShadowRe = regexp.MustCompile(`(?m)^\s*module\s+Challenge\b`)
-	metaExecRe       = regexp.MustCompile(`(?m)(?:^\s*(?:run_cmd|run_elab|#eval|initialize|builtin_initialize|elab|elab_rules)\b|\b(?:run_cmd|run_elab|builtin_initialize)\b|#eval\b)`)
+	metaExecRe       = regexp.MustCompile(`\b(?:initialize|builtin_initialize|elab|elab_rules|run_cmd|run_elab|syntax|macro|macro_rules)\b|#eval\b`)
+	metaAttrRe       = regexp.MustCompile(`(?:@|attribute\s*)\[[^\]]*\b(?:command_elab|term_elab|tactic|builtin_command_elab|builtin_term_elab|builtin_tactic|init|builtin_init|macro|builtin_macro)\b[^\]]*\]`)
 )
 
+type staticForbiddenRule struct {
+	label string
+	re    *regexp.Regexp
+}
+
+var staticForbiddenRules = []staticForbiddenRule{
+	{label: "axiom", re: wordAxiomRe},
+	{label: "native_decide", re: wordNativeDecRe},
+	{label: "unsafe", re: wordUnsafeRe},
+	{label: "partial", re: wordPartialRe},
+	{label: "implemented_by", re: wordImplByRe},
+	{label: "extern", re: wordExternRe},
+	{label: "include_str", re: wordIncludeStrRe},
+	{label: "shadow_challenge", re: declNameShadowRe},
+	{label: "meta_exec", re: metaExecRe},
+	{label: "meta_attr", re: metaAttrRe},
+}
+
+var interpStringPrefixes = []string{
+	"s!",
+	"m!",
+	"f!",
+	"v!",
+	"println!",
+	"panic!",
+	"throwError",
+	"dbg_trace",
+}
+
 func isIdentPrev(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '\''
+	if b >= 'a' && b <= 'z' {
+		return true
+	}
+	if b >= 'A' && b <= 'Z' {
+		return true
+	}
+	if b >= '0' && b <= '9' {
+		return true
+	}
+	return b == '_' || b == '\''
+}
+
+type leanLexer struct {
+	src string
+	pos int
+	out strings.Builder
 }
 
 // StripLeanCommentsAndStrings removes Lean line comments, nested block comments,
-// string/raw-string literals, char literals, and guillemet identifiers while preserving newlines.
+// non-interpolated string/raw-string literals, char literals, and guillemet identifiers
+// while preserving newlines and executable `{...}` expressions inside interpolated
+// strings (`s!"..."`, `m!"..."`, `f!"..."`, etc.).
 func StripLeanCommentsAndStrings(text string) string {
-	var out strings.Builder
-	out.Grow(len(text))
-	n := len(text)
-	i := 0
-	depth := 0
-	inString := false
-	inGuillemet := false
-	rawHashes := -1
+	l := leanLexer{src: text}
+	l.out.Grow(len(text))
+	l.stripCode(false)
+	return l.out.String()
+}
 
-	for i < n {
-		ch := text[i]
-		var nxt byte
-		if i+1 < n {
-			nxt = text[i+1]
-		}
-		if depth > 0 {
-			if ch == '/' && nxt == '-' {
-				depth++
-				i += 2
-			} else if ch == '-' && nxt == '/' {
-				depth--
-				i += 2
-			} else if ch == '\n' {
-				out.WriteByte('\n')
-				i++
-			} else {
-				i++
-			}
+func updateBraceDepth(ch byte, depth *int) bool {
+	switch ch {
+	case '{':
+		*depth++
+	case '}':
+		*depth--
+		return *depth == 0
+	}
+	return false
+}
+
+func (l *leanLexer) stripCode(stopAtBrace bool) {
+	braceDepth := 0
+	if stopAtBrace {
+		braceDepth = 1
+	}
+	for l.pos < len(l.src) {
+		if l.tryConsumeToken() {
 			continue
 		}
-		if inGuillemet {
-			if strings.HasPrefix(text[i:], "»") {
-				inGuillemet = false
-				out.WriteString("»")
-				i += len("»")
-			} else if ch == '\n' {
-				out.WriteByte('\n')
-				i++
-			} else {
-				i++
-			}
-			continue
-		}
-		if rawHashes >= 0 {
-			closing := `"` + strings.Repeat("#", rawHashes)
-			if strings.HasPrefix(text[i:], closing) {
-				out.WriteString(`""`)
-				i += len(closing)
-				rawHashes = -1
-			} else if ch == '\n' {
-				out.WriteByte('\n')
-				i++
-			} else {
-				i++
-			}
-			continue
-		}
-		if inString {
-			if ch == '\\' && i+1 < n {
-				if nxt == '\n' {
-					out.WriteByte('\n')
-				}
-				i += 2
-			} else if ch == '"' {
-				inString = false
-				out.WriteByte('"')
-				i++
-			} else if ch == '\n' {
-				out.WriteByte('\n')
-				i++
-			} else {
-				i++
-			}
-			continue
-		}
-		if ch == '\'' && (i == 0 || !isIdentPrev(text[i-1])) {
-			if loc := charLitRe.FindStringIndex(text[i:]); loc != nil {
-				out.WriteString("''")
-				i += loc[1]
-				continue
-			}
-		}
-		if strings.HasPrefix(text[i:], "«") {
-			inGuillemet = true
-			out.WriteString("«")
-			i += len("«")
-			continue
-		}
-		if ch == 'r' && (i == 0 || !isIdentPrev(text[i-1])) {
-			j := i + 1
-			for j < n && text[j] == '#' {
-				j++
-			}
-			if j < n && text[j] == '"' {
-				rawHashes = j - (i + 1)
-				i = j + 1
-				continue
-			}
-		}
-		if ch == '"' {
-			inString = true
-			out.WriteByte('"')
-			i++
-		} else if ch == '/' && nxt == '-' {
-			depth = 1
-			i += 2
-		} else if ch == '-' && nxt == '-' {
-			for i < n && text[i] != '\n' {
-				i++
-			}
-		} else {
-			out.WriteByte(ch)
-			i++
+		ch := l.src[l.pos]
+		l.out.WriteByte(ch)
+		l.pos++
+		if stopAtBrace && updateBraceDepth(ch, &braceDepth) {
+			return
 		}
 	}
-	return out.String()
+}
+
+func (l *leanLexer) tryConsumeToken() bool {
+	rest := l.src[l.pos:]
+	switch {
+	case strings.HasPrefix(rest, "/-"):
+		l.skipBlockComment()
+		return true
+	case strings.HasPrefix(rest, "--"):
+		l.skipLineComment()
+		return true
+	case strings.HasPrefix(rest, "«"):
+		l.skipGuillemet()
+		return true
+	case l.trySkipCharLit():
+		return true
+	case l.trySkipRawString():
+		return true
+	case l.src[l.pos] == '"':
+		l.consumeQuote()
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *leanLexer) consumeQuote() {
+	if l.isInterpPrefix() {
+		l.stripInterpString()
+		return
+	}
+	l.skipString()
+}
+
+func (l *leanLexer) skipBlockComment() {
+	depth := 1
+	l.pos += 2
+	for l.pos < len(l.src) && depth > 0 {
+		rest := l.src[l.pos:]
+		switch {
+		case strings.HasPrefix(rest, "/-"):
+			depth++
+			l.pos += 2
+		case strings.HasPrefix(rest, "-/"):
+			depth--
+			l.pos += 2
+		default:
+			if l.src[l.pos] == '\n' {
+				l.out.WriteByte('\n')
+			}
+			l.pos++
+		}
+	}
+}
+
+func (l *leanLexer) skipLineComment() {
+	for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+		l.pos++
+	}
+}
+
+func (l *leanLexer) skipGuillemet() {
+	l.out.WriteString("«")
+	l.pos += len("«")
+	for l.pos < len(l.src) {
+		if strings.HasPrefix(l.src[l.pos:], "»") {
+			l.out.WriteString("»")
+			l.pos += len("»")
+			return
+		}
+		if l.src[l.pos] == '\n' {
+			l.out.WriteByte('\n')
+		}
+		l.pos++
+	}
+}
+
+func (l *leanLexer) trySkipCharLit() bool {
+	if l.src[l.pos] != '\'' {
+		return false
+	}
+	if l.pos > 0 && isIdentPrev(l.src[l.pos-1]) {
+		return false
+	}
+	loc := charLitRe.FindStringIndex(l.src[l.pos:])
+	if loc == nil {
+		return false
+	}
+	l.out.WriteString("''")
+	l.pos += loc[1]
+	return true
+}
+
+func (l *leanLexer) matchRawStringHeader() (hashes int, ok bool) {
+	if l.src[l.pos] != 'r' {
+		return 0, false
+	}
+	if l.pos > 0 && isIdentPrev(l.src[l.pos-1]) {
+		return 0, false
+	}
+	j := l.pos + 1
+	for j < len(l.src) && l.src[j] == '#' {
+		j++
+	}
+	if j >= len(l.src) || l.src[j] != '"' {
+		return 0, false
+	}
+	hashes = j - (l.pos + 1)
+	l.pos = j + 1
+	return hashes, true
+}
+
+func (l *leanLexer) trySkipRawString() bool {
+	hashes, ok := l.matchRawStringHeader()
+	if !ok {
+		return false
+	}
+	closing := `"` + strings.Repeat("#", hashes)
+	for l.pos < len(l.src) {
+		if strings.HasPrefix(l.src[l.pos:], closing) {
+			l.out.WriteString(`""`)
+			l.pos += len(closing)
+			return true
+		}
+		if l.src[l.pos] == '\n' {
+			l.out.WriteByte('\n')
+		}
+		l.pos++
+	}
+	l.out.WriteString(`""`)
+	return true
+}
+
+func (l *leanLexer) consumeEscape() {
+	if l.pos+1 < len(l.src) && l.src[l.pos+1] == '\n' {
+		l.out.WriteByte('\n')
+	}
+	l.pos += 2
+	if l.pos > len(l.src) {
+		l.pos = len(l.src)
+	}
+}
+
+func (l *leanLexer) skipString() {
+	l.out.WriteByte('"')
+	l.pos++
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		switch ch {
+		case '\\':
+			l.consumeEscape()
+		case '"':
+			l.out.WriteByte('"')
+			l.pos++
+			return
+		default:
+			if ch == '\n' {
+				l.out.WriteByte('\n')
+			}
+			l.pos++
+		}
+	}
+}
+
+func (l *leanLexer) isInterpPrefix() bool {
+	trimmed := strings.TrimRight(l.out.String(), " \t")
+	for _, pfx := range interpStringPrefixes {
+		if !strings.HasSuffix(trimmed, pfx) {
+			continue
+		}
+		start := len(trimmed) - len(pfx)
+		if start == 0 || !isIdentPrev(trimmed[start-1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *leanLexer) stripInterpString() {
+	l.out.WriteByte('"')
+	l.pos++
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		switch ch {
+		case '\\':
+			l.consumeEscape()
+		case '"':
+			l.out.WriteByte('"')
+			l.pos++
+			return
+		case '{':
+			l.out.WriteByte('{')
+			l.pos++
+			l.stripCode(true)
+		default:
+			if ch == '\n' {
+				l.out.WriteByte('\n')
+			}
+			l.pos++
+		}
+	}
 }
 
 // ParseImports extracts imported Lean module names from source text.
@@ -162,30 +329,14 @@ func ParseImports(src string) []string {
 }
 
 // ScanStaticForbidden inspects comment/string-stripped Lean source for sorry/admit
-// and forbidden meta-level or partial constructs before compilation.
+// and forbidden meta-level, axiom, or partial constructs before compilation.
 func ScanStaticForbidden(src string) (sorryCount int, forbidden []string) {
 	clean := StripLeanCommentsAndStrings(src)
 	sorryCount = len(wordSorryRe.FindAllString(clean, -1))
-	if wordNativeDecRe.MatchString(clean) {
-		forbidden = append(forbidden, "native_decide")
-	}
-	if wordUnsafeRe.MatchString(clean) {
-		forbidden = append(forbidden, "unsafe")
-	}
-	if wordPartialRe.MatchString(clean) {
-		forbidden = append(forbidden, "partial")
-	}
-	if wordImplByRe.MatchString(clean) {
-		forbidden = append(forbidden, "implemented_by")
-	}
-	if attrExternRe.MatchString(clean) {
-		forbidden = append(forbidden, "@[extern]")
-	}
-	if declNameShadowRe.MatchString(clean) {
-		forbidden = append(forbidden, "shadow_challenge")
-	}
-	if metaExecRe.MatchString(clean) {
-		forbidden = append(forbidden, "meta_exec")
+	for _, rule := range staticForbiddenRules {
+		if rule.re.MatchString(clean) {
+			forbidden = append(forbidden, rule.label)
+		}
 	}
 	return sorryCount, forbidden
 }

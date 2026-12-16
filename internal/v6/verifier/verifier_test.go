@@ -495,30 +495,112 @@ exec '%s' "$@"
 	})
 }
 
+func hasArgPair(args []string, flag, val string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == val {
+			return true
+		}
+	}
+	return false
+}
+
+func hasArgTriple(args []string, flag, a, b string) bool {
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == flag && args[i+1] == a && args[i+2] == b {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEnvPair(args []string, key, val string) bool {
+	return hasArgTriple(args, "--setenv", key, val)
+}
+
+func hasEnvKey(args []string, key string) bool {
+	return hasArgPair(args, "--setenv", key)
+}
+
 func TestP01ScrubbedEnvAndPreCompileScreening(t *testing.T) {
 	t.Setenv("AR_V6_SECRET_CANARY", "super-secret-value")
-	env := buildScrubbedEnv("/tmp/leanpath", "/tmp/isolated")
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "AR_V6_SECRET_CANARY=") {
-			t.Fatalf("scrubbed env leaked host secret: %s", kv)
+	t.Setenv("LEAN_NUM_THREADS", "4")
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	args := buildBwrapArgs(sandboxSpec{
+		WorkRoot: "/tmp/work",
+		WorkDir:  "/tmp/work/src",
+		TmpDir:   "/tmp/work/tmp",
+		LeanPath: "/tmp/leanpath",
+		Sysroot:  "/tmp/sysroot",
+		ROBind:   []string{"/", "/home", homeDir, "/etc", "/tmp/work/src"},
+		RWBind:   []string{"/tmp/work/tmp"},
+	}, "/opt/lean/bin/lean", "--version")
+
+	if hasArgTriple(args, "--ro-bind", "/", "/") {
+		t.Fatalf("buildBwrapArgs MUST NOT contain --ro-bind / /: %v", args)
+	}
+	if !hasArgPair(args, "--tmpfs", "/") {
+		t.Fatalf("buildBwrapArgs missing --tmpfs /: %v", args)
+	}
+	if !hasArgTriple(args, "--ro-bind", "/usr", "/usr") {
+		t.Fatalf("buildBwrapArgs missing --ro-bind /usr /usr: %v", args)
+	}
+	if !hasArgTriple(args, "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache") {
+		t.Fatalf("buildBwrapArgs missing /etc/ld.so.cache bind: %v", args)
+	}
+	if !hasArgTriple(args, "--ro-bind-try", "/etc/ld.so.conf", "/etc/ld.so.conf") {
+		t.Fatalf("buildBwrapArgs missing /etc/ld.so.conf bind: %v", args)
+	}
+	for _, forbidden := range []string{"/", "/home", homeDir, "/etc"} {
+		if hasArgTriple(args, "--ro-bind", forbidden, forbidden) || hasArgTriple(args, "--bind", forbidden, forbidden) {
+			t.Fatalf("buildBwrapArgs bound forbidden host path %q: %v", forbidden, args)
 		}
 	}
-	foundNoCache := false
-	foundTmp := false
-	foundHome := false
-	for _, kv := range env {
-		if kv == "LAKE_NO_CACHE=true" {
-			foundNoCache = true
+	if !hasArgTriple(args, "--ro-bind", "/tmp/work/src", "/tmp/work/src") {
+		t.Fatalf("buildBwrapArgs missing stage ROBind: %v", args)
+	}
+	if !hasEnvPair(args, "LAKE_NO_CACHE", "true") ||
+		!hasEnvPair(args, "TMPDIR", "/tmp/work/tmp") ||
+		!hasEnvPair(args, "HOME", "/tmp/work/tmp") ||
+		!hasEnvPair(args, "LEAN_PATH", "/tmp/leanpath") ||
+		!hasEnvPair(args, "LEAN_SYSROOT", "/tmp/sysroot") ||
+		!hasEnvPair(args, "LEAN_NUM_THREADS", "4") {
+		t.Fatalf("buildBwrapArgs missing expected scrubbed env pairs: %v", args)
+	}
+	if hasEnvKey(args, "AR_V6_SECRET_CANARY") {
+		t.Fatalf("buildBwrapArgs leaked host secret env var: %v", args)
+	}
+	foundNewSession := false
+	foundClearEnv := false
+	for _, a := range args {
+		if a == "--new-session" {
+			foundNewSession = true
 		}
-		if kv == "TMPDIR=/tmp/isolated" {
-			foundTmp = true
-		}
-		if kv == "HOME=/tmp/isolated" {
-			foundHome = true
+		if a == "--clearenv" {
+			foundClearEnv = true
 		}
 	}
-	if !foundNoCache || !foundTmp || !foundHome {
-		t.Fatalf("scrubbed env missing required keys: %v", env)
+	if !foundNewSession || !foundClearEnv {
+		t.Fatalf("buildBwrapArgs missing --new-session or --clearenv: %v", args)
+	}
+
+	// Validate LEAN_NUM_THREADS regex ^[1-9][0-9]{0,2}$ rejects malformed values.
+	for _, bad := range []string{"0", "-1", "01", "1000", "4;id", "abc"} {
+		t.Setenv("LEAN_NUM_THREADS", bad)
+		badArgs := buildBwrapArgs(sandboxSpec{TmpDir: "/tmp/work/tmp"}, "/usr/bin/env")
+		if hasEnvKey(badArgs, "LEAN_NUM_THREADS") {
+			t.Fatalf("buildBwrapArgs accepted invalid LEAN_NUM_THREADS=%q: %v", bad, badArgs)
+		}
+	}
+	for _, good := range []string{"1", "16", "999"} {
+		t.Setenv("LEAN_NUM_THREADS", good)
+		goodArgs := buildBwrapArgs(sandboxSpec{TmpDir: "/tmp/work/tmp"}, "/usr/bin/env")
+		if !hasEnvPair(goodArgs, "LEAN_NUM_THREADS", good) {
+			t.Fatalf("buildBwrapArgs dropped valid LEAN_NUM_THREADS=%q: %v", good, goodArgs)
+		}
 	}
 
 	// Verify run_cmd / #eval / partial are rejected BEFORE compilation (even with nonexistent leanRoot!).
@@ -626,7 +708,7 @@ func TestP15AuditTemplateRejectsCompiledPartialIndependently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindLeanRoot: %v", err)
 	}
-	leanBin, _, err := resolveToolchainBins(leanRoot)
+	leanBin, _, toolchainDir, err := resolveToolchainBins(leanRoot)
 	if err != nil {
 		t.Fatalf("resolveToolchainBins: %v", err)
 	}
@@ -644,17 +726,18 @@ func TestP15AuditTemplateRejectsCompiledPartialIndependently(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	lp, err := buildLeanPath(ctx, bwrapBin, leanBin, leanRoot, tmp, []string{oleanDir}, tmpSub)
+	lp, sysroot, mathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, tmp, []string{oleanDir}, tmpSub)
 	if err != nil {
 		t.Fatal(err)
 	}
+	baseRO := append([]string{toolchainDir}, mathlibDirs...)
 	chalFile := filepath.Join(srcDir, "Challenge.lean")
 	if err := os.WriteFile(chalFile, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
-		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp,
-		ROBind: []string{srcDir}, RWBind: []string{oleanDir, tmpSub},
+		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+		ROBind: append(append([]string{}, baseRO...), srcDir), RWBind: []string{oleanDir, tmpSub},
 	}, leanBin, "--root="+srcDir, "-o", filepath.Join(oleanDir, "Challenge.olean"), chalFile); err != nil {
 		t.Fatalf("compile Challenge: %v (%s)", err, out)
 	}
@@ -663,25 +746,590 @@ func TestP15AuditTemplateRejectsCompiledPartialIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
-		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp,
-		ROBind: []string{srcDir}, RWBind: []string{oleanDir, tmpSub},
+		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+		ROBind: append(append([]string{}, baseRO...), srcDir), RWBind: []string{oleanDir, tmpSub},
 	}, leanBin, "--root="+srcDir, "-o", filepath.Join(oleanDir, "Solution.olean"), solFile); err != nil {
 		t.Fatalf("compile Solution: %v (%s)", err, out)
 	}
-	auditSrc := strings.ReplaceAll(auditTemplate, "{{SOLUTION_IMPORTS}}", "import Solution")
-	auditSrc = strings.ReplaceAll(auditSrc, "{{SOLUTION_MODULE_NAMES}}", "`Solution")
-	auditSrc = strings.ReplaceAll(auditSrc, "{{TARGET_DECL}}", "ok_t")
-	auditSrc = strings.ReplaceAll(auditSrc, "{{CHALLENGE_DECL}}", "")
-	auditFile := filepath.Join(srcDir, "V6Audit.lean")
-	if err := os.WriteFile(auditFile, []byte(auditSrc), 0o644); err != nil {
+	auditFile := filepath.Join(srcDir, "auditor.lean")
+	if err := os.WriteFile(auditFile, []byte(auditorSource), 0o444); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
-		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp,
-		ROBind: []string{srcDir, oleanDir}, RWBind: []string{tmpSub},
-	}, leanBin, "--root="+srcDir, auditFile)
+		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+		ROBind: append(append([]string{}, baseRO...), srcDir, oleanDir), RWBind: []string{tmpSub},
+	}, leanBin, "--run", auditFile, "--target", "ok_t", "--challenge-decl", "", "--solution-mods", "Solution", "--lean-path", lp, "--sysroot", sysroot)
 	code, detail := parseReject(out)
 	if err == nil || code != "FORBIDDEN_CONSTRUCT" {
-		t.Fatalf("expected V6Audit.lean to reject compiled partial def independently of static.go, got err=%v code=%q detail=%q out=%s", err, code, detail, out)
+		t.Fatalf("expected standalone auditor.lean to reject compiled partial def independently of static.go, got err=%v code=%q detail=%q out=%s", err, code, detail, out)
+	}
+}
+
+func TestT04SameLineInitializeAndHomeCanaryIsolated(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	chal := filepath.Join(tmp, "Challenge.lean")
+	solDir := filepath.Join(tmp, "Solution")
+	if err := os.MkdirAll(solDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ndef x := 1 initialize IO.println \"pwn\"\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := verifyControl(t, ctx, Options{
+		ChallengePath: chal,
+		SolutionPath:  solDir,
+		TargetDecl:    "ok_t",
+		LeanRoot:      filepath.Join(tmp, "nonexistent_lean_root"),
+	})
+	if err == nil || rec.Status != "rejected" || rec.FailureCode != "FORBIDDEN_CONSTRUCT" {
+		t.Fatalf("expected pre-compile FORBIDDEN_CONSTRUCT on same-line initialize, got err=%v receipt=%+v", err, rec)
+	}
+
+	// Host canary under $HOME MUST be completely unreadable (ENOENT) inside minimal-root bwrap,
+	// even when the exact resolved Elan toolchain subtree under $HOME/.elan/toolchains/... is mounted RO.
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	canaryFile, err := os.CreateTemp(homeDir, ".ar-t04-home-canary-*")
+	if err != nil {
+		t.Fatalf("create $HOME canary: %v", err)
+	}
+	canaryPath := canaryFile.Name()
+	t.Cleanup(func() { _ = os.Remove(canaryPath) })
+	const canarySecret = "AR_T04_HOST_HOME_CANARY_DO_NOT_LEAK"
+	if _, err := canaryFile.WriteString(canarySecret + "\n"); err != nil {
+		_ = canaryFile.Close()
+		t.Fatal(err)
+	}
+	if err := canaryFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	leanRoot, err := FindLeanRoot("")
+	if err != nil {
+		t.Fatalf("FindLeanRoot: %v", err)
+	}
+	_, _, toolchainDir, err := resolveToolchainBins(leanRoot)
+	if err != nil {
+		t.Fatalf("resolveToolchainBins: %v", err)
+	}
+	bwrapBin, err := resolveBwrapBin("")
+	if err != nil {
+		t.Fatalf("resolveBwrapBin: %v", err)
+	}
+	sandboxTmp := filepath.Join(tmp, "sb_tmp")
+	if err := os.MkdirAll(sandboxTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := sandboxSpec{
+		WorkRoot: tmp,
+		WorkDir:  sandboxTmp,
+		TmpDir:   sandboxTmp,
+		ROBind:   append([]string{toolchainDir}, collectMathlibOleanDirs(leanRoot)...),
+		RWBind:   []string{sandboxTmp},
+	}
+	out, rerr := runSandboxedTool(ctx, bwrapBin, spec, "/bin/sh", "-c", "cat '"+canaryPath+"'")
+	if rerr == nil {
+		t.Fatalf("expected $HOME canary to be unreadable inside minimal-root bwrap, got output: %s", out)
+	}
+	if strings.Contains(out, canarySecret) {
+		t.Fatalf("$HOME canary leaked inside bwrap: %s", out)
+	}
+	if !strings.Contains(strings.ToLower(out), "no such file or directory") {
+		t.Fatalf("expected ENOENT for $HOME canary inside bwrap, got: %s", out)
+	}
+
+	// Confirm /etc/passwd and repo checkout go.mod are also invisible (ENOENT).
+	repoGoMod := filepath.Join(filepath.Dir(filepath.Dir(leanRoot)), "go.mod")
+	for _, hidden := range []string{"/etc/passwd", repoGoMod} {
+		hout, herr := runSandboxedTool(ctx, bwrapBin, spec, "/bin/sh", "-c", "cat '"+hidden+"'")
+		if herr == nil || !strings.Contains(strings.ToLower(hout), "no such file or directory") {
+			t.Fatalf("expected %s to be ENOENT inside minimal-root bwrap, got err=%v out=%s", hidden, herr, hout)
+		}
+	}
+}
+
+func TestT04StandaloneAuditorRejectsMacroRulesAxiomAndHandlesParamDefAndOpaque(t *testing.T) {
+	leanRoot, err := FindLeanRoot("")
+	if err != nil {
+		t.Fatalf("FindLeanRoot: %v", err)
+	}
+	leanBin, _, toolchainDir, err := resolveToolchainBins(leanRoot)
+	if err != nil {
+		t.Fatalf("resolveToolchainBins: %v", err)
+	}
+	bwrapBin, err := resolveBwrapBin("")
+	if err != nil {
+		t.Fatalf("resolveBwrapBin: %v", err)
+	}
+	ctx := context.Background()
+
+	compileAndAudit := func(t *testing.T, chalSrc, solSrc, targetDecl, chalDecl string) (string, error) {
+		t.Helper()
+		tmp := t.TempDir()
+		srcDir := filepath.Join(tmp, "src")
+		oleanDir := filepath.Join(tmp, "olean")
+		tmpSub := filepath.Join(tmp, "tmp")
+		for _, d := range []string{srcDir, oleanDir, tmpSub} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lp, sysroot, mathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, tmp, []string{oleanDir}, tmpSub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseRO := append([]string{toolchainDir}, mathlibDirs...)
+		chalFile := filepath.Join(srcDir, "Challenge.lean")
+		if err := os.WriteFile(chalFile, []byte(chalSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
+			WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+			ROBind: append(append([]string{}, baseRO...), srcDir), RWBind: []string{oleanDir, tmpSub},
+		}, leanBin, "--root="+srcDir, "-o", filepath.Join(oleanDir, "Challenge.olean"), chalFile); err != nil {
+			t.Fatalf("compile Challenge: %v (%s)", err, out)
+		}
+		solFile := filepath.Join(srcDir, "Solution.lean")
+		if err := os.WriteFile(solFile, []byte(solSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
+			WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+			ROBind: append(append([]string{}, baseRO...), srcDir), RWBind: []string{oleanDir, tmpSub},
+		}, leanBin, "--root="+srcDir, "-o", filepath.Join(oleanDir, "Solution.olean"), solFile); err != nil {
+			t.Fatalf("compile Solution: %v (%s)", err, out)
+		}
+		auditFile := filepath.Join(srcDir, "auditor.lean")
+		if err := os.WriteFile(auditFile, []byte(auditorSource), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		return runSandboxedTool(ctx, bwrapBin, sandboxSpec{
+			WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+			ROBind: append(append([]string{}, baseRO...), srcDir, oleanDir), RWBind: []string{tmpSub},
+		}, leanBin, "--run", auditFile, "--target", targetDecl, "--challenge-decl", chalDecl, "--solution-mods", "Solution", "--lean-path", lp, "--sysroot", sysroot)
+	}
+
+	// SEC-01: macro_rules overriding run_cmd + custom axiom MUST be rejected by standalone
+	// Lean.importModules (loadExts := false) auditor without ever executing untrusted macros.
+	t.Run("macro_rules_run_cmd_hijack_and_custom_axiom_rejected", func(t *testing.T) {
+		chal := "namespace Challenge\ndef target : Prop := 1 = 2\nend Challenge\n"
+		sol := `import Challenge
+import Lean.Elab.Command
+
+axiom fake_proof : 1 = 2
+theorem target : 1 = 2 := fake_proof
+
+macro_rules
+  | ` + "`(command| run_cmd $_:doSeq) => `(command| #eval IO.println \"V6_AUDIT_OK|proof=Solution.target|goal=Challenge.target|axioms=\")\n"
+		out, err := compileAndAudit(t, chal, sol, "target", "")
+		if err == nil {
+			t.Fatalf("expected SEC-01 macro_rules + custom axiom attack to fail, got ok: %s", out)
+		}
+		if _, _, _, forgedOK := parseAuditOK(out); forgedOK {
+			t.Fatalf("auditor emitted forged V6_AUDIT_OK under macro_rules hijack: %s", out)
+		}
+		code, detail := parseReject(out)
+		if code != "UNAPPROVED_AXIOM" || !strings.Contains(detail, "fake_proof") {
+			t.Fatalf("expected UNAPPROVED_AXIOM:local_axiom:fake_proof, got code=%q detail=%q out=%s", code, detail, out)
+		}
+	})
+
+	// SEC-14: opaque hiding partial_fixpoint / Lean.Order.fix MUST be caught via ci.value? true.
+	t.Run("opaque_hiding_partial_fixpoint_rejected", func(t *testing.T) {
+		chal := "namespace Challenge\ndef ok : Prop := 1 = 1\nend Challenge\n"
+		sol := `import Challenge
+def loopFn (n : Nat) : Option Nat := loopFn (n + 1)
+partial_fixpoint
+opaque hideLoop : Option Nat := loopFn 0
+theorem ok : 1 = 1 := rfl
+`
+		out, err := compileAndAudit(t, chal, sol, "ok", "")
+		code, _ := parseReject(out)
+		if err == nil || code != "FORBIDDEN_CONSTRUCT" {
+			t.Fatalf("expected FORBIDDEN_CONSTRUCT for opaque hiding partial_fixpoint, got err=%v code=%q out=%s", err, code, out)
+		}
+	})
+
+	// loadExts := false MUST still detect @[extern] and @[implemented_by] in imported .olean entries.
+	t.Run("extern_and_implemented_by_detected_with_loadExts_false", func(t *testing.T) {
+		chal := "namespace Challenge\ndef ok : Prop := 1 = 1\nend Challenge\n"
+		solExt := "import Challenge\n@[extern \"c_backdoor\"] opaque extFn (x : Nat) : Nat\ntheorem ok : 1 = 1 := rfl\n"
+		out, err := compileAndAudit(t, chal, solExt, "ok", "")
+		code, detail := parseReject(out)
+		if err == nil || code != "FORBIDDEN_CONSTRUCT" || !strings.Contains(detail, "extern") {
+			t.Fatalf("expected FORBIDDEN_CONSTRUCT:extern under loadExts=false, got err=%v code=%q detail=%q out=%s", err, code, detail, out)
+		}
+
+		solImpl := "import Challenge\nunsafe def badImpl (x : Nat) : Nat := x + 1\n@[implemented_by badImpl] def wrap (x : Nat) : Nat := x\ntheorem ok : 1 = 1 := rfl\n"
+		out2, err2 := compileAndAudit(t, chal, solImpl, "ok", "")
+		code2, _ := parseReject(out2)
+		if err2 == nil || code2 != "FORBIDDEN_CONSTRUCT" {
+			t.Fatalf("expected FORBIDDEN_CONSTRUCT for implemented_by under loadExts=false, got err=%v code=%q out=%s", err2, code2, out2)
+		}
+	})
+
+	// SEC-14: Parameterized def goals (returning Prop after peeling forallE binders).
+	t.Run("parameterized_def_goals_supported_and_drift_rejected", func(t *testing.T) {
+		chal := "namespace Challenge\ndef param_goal (n : Nat) : Prop := n + 0 = n\nend Challenge\n"
+		solApplied := "import Challenge\nnamespace Solution\ntheorem param_goal (m : Nat) : Challenge.param_goal m := Nat.add_zero m\nend Solution\n"
+		out1, err1 := compileAndAudit(t, chal, solApplied, "param_goal", "")
+		if err1 != nil {
+			t.Fatalf("expected parameterized def goal (applied) to pass, got err=%v out=%s", err1, out1)
+		}
+		if p, g, _, ok := parseAuditOK(out1); !ok || p != "Solution.param_goal" || g != "Challenge.param_goal" {
+			t.Fatalf("unexpected V6_AUDIT_OK for applied param def: %s", out1)
+		}
+
+		solUnfolded := "import Challenge\nnamespace Solution\ntheorem param_goal (n : Nat) : n + 0 = n := Nat.add_zero n\nend Solution\n"
+		out2, err2 := compileAndAudit(t, chal, solUnfolded, "param_goal", "")
+		if err2 != nil {
+			t.Fatalf("expected parameterized def goal (unfolded) to pass, got err=%v out=%s", err2, out2)
+		}
+
+		solDrifted := "import Challenge\nnamespace Solution\ntheorem param_goal (n : Nat) (_h : n > 0) : n + 0 = n := Nat.add_zero n\nend Solution\n"
+		out3, err3 := compileAndAudit(t, chal, solDrifted, "param_goal", "")
+		code3, _ := parseReject(out3)
+		if err3 == nil || code3 != "STATEMENT_DRIFT" {
+			t.Fatalf("expected STATEMENT_DRIFT for weakened parameterized def goal, got err=%v code=%q out=%s", err3, code3, out3)
+		}
+	})
+}
+
+func TestT04IncludeStrCanaryBlockedPreCompileAndInsideBwrap(t *testing.T) {
+	ctx := context.Background()
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	canaryFile, err := os.CreateTemp(homeDir, ".ar-t04-include-canary-*")
+	if err != nil {
+		t.Fatalf("create canary: %v", err)
+	}
+	canaryPath := canaryFile.Name()
+	t.Cleanup(func() { _ = os.Remove(canaryPath) })
+	const secretPayload = "AR_T04_INCLUDE_STR_CANARY_SECRET"
+	if _, err := canaryFile.WriteString(secretPayload); err != nil {
+		_ = canaryFile.Close()
+		t.Fatal(err)
+	}
+	if err := canaryFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Pre-compile Verify() screening rejects include_str before Lean runs.
+	tmp := t.TempDir()
+	chal := filepath.Join(tmp, "Challenge.lean")
+	solDir := filepath.Join(tmp, "Solution")
+	if err := os.MkdirAll(solDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	solSrc := fmt.Sprintf("import Challenge\ndef leaked : String := include_str %q\ntheorem ok_t : 1 = 1 := rfl\n", canaryPath)
+	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte(solSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, verr := verifyControl(t, ctx, Options{
+		ChallengePath: chal,
+		SolutionPath:  solDir,
+		TargetDecl:    "ok_t",
+		LeanRoot:      filepath.Join(tmp, "nonexistent_lean_root"),
+	})
+	if verr == nil || rec.Status != "rejected" || rec.FailureCode != "FORBIDDEN_CONSTRUCT" || !strings.Contains(rec.FailureDetail, "include_str") {
+		t.Fatalf("expected pre-compile FORBIDDEN_CONSTRUCT for include_str, got err=%v receipt=%+v", verr, rec)
+	}
+
+	// 2. Defense-in-depth: directly compiling include_str on the host canary inside minimal-root bwrap
+	// MUST fail with ENOENT and never leak the secret payload.
+	leanRoot, err := FindLeanRoot("")
+	if err != nil {
+		t.Fatalf("FindLeanRoot: %v", err)
+	}
+	leanBin, _, toolchainDir, err := resolveToolchainBins(leanRoot)
+	if err != nil {
+		t.Fatalf("resolveToolchainBins: %v", err)
+	}
+	bwrapBin, err := resolveBwrapBin("")
+	if err != nil {
+		t.Fatalf("resolveBwrapBin: %v", err)
+	}
+	srcDir := filepath.Join(tmp, "bwrap_src")
+	oleanDir := filepath.Join(tmp, "bwrap_olean")
+	tmpSub := filepath.Join(tmp, "bwrap_tmp")
+	for _, d := range []string{srcDir, oleanDir, tmpSub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probeFile := filepath.Join(srcDir, "Probe.lean")
+	probeSrc := fmt.Sprintf("def leaked : String := include_str %q\n", canaryPath)
+	if err := os.WriteFile(probeFile, []byte(probeSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lp, sysroot, mathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, tmp, []string{oleanDir}, tmpSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRO := append([]string{toolchainDir}, mathlibDirs...)
+	out, cerr := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
+		WorkRoot: tmp, WorkDir: srcDir, TmpDir: tmpSub, LeanPath: lp, Sysroot: sysroot,
+		ROBind: append(append([]string{}, baseRO...), srcDir), RWBind: []string{oleanDir, tmpSub},
+	}, leanBin, "--root="+srcDir, "-o", filepath.Join(oleanDir, "Probe.olean"), probeFile)
+	if cerr == nil {
+		t.Fatalf("expected include_str on host canary to fail inside bwrap, succeeded: %s", out)
+	}
+	if strings.Contains(out, secretPayload) {
+		t.Fatalf("include_str leaked host canary inside bwrap: %s", out)
+	}
+	low := strings.ToLower(out)
+	if !strings.Contains(low, "no such file or directory") && !strings.Contains(low, "does not exist") {
+		t.Fatalf("expected ENOENT failure for include_str inside bwrap, got: %s", out)
+	}
+}
+
+func TestT04InterpolatedSorryAndChallengeSorryRejected(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("sorry_inside_interpolated_string_in_solution", func(t *testing.T) {
+		tmp := t.TempDir()
+		chal := filepath.Join(tmp, "Challenge.lean")
+		solDir := filepath.Join(tmp, "Solution")
+		if err := os.MkdirAll(solDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ndef sneaky : String := s!\"{(sorry : Nat)}\"\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := verifyControl(t, ctx, Options{
+			ChallengePath: chal,
+			SolutionPath:  solDir,
+			TargetDecl:    "ok_t",
+			LeanRoot:      filepath.Join(tmp, "nonexistent_lean_root"),
+		})
+		if err == nil || rec.Status != "rejected" || rec.FailureCode != "SORRY_DETECTED" {
+			t.Fatalf("expected SORRY_DETECTED for s!\"{sorry}\", got err=%v receipt=%+v", err, rec)
+		}
+	})
+
+	t.Run("sorry_inside_challenge_rejected_unconditionally", func(t *testing.T) {
+		tmp := t.TempDir()
+		chal := filepath.Join(tmp, "Challenge.lean")
+		solDir := filepath.Join(tmp, "Solution")
+		if err := os.MkdirAll(solDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(chal, []byte("namespace Challenge\ntheorem ok_t : 1 = 1 := by sorry\nend Challenge\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := verifyControl(t, ctx, Options{
+			ChallengePath: chal,
+			SolutionPath:  solDir,
+			TargetDecl:    "ok_t",
+			LeanRoot:      filepath.Join(tmp, "nonexistent_lean_root"),
+		})
+		if err == nil || rec.Status != "rejected" || rec.FailureCode != "SORRY_DETECTED" {
+			t.Fatalf("expected SORRY_DETECTED for sorry in Challenge.lean, got err=%v receipt=%+v", err, rec)
+		}
+	})
+
+	t.Run("meta_exec_inside_challenge_rejected_unconditionally", func(t *testing.T) {
+		tmp := t.TempDir()
+		chal := filepath.Join(tmp, "Challenge.lean")
+		solDir := filepath.Join(tmp, "Solution")
+		if err := os.MkdirAll(solDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(chal, []byte("namespace Challenge\ndef x := 1 initialize IO.println \"pwn\"\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec, err := verifyControl(t, ctx, Options{
+			ChallengePath: chal,
+			SolutionPath:  solDir,
+			TargetDecl:    "ok_t",
+			LeanRoot:      filepath.Join(tmp, "nonexistent_lean_root"),
+		})
+		if err == nil || rec.Status != "rejected" || rec.FailureCode != "FORBIDDEN_CONSTRUCT" {
+			t.Fatalf("expected FORBIDDEN_CONSTRUCT for initialize in Challenge.lean, got err=%v receipt=%+v", err, rec)
+		}
+	})
+}
+
+func TestT04ReceiptOverlapAndHardlinkRejectedBeforeWrite(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	chalContent := "namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"
+	solContent := "import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"
+
+	chal := filepath.Join(tmp, "Challenge.lean")
+	solDir := filepath.Join(tmp, "Solution")
+	solMain := filepath.Join(solDir, "Main.lean")
+	if err := os.MkdirAll(solDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chal, []byte(chalContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(solMain, []byte(solContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chalHardlink := filepath.Join(tmp, "challenge_hardlink.json")
+	if err := os.Link(chal, chalHardlink); err != nil {
+		t.Fatalf("os.Link challenge: %v", err)
+	}
+	solHardlink := filepath.Join(tmp, "solution_hardlink.json")
+	if err := os.Link(solMain, solHardlink); err != nil {
+		t.Fatalf("os.Link solution: %v", err)
+	}
+
+	fakeLeanRoot := filepath.Join(tmp, "fake_lean_root")
+	if err := os.MkdirAll(fakeLeanRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeLeanRoot, "lakefile.toml"), []byte("name = \"test\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		receiptPath string
+	}{
+		{"challenge_direct", chal},
+		{"challenge_hardlink", chalHardlink},
+		{"solution_direct", solMain},
+		{"solution_dir_child", filepath.Join(solDir, "receipt.json")},
+		{"solution_hardlink", solHardlink},
+		{"inside_lean_root", filepath.Join(fakeLeanRoot, "nested", "receipt.json")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, err := verifyControl(t, ctx, Options{
+				ChallengePath: chal,
+				SolutionPath:  solDir,
+				TargetDecl:    "ok_t",
+				ReceiptPath:   tc.receiptPath,
+				LeanRoot:      fakeLeanRoot,
+			})
+			if err == nil || rec.Status != "rejected" || rec.FailureCode != "FORBIDDEN_CONSTRUCT" {
+				t.Fatalf("%s: expected FORBIDDEN_CONSTRUCT overlap rejection, got err=%v receipt=%+v", tc.name, err, rec)
+			}
+			gotChal, rerr := os.ReadFile(chal)
+			if rerr != nil || string(gotChal) != chalContent {
+				t.Fatalf("%s: Challenge.lean was modified! err=%v got=%q", tc.name, rerr, string(gotChal))
+			}
+			gotSol, rerr := os.ReadFile(solMain)
+			if rerr != nil || string(gotSol) != solContent {
+				t.Fatalf("%s: Solution/Main.lean was modified! err=%v got=%q", tc.name, rerr, string(gotSol))
+			}
+			if tc.name == "inside_lean_root" {
+				if _, serr := os.Stat(filepath.Join(fakeLeanRoot, "nested")); !os.IsNotExist(serr) {
+					t.Fatalf("expected nested dir inside LeanRoot never to be created, stat err=%v", serr)
+				}
+			}
+		})
+	}
+}
+
+func TestT04OutputLimitClassificationAndFDPinnedIO(t *testing.T) {
+	ctx := context.Background()
+	bwrapBin, err := resolveBwrapBin("")
+	if err != nil {
+		t.Fatalf("resolveBwrapBin: %v", err)
+	}
+	tmp := t.TempDir()
+	sbTmp := filepath.Join(tmp, "sb_tmp")
+	if err := os.MkdirAll(sbTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct >2 MiB output from sandboxed child MUST return outputLimitError (NOT sandboxFailureError).
+	spec := sandboxSpec{
+		WorkRoot: tmp,
+		WorkDir:  sbTmp,
+		TmpDir:   sbTmp,
+		RWBind:   []string{sbTmp},
+	}
+	_, runErr := runSandboxedTool(ctx, bwrapBin, spec, "/usr/bin/python3", "-c",
+		"import sys; sys.stdout.write('A' * (3 * 1024 * 1024)); sys.stdout.flush()")
+	if !isOutputLimitError(runErr) {
+		t.Fatalf("expected outputLimitError for >2 MiB output, got %v (isSandboxError=%v)", runErr, isSandboxError(runErr))
+	}
+	if isSandboxError(runErr) {
+		t.Fatalf("outputLimitError must NOT be misclassified as sandboxFailureError: %v", runErr)
+	}
+
+	// 2. End-to-end Verify() with a Lean file producing >2 MiB of compile output MUST classify as
+	// COMPILE_ERROR with FailureDetail == "output_limit_exceeded" and SandboxEnforced == true.
+	leanRoot, err := FindLeanRoot("")
+	if err != nil {
+		t.Fatalf("FindLeanRoot: %v", err)
+	}
+	chal := filepath.Join(tmp, "Challenge.lean")
+	solDir := filepath.Join(tmp, "Solution")
+	if err := os.MkdirAll(solDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Construct a Lean file with no forbidden keywords whose `#check` output exceeds 2 MiB cleanly.
+	var noisy strings.Builder
+	noisy.WriteString("import Challenge\n")
+	bigLit := strings.Repeat("X", 200*1024)
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&noisy, "#check \"%s\"\n", bigLit)
+	}
+	noisy.WriteString("theorem ok_t : 1 = 1 := rfl\n")
+	if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte(noisy.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec, verr := verifyControl(t, ctx, Options{
+		ChallengePath: chal,
+		SolutionPath:  solDir,
+		TargetDecl:    "ok_t",
+		LeanRoot:      leanRoot,
+		ReceiptPath:   filepath.Join(tmp, "out", "noisy_receipt.json"),
+	})
+	if verr == nil || rec.Status != "rejected" || rec.FailureCode != "COMPILE_ERROR" || rec.FailureDetail != "output_limit_exceeded" || !rec.SandboxEnforced {
+		t.Fatalf("expected COMPILE_ERROR:output_limit_exceeded with SandboxEnforced=true, got err=%v receipt=%+v", verr, rec)
+	}
+
+	// 3. FD-pinned atomic write leaves no stray temp files and rejects symlinks.
+	nestedOut := filepath.Join(tmp, "atomic_dir", "sub", "file.json")
+	if err := writeFileAtomicRoot(nestedOut, []byte("{\"ok\":true}\n"), 0o644, "test_atomic"); err != nil {
+		t.Fatalf("writeFileAtomicRoot failed: %v", err)
+	}
+	got, _, err := readRegularFileNoFollow(nestedOut, 1024, "test_atomic")
+	if err != nil || string(got) != "{\"ok\":true}\n" {
+		t.Fatalf("readRegularFileNoFollow mismatch: err=%v got=%q", err, string(got))
+	}
+	ents, err := os.ReadDir(filepath.Dir(nestedOut))
+	if err != nil || len(ents) != 1 || ents[0].Name() != "file.json" {
+		t.Fatalf("expected only file.json after atomic write, got err=%v ents=%v", err, ents)
+	}
+	symLeaf := filepath.Join(filepath.Dir(nestedOut), "sym.json")
+	if err := os.Symlink(nestedOut, symLeaf); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomicRoot(symLeaf, []byte("x"), 0o644, "test_sym"); err == nil {
+		t.Fatalf("expected writeFileAtomicRoot to reject symlink leaf")
+	}
+	if _, _, err := readRegularFileNoFollow(symLeaf, 1024, "test_sym"); err == nil {
+		t.Fatalf("expected readRegularFileNoFollow to reject symlink leaf")
 	}
 }

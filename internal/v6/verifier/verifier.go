@@ -19,15 +19,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
-//go:embed audit.lean.tmpl
-var auditTemplate string
+//go:embed auditor.lean
+var auditorSource string
 
-const sandboxBackendBwrap = "bwrap-unshare-net"
+const (
+	sandboxBackendBwrap = "bwrap-unshare-net"
+	maxLeanSourceBytes  = 32 << 20
+	maxOleanBytes       = 128 << 20
+	maxToolOutputBytes  = 2 << 20
+)
 
-var validTargetDeclRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+var (
+	validTargetDeclRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+	validLeanThreadsRe = regexp.MustCompile(`^[1-9][0-9]{0,2}$`)
+	atomicTmpCounter   atomic.Uint64
+)
 
 // Options configures a Zero-Drift Mathlib Lean 4 verification run.
 type Options struct {
@@ -84,6 +95,7 @@ type solutionEntry struct {
 	content    string
 	sha256     string
 	loc        int
+	info       os.FileInfo
 }
 
 type sandboxSpec struct {
@@ -91,6 +103,7 @@ type sandboxSpec struct {
 	WorkDir  string
 	TmpDir   string
 	LeanPath string
+	Sysroot  string
 	ROBind   []string
 	RWBind   []string
 	StatusFD int
@@ -116,6 +129,18 @@ func (e *sandboxFailureError) Unwrap() error { return e.cause }
 func isSandboxError(err error) bool {
 	var se *sandboxFailureError
 	return errors.As(err, &se)
+}
+
+type outputLimitError struct {
+	cause error
+}
+
+func (e *outputLimitError) Error() string { return "output_limit_exceeded" }
+func (e *outputLimitError) Unwrap() error { return e.cause }
+
+func isOutputLimitError(err error) bool {
+	var oe *outputLimitError
+	return errors.As(err, &oe)
 }
 
 func hasBwrapStderrPrefix(stderr string) bool {
@@ -174,6 +199,29 @@ func uniqueSorted(items []string) []string {
 	return out
 }
 
+func dedupNonEmpty(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	var out []string
+	for _, it := range items {
+		if it == "" {
+			continue
+		}
+		cleaned := filepath.Clean(it)
+		if !seen[cleaned] {
+			seen[cleaned] = true
+			out = append(out, cleaned)
+		}
+	}
+	return out
+}
+
+func sanitizeLeanNumThreads(v string) (string, bool) {
+	if validLeanThreadsRe.MatchString(v) {
+		return v, true
+	}
+	return "", false
+}
+
 // FindLeanRoot locates verification/lean containing lakefile.toml.
 func FindLeanRoot(hint string) (string, error) {
 	candidates := []string{}
@@ -203,7 +251,54 @@ func FindLeanRoot(hint string) (string, error) {
 	return "", errors.New("could not locate verification/lean/lakefile.toml")
 }
 
-func resolveToolchainBins(leanRoot string) (leanBin, checkerBin string, err error) {
+func isForbiddenHostBind(p string) bool {
+	if p == "" {
+		return true
+	}
+	cleaned := filepath.Clean(p)
+	if cleaned == "/" || cleaned == "/home" || cleaned == "/etc" || cleaned == "/root" {
+		return true
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cleanHome := filepath.Clean(home)
+		if cleaned == cleanHome {
+			return true
+		}
+		if elan := filepath.Join(cleanHome, ".elan"); cleaned == elan {
+			return true
+		}
+	}
+	if elanEnv := os.Getenv("ELAN_HOME"); elanEnv != "" && cleaned == filepath.Clean(elanEnv) {
+		return true
+	}
+	return false
+}
+
+func resolveToolchainDirForBin(leanBin string) (string, error) {
+	realLean, err := filepath.EvalSymlinks(leanBin)
+	if err != nil {
+		realLean = leanBin
+	}
+	realLean, err = filepath.Abs(realLean)
+	if err != nil {
+		return "", err
+	}
+	// Typical layout: <toolchainDir>/bin/lean with <toolchainDir>/lib/lean.
+	binDir := filepath.Dir(realLean)
+	tcDir := filepath.Clean(filepath.Dir(binDir))
+	if tcDir == "/usr" || tcDir == "/" {
+		return "", nil
+	}
+	if isForbiddenHostBind(tcDir) {
+		return "", fmt.Errorf("refusing to bind broad host directory %q for lean toolchain", tcDir)
+	}
+	if st, serr := os.Stat(filepath.Join(tcDir, "lib", "lean")); serr == nil && st.IsDir() {
+		return tcDir, nil
+	}
+	return "", fmt.Errorf("resolved lean binary %q is not inside a standalone toolchain subtree (missing %s/lib/lean)", realLean, tcDir)
+}
+
+func resolveToolchainBins(leanRoot string) (leanBin, checkerBin, toolchainDir string, err error) {
 	elanHome := os.Getenv("ELAN_HOME")
 	if elanHome == "" {
 		if home, herr := os.UserHomeDir(); herr == nil {
@@ -219,7 +314,7 @@ func resolveToolchainBins(leanRoot string) (leanBin, checkerBin string, err erro
 		cCand := filepath.Join(tcBinDir, "leanchecker")
 		if _, err1 := os.Stat(lCand); err1 == nil {
 			if _, err2 := os.Stat(cCand); err2 == nil {
-				return lCand, cCand, nil
+				return finalizeToolchainBins(lCand, cCand)
 			}
 		}
 	}
@@ -228,19 +323,35 @@ func resolveToolchainBins(leanRoot string) (leanBin, checkerBin string, err erro
 		cCand := filepath.Join(elanHome, "bin", "leanchecker")
 		if _, err1 := os.Stat(lCand); err1 == nil {
 			if _, err2 := os.Stat(cCand); err2 == nil {
-				return lCand, cCand, nil
+				return finalizeToolchainBins(lCand, cCand)
 			}
 		}
 	}
 	lPath, err := exec.LookPath("lean")
 	if err != nil {
-		return "", "", fmt.Errorf("lean binary not found: %w", err)
+		return "", "", "", fmt.Errorf("lean binary not found: %w", err)
 	}
 	cPath, err := exec.LookPath("leanchecker")
 	if err != nil {
-		return "", "", fmt.Errorf("leanchecker binary not found: %w", err)
+		return "", "", "", fmt.Errorf("leanchecker binary not found: %w", err)
 	}
-	return lPath, cPath, nil
+	return finalizeToolchainBins(lPath, cPath)
+}
+
+func finalizeToolchainBins(lCand, cCand string) (leanBin, checkerBin, toolchainDir string, err error) {
+	realLean, err := filepath.EvalSymlinks(lCand)
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolve lean binary %s: %w", lCand, err)
+	}
+	realChecker, err := filepath.EvalSymlinks(cCand)
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolve leanchecker binary %s: %w", cCand, err)
+	}
+	tcDir, err := resolveToolchainDirForBin(realLean)
+	if err != nil {
+		return "", "", "", err
+	}
+	return realLean, realChecker, tcDir, nil
 }
 
 func resolveBwrapBin(override string) (string, error) {
@@ -264,30 +375,33 @@ func resolveBwrapBin(override string) (string, error) {
 	return p, nil
 }
 
-// buildScrubbedEnv constructs a strict offline env-i style environment keeping only
-// minimal locale/toolchain keys and an isolated HOME/TMPDIR without leaking host secrets.
-func buildScrubbedEnv(leanPath, tmpDir string) []string {
-	env := []string{
-		"PATH=/usr/bin:/bin",
-		"LANG=C.UTF-8",
-		"LC_ALL=C.UTF-8",
-		"LAKE_NO_CACHE=true",
+func appendHostRootLayoutArgs(args []string) []string {
+	args = append(args, "--ro-bind", "/usr", "/usr")
+	for _, p := range []string{"/bin", "/lib", "/lib64"} {
+		st, err := os.Lstat(p)
+		if err != nil {
+			continue
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			if target, rerr := os.Readlink(p); rerr == nil && target != "" {
+				args = append(args, "--symlink", target, p)
+			}
+			continue
+		}
+		if st.IsDir() {
+			args = append(args, "--ro-bind", p, p)
+		}
 	}
-	if v := os.Getenv("LEAN_NUM_THREADS"); v != "" {
-		env = append(env, "LEAN_NUM_THREADS="+v)
-	}
-	if tmpDir != "" {
-		env = append(env, "HOME="+tmpDir)
-		env = append(env, "TMPDIR="+tmpDir)
-	}
-	if leanPath != "" {
-		env = append(env, "LEAN_PATH="+leanPath)
-	}
-	return env
+	args = append(args,
+		"--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+		"--ro-bind-try", "/etc/ld.so.conf", "/etc/ld.so.conf",
+	)
+	return args
 }
 
-// buildBwrapArgs constructs the bubblewrap command-line enforcing mount, network,
-// IPC, UTS, PID, and scrubbed-env isolation.
+// buildBwrapArgs constructs the minimal-root bubblewrap command-line enforcing mount,
+// network, IPC, UTS, PID, session, and scrubbed-env isolation without exposing host
+// directories such as /home, $HOME, /etc, or the repository checkout.
 func buildBwrapArgs(spec sandboxSpec, bin string, toolArgs ...string) []string {
 	args := []string{
 		"--unshare-net",
@@ -295,27 +409,26 @@ func buildBwrapArgs(spec sandboxSpec, bin string, toolArgs ...string) []string {
 		"--unshare-uts",
 		"--unshare-pid",
 		"--die-with-parent",
-		"--ro-bind", "/", "/",
+		"--new-session",
+		"--tmpfs", "/",
+	}
+	args = appendHostRootLayoutArgs(args)
+	args = append(args,
 		"--dev", "/dev",
 		"--proc", "/proc",
 		"--tmpfs", "/tmp",
 		"--tmpfs", "/var/tmp",
-	}
+	)
 	if spec.StatusFD > 0 {
 		args = append(args, "--json-status-fd", strconv.Itoa(spec.StatusFD))
 	}
-	if spec.WorkRoot != "" &&
-		!strings.HasPrefix(spec.WorkRoot, "/tmp/") &&
-		!strings.HasPrefix(spec.WorkRoot, "/var/tmp/") {
-		args = append(args, "--tmpfs", spec.WorkRoot)
-	}
-	for _, p := range spec.ROBind {
-		if p != "" {
+	for _, p := range dedupNonEmpty(spec.ROBind) {
+		if !isForbiddenHostBind(p) {
 			args = append(args, "--ro-bind", p, p)
 		}
 	}
-	for _, p := range spec.RWBind {
-		if p != "" {
+	for _, p := range dedupNonEmpty(spec.RWBind) {
+		if !isForbiddenHostBind(p) {
 			args = append(args, "--bind", p, p)
 		}
 	}
@@ -339,7 +452,10 @@ func buildBwrapArgs(spec sandboxSpec, bin string, toolArgs ...string) []string {
 	if spec.LeanPath != "" {
 		args = append(args, "--setenv", "LEAN_PATH", spec.LeanPath)
 	}
-	if v := os.Getenv("LEAN_NUM_THREADS"); v != "" {
+	if spec.Sysroot != "" {
+		args = append(args, "--setenv", "LEAN_SYSROOT", spec.Sysroot)
+	}
+	if v, ok := sanitizeLeanNumThreads(os.Getenv("LEAN_NUM_THREADS")); ok {
 		args = append(args, "--setenv", "LEAN_NUM_THREADS", v)
 	}
 	if spec.WorkDir != "" {
@@ -350,20 +466,51 @@ func buildBwrapArgs(spec sandboxSpec, bin string, toolArgs ...string) []string {
 	return args
 }
 
+type cappedOutputBuffer struct {
+	limit      int
+	b          bytes.Buffer
+	overflow   atomic.Bool
+	onOverflow func()
+}
+
+func (w *cappedOutputBuffer) Write(p []byte) (int, error) {
+	if w.overflow.Load() {
+		return len(p), nil
+	}
+	rem := w.limit - w.b.Len()
+	if len(p) > rem {
+		if rem > 0 {
+			_, _ = w.b.Write(p[:rem])
+		}
+		if w.overflow.CompareAndSwap(false, true) && w.onOverflow != nil {
+			w.onOverflow()
+		}
+		return len(p), nil
+	}
+	return w.b.Write(p)
+}
+
+func (w *cappedOutputBuffer) String() string { return w.b.String() }
+func (w *cappedOutputBuffer) Overflow() bool { return w.overflow.Load() }
+
 func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bin string, toolArgs ...string) (string, error) {
 	statusR, statusW, perr := os.Pipe()
 	if perr != nil {
 		return "", &sandboxFailureError{detail: "create bwrap status pipe", cause: perr}
 	}
+	cmdCtx, cmdCancel := context.WithCancel(ctx)
+	defer cmdCancel()
+
 	spec.StatusFD = 3
 	bwrapArgs := buildBwrapArgs(spec, bin, toolArgs...)
-	cmd := exec.CommandContext(ctx, bwrapBin, bwrapArgs...)
+	cmd := exec.CommandContext(cmdCtx, bwrapBin, bwrapArgs...)
 	// Scrub the parent process environment passed to bwrap itself as defense-in-depth.
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.ExtraFiles = []*os.File{statusW}
 
 	novelty.ProcessGroup(cmd)
-	var stdoutBuf, stderrBuf novelty.LimitedBuffer
+	stdoutBuf := cappedOutputBuffer{limit: maxToolOutputBytes, onOverflow: cmdCancel}
+	stderrBuf := cappedOutputBuffer{limit: maxToolOutputBytes, onOverflow: cmdCancel}
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
 
@@ -399,6 +546,12 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 			combined += "\n"
 		}
 		combined += stderrStr
+	}
+
+	if stdoutBuf.Overflow() || stderrBuf.Overflow() {
+		if !hasBwrapStderrPrefix(stderrStr) {
+			return combined, &outputLimitError{cause: waitErr}
+		}
 	}
 
 	hasChildPID, hasExitCode := parseBwrapStatusFD(statusBytes)
@@ -439,45 +592,64 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 	return combined, nil
 }
 
-func buildLeanPath(ctx context.Context, bwrapBin, leanBin, leanRoot, workRoot string, prefixDirs []string, tmpDir string) (string, error) {
-	parts := make([]string, 0, len(prefixDirs)+16)
-	parts = append(parts, prefixDirs...)
+func collectMathlibOleanDirs(leanRoot string) []string {
+	var dirs []string
 	localBuild := filepath.Join(leanRoot, ".lake", "build", "lib", "lean")
-	if st, err := os.Stat(localBuild); err == nil && st.IsDir() {
-		parts = append(parts, localBuild)
+	if resolved, err := filepath.EvalSymlinks(localBuild); err == nil {
+		if st, serr := os.Stat(resolved); serr == nil && st.IsDir() && !isForbiddenHostBind(resolved) {
+			dirs = append(dirs, resolved)
+		}
 	}
 	pkgsLink := filepath.Join(leanRoot, ".lake", "packages")
 	pkgsDir, err := filepath.EvalSymlinks(pkgsLink)
-	if err == nil {
-		entries, rerr := os.ReadDir(pkgsDir)
-		if rerr == nil {
-			var names []string
-			for _, ent := range entries {
-				if ent.IsDir() {
-					names = append(names, ent.Name())
-				}
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				lib := filepath.Join(pkgsDir, name, ".lake", "build", "lib", "lean")
-				if st, serr := os.Stat(lib); serr == nil && st.IsDir() {
-					parts = append(parts, lib)
-				}
+	if err != nil {
+		return dirs
+	}
+	entries, rerr := os.ReadDir(pkgsDir)
+	if rerr != nil {
+		return dirs
+	}
+	var names []string
+	for _, ent := range entries {
+		if ent.IsDir() {
+			names = append(names, ent.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		lib := filepath.Join(pkgsDir, name, ".lake", "build", "lib", "lean")
+		if resolved, eerr := filepath.EvalSymlinks(lib); eerr == nil {
+			if st, serr := os.Stat(resolved); serr == nil && st.IsDir() && !isForbiddenHostBind(resolved) {
+				dirs = append(dirs, resolved)
 			}
 		}
 	}
-	out, err := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
+	return dedupNonEmpty(dirs)
+}
+
+func buildLeanPath(ctx context.Context, bwrapBin, leanBin, toolchainDir, leanRoot, workRoot string, prefixDirs []string, tmpDir string) (leanPath, sysroot string, oleanDirs []string, err error) {
+	mathlibDirs := collectMathlibOleanDirs(leanRoot)
+	parts := make([]string, 0, len(prefixDirs)+len(mathlibDirs)+1)
+	parts = append(parts, prefixDirs...)
+	parts = append(parts, mathlibDirs...)
+
+	var roBinds []string
+	if toolchainDir != "" {
+		roBinds = append(roBinds, toolchainDir)
+	}
+	out, rerr := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
 		WorkRoot: workRoot,
 		WorkDir:  tmpDir,
 		TmpDir:   tmpDir,
+		ROBind:   roBinds,
 		RWBind:   []string{tmpDir},
 	}, leanBin, "--print-prefix")
-	if err != nil {
-		return "", fmt.Errorf("sandboxed lean --print-prefix failed: %w (%s)", err, strings.TrimSpace(out))
+	if rerr != nil {
+		return "", "", nil, fmt.Errorf("sandboxed lean --print-prefix failed: %w (%s)", rerr, strings.TrimSpace(out))
 	}
-	sysroot := strings.TrimSpace(out)
+	sysroot = strings.TrimSpace(out)
 	parts = append(parts, filepath.Join(sysroot, "lib", "lean"))
-	return strings.Join(parts, string(os.PathListSeparator)), nil
+	return strings.Join(parts, string(os.PathListSeparator)), sysroot, mathlibDirs, nil
 }
 
 // rejectSymlinkChain walks EVERY path component from root down to the leaf (including
@@ -530,39 +702,326 @@ func rejectSymlinkChain(p, label string) error {
 	return nil
 }
 
-func ensureNoSymlink(path, label string) (os.FileInfo, error) {
+func openRegularNoFollowStat(path, label string) (os.FileInfo, error) {
 	if err := rejectSymlinkChain(path, label); err != nil {
 		return nil, err
 	}
-	lst, err := os.Lstat(path)
+	abs, err := filepath.Abs(path)
 	if err != nil {
-		return nil, fmt.Errorf("lstat %s: %w", label, err)
+		return nil, err
 	}
-	if lst.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("symlink forbidden at %s (%s)", label, path)
+	root, err := os.OpenRoot(filepath.Dir(abs))
+	if err != nil {
+		return nil, err
 	}
-	return lst, nil
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(abs), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("symlink forbidden at %s (%s)", label, path)
+		}
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
 }
 
-func ensureContained(rootResolved, targetPath string) error {
-	resolved, err := filepath.EvalSymlinks(targetPath)
-	if err != nil {
-		return fmt.Errorf("resolve %s: %w", targetPath, err)
+func readRegularFileNoFollow(path string, maxBytes int64, label string) ([]byte, os.FileInfo, error) {
+	if err := rejectSymlinkChain(path, label); err != nil {
+		return nil, nil, err
 	}
-	rel, err := filepath.Rel(rootResolved, resolved)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	root, err := os.OpenRoot(filepath.Dir(abs))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	return readFileFromRootNoFollow(root, filepath.Base(abs), maxBytes, label)
+}
+
+func readFileFromRootNoFollow(root *os.Root, rel string, maxBytes int64, label string) ([]byte, os.FileInfo, error) {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, nil, fmt.Errorf("symlink forbidden at %s (%s)", label, rel)
+		}
+		return nil, nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("non-regular file forbidden at %s (%s)", label, rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, nil, fmt.Errorf("%s exceeds max allowed size (%d bytes)", label, maxBytes)
+	}
+	return data, st, nil
+}
+
+func openParentRootForWrite(absPath, label string) (*os.Root, string, error) {
+	if err := rejectSymlinkChain(absPath, label); err != nil {
+		return nil, "", err
+	}
+	dir := filepath.Dir(absPath)
+	base := filepath.Base(absPath)
+
+	var missing []string
+	cur := dir
+	for {
+		st, err := os.Lstat(cur)
+		if err == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return nil, "", fmt.Errorf("symlink forbidden in %s ancestor: %s", label, cur)
+			}
+			if !st.IsDir() {
+				return nil, "", fmt.Errorf("%s ancestor is not a directory: %s", label, cur)
+			}
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil, "", fmt.Errorf("no existing ancestor directory for %s", absPath)
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
+
+	root, err := os.OpenRoot(cur)
+	if err != nil {
+		return nil, "", err
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		seg := missing[i]
+		if merr := root.Mkdir(seg, 0o755); merr != nil && !errors.Is(merr, os.ErrExist) {
+			_ = root.Close()
+			return nil, "", merr
+		}
+		st, lerr := root.Lstat(seg)
+		if lerr != nil {
+			_ = root.Close()
+			return nil, "", lerr
+		}
+		if st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			_ = root.Close()
+			return nil, "", fmt.Errorf("symlink or non-directory encountered creating %s parent: %s", label, seg)
+		}
+		next, oerr := root.OpenRoot(seg)
+		_ = root.Close()
+		if oerr != nil {
+			return nil, "", oerr
+		}
+		root = next
+	}
+	return root, base, nil
+}
+
+func writeFileAtomicRoot(path string, data []byte, perm os.FileMode, label string) error {
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("path escape outside root: %s -> %s", targetPath, resolved)
+	root, base, err := openParentRootForWrite(abs, label)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	if st, lerr := root.Lstat(base); lerr == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink forbidden at %s (%s)", label, path)
+		}
+		if !st.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular %s (%s)", label, path)
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return lerr
+	}
+
+	seq := atomicTmpCounter.Add(1)
+	tmpName := fmt.Sprintf(".%s.tmp.%d.%d.%d", base, os.Getpid(), time.Now().UnixNano(), seq)
+	f, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, perm)
+	if err != nil {
+		return err
+	}
+	if _, werr := f.Write(data); werr != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpName)
+		return werr
+	}
+	if cerr := f.Close(); cerr != nil {
+		_ = root.Remove(tmpName)
+		return cerr
+	}
+	if rerr := root.Rename(tmpName, base); rerr != nil {
+		_ = root.Remove(tmpName)
+		return rerr
 	}
 	return nil
 }
 
-func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, error) {
-	lst, err := ensureNoSymlink(solutionAbs, "solution")
+func resolveCanonicalPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
 	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	var tail []string
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs, nil
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...)), nil
+		}
+	}
+}
+
+func pathContains(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func ensurePathsDisjoint(receiptPath, inputPath, inputLabel string, checkWalkSameFile bool) error {
+	if receiptPath == "" || inputPath == "" {
+		return nil
+	}
+	outAbs, err := filepath.Abs(receiptPath)
+	if err != nil {
+		return err
+	}
+	inAbs, err := filepath.Abs(inputPath)
+	if err != nil {
+		return err
+	}
+	if pathContains(inAbs, outAbs) || pathContains(outAbs, inAbs) {
+		return fmt.Errorf("receipt path %q overlaps %s %q", receiptPath, inputLabel, inputPath)
+	}
+	outCanon, cerr := resolveCanonicalPath(outAbs)
+	inCanon, ierr := resolveCanonicalPath(inAbs)
+	if cerr == nil && ierr == nil {
+		if pathContains(inCanon, outCanon) || pathContains(outCanon, inCanon) {
+			return fmt.Errorf("receipt path %q overlaps %s %q", receiptPath, inputLabel, inputPath)
+		}
+	}
+	outInfo, oerr := os.Lstat(outAbs)
+	if oerr != nil {
+		return nil
+	}
+	if inInfo, serr := os.Lstat(inAbs); serr == nil && os.SameFile(outInfo, inInfo) {
+		return fmt.Errorf("receipt path %q is hardlinked to %s %q", receiptPath, inputLabel, inputPath)
+	}
+	if !checkWalkSameFile {
+		return nil
+	}
+	inInfo, serr := os.Lstat(inAbs)
+	if serr != nil || !inInfo.IsDir() {
+		return nil
+	}
+	var linkErr error
+	_ = filepath.WalkDir(inAbs, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if info, ierr := os.Lstat(p); ierr == nil && os.SameFile(outInfo, info) {
+			linkErr = fmt.Errorf("receipt path %q is hardlinked to %s file %q", receiptPath, inputLabel, p)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return linkErr
+}
+
+func checkReceiptAgainstSolutionEntries(receiptPath string, entries []solutionEntry) error {
+	if receiptPath == "" {
+		return nil
+	}
+	outAbs, err := filepath.Abs(receiptPath)
+	if err != nil {
+		return err
+	}
+	outInfo, oerr := os.Lstat(outAbs)
+	for _, ent := range entries {
+		if filepath.Clean(outAbs) == filepath.Clean(ent.absPath) {
+			return fmt.Errorf("receipt path %q overlaps solution file %q", receiptPath, ent.absPath)
+		}
+		if oerr == nil && ent.info != nil && os.SameFile(outInfo, ent.info) {
+			return fmt.Errorf("receipt path %q is hardlinked to solution file %q", receiptPath, ent.absPath)
+		}
+	}
+	return nil
+}
+
+func validateReceiptDisjoint(opts Options) error {
+	if opts.ReceiptPath == "" {
+		return nil
+	}
+	if err := rejectSymlinkChain(opts.ReceiptPath, "receipt"); err != nil {
+		return err
+	}
+	if err := ensurePathsDisjoint(opts.ReceiptPath, opts.ChallengePath, "Challenge.lean", false); err != nil {
+		return err
+	}
+	if err := ensurePathsDisjoint(opts.ReceiptPath, opts.SolutionPath, "Solution", true); err != nil {
+		return err
+	}
+	if opts.LeanRoot != "" {
+		if err := ensurePathsDisjoint(opts.ReceiptPath, opts.LeanRoot, "LeanRoot", false); err != nil {
+			return err
+		}
+	}
+	if leanRoot, err := FindLeanRoot(opts.LeanRoot); err == nil {
+		if err := ensurePathsDisjoint(opts.ReceiptPath, leanRoot, "LeanRoot", false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectSolutionFiles(challengeAbs string, chalInfo os.FileInfo, solutionAbs string) ([]solutionEntry, error) {
+	if err := rejectSymlinkChain(solutionAbs, "Solution"); err != nil {
 		return nil, err
+	}
+	lst, err := os.Lstat(solutionAbs)
+	if err != nil {
+		return nil, fmt.Errorf("lstat solution: %w", err)
+	}
+	if lst.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("symlink forbidden at solution (%s)", solutionAbs)
 	}
 	if !lst.IsDir() {
 		if !lst.Mode().IsRegular() {
@@ -574,9 +1033,12 @@ func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, er
 		if strings.EqualFold(filepath.Base(solutionAbs), "Challenge.lean") {
 			return nil, errors.New("solution file shadows Challenge.lean")
 		}
-		raw, err := os.ReadFile(solutionAbs)
-		if err != nil {
-			return nil, err
+		raw, st, rerr := readRegularFileNoFollow(solutionAbs, maxLeanSourceBytes, "solution")
+		if rerr != nil {
+			return nil, rerr
+		}
+		if chalInfo != nil && os.SameFile(st, chalInfo) {
+			return nil, errors.New("solution file shadows Challenge.lean")
 		}
 		return []solutionEntry{{
 			absPath:    solutionAbs,
@@ -586,32 +1048,39 @@ func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, er
 			content:    string(raw),
 			sha256:     sha256Hex(raw),
 			loc:        countLOC(string(raw)),
+			info:       st,
 		}}, nil
 	}
 
-	solRootResolved, err := filepath.EvalSymlinks(solutionAbs)
+	solRoot, err := os.OpenRoot(solutionAbs)
 	if err != nil {
-		return nil, fmt.Errorf("resolve solution dir: %w", err)
+		return nil, fmt.Errorf("open solution root: %w", err)
 	}
+	defer solRoot.Close()
 
 	var relFiles []string
-	err = filepath.WalkDir(solutionAbs, func(path string, d fs.DirEntry, walkErr error) error {
+	contents := make(map[string][]byte)
+	infos := make(map[string]os.FileInfo)
+	err = fs.WalkDir(solRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink forbidden inside solution directory: %s", path)
+		if rel == "." {
+			return nil
 		}
-		entryInfo, lerr := os.Lstat(path)
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlink forbidden inside solution directory: %s", rel)
+		}
+		entryInfo, lerr := solRoot.Lstat(rel)
 		if lerr != nil {
 			return lerr
 		}
 		if entryInfo.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink forbidden inside solution directory: %s", path)
+			return fmt.Errorf("symlink forbidden inside solution directory: %s", rel)
 		}
 		if d.IsDir() {
-			if path != solutionAbs && strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
+			if strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
 			}
 			return nil
 		}
@@ -619,22 +1088,26 @@ func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, er
 			return nil
 		}
 		if !entryInfo.Mode().IsRegular() {
-			return fmt.Errorf("non-regular lean file forbidden in solution: %s", path)
+			return fmt.Errorf("non-regular lean file forbidden in solution: %s", rel)
 		}
-		if cerr := ensureContained(solRootResolved, path); cerr != nil {
-			return cerr
-		}
-		if filepath.Clean(path) == filepath.Clean(challengeAbs) {
+		fullPath := filepath.Join(solutionAbs, filepath.FromSlash(rel))
+		if filepath.Clean(fullPath) == filepath.Clean(challengeAbs) {
 			return errors.New("solution directory contains Challenge.lean")
-		}
-		rel, err := filepath.Rel(solutionAbs, path)
-		if err != nil {
-			return err
 		}
 		if strings.EqualFold(filepath.Base(rel), "Challenge.lean") {
 			return errors.New("solution directory shadows Challenge.lean")
 		}
-		relFiles = append(relFiles, filepath.ToSlash(rel))
+		raw, st, rerr := readFileFromRootNoFollow(solRoot, rel, maxLeanSourceBytes, rel)
+		if rerr != nil {
+			return rerr
+		}
+		if chalInfo != nil && os.SameFile(st, chalInfo) {
+			return errors.New("solution directory contains hardlink to Challenge.lean")
+		}
+		slashRel := filepath.ToSlash(rel)
+		relFiles = append(relFiles, slashRel)
+		contents[slashRel] = raw
+		infos[slashRel] = st
 		return nil
 	})
 	if err != nil {
@@ -645,20 +1118,9 @@ func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, er
 	}
 	sort.Strings(relFiles)
 
-	// Determine whether a top-level Solution.lean exists and is imported as Solution.Solution.
-	contents := make(map[string][]byte, len(relFiles))
 	importsSolSol := false
 	for _, rel := range relFiles {
-		full := filepath.Join(solutionAbs, filepath.FromSlash(rel))
-		if _, lerr := ensureNoSymlink(full, rel); lerr != nil {
-			return nil, lerr
-		}
-		raw, err := os.ReadFile(full)
-		if err != nil {
-			return nil, err
-		}
-		contents[rel] = raw
-		for _, imp := range ParseImports(string(raw)) {
+		for _, imp := range ParseImports(string(contents[rel])) {
 			if imp == "Solution.Solution" {
 				importsSolSol = true
 			}
@@ -685,6 +1147,7 @@ func collectSolutionFiles(challengeAbs, solutionAbs string) ([]solutionEntry, er
 			content:    string(raw),
 			sha256:     sha256Hex(raw),
 			loc:        countLOC(string(raw)),
+			info:       infos[rel],
 		})
 	}
 	return entries, nil
@@ -694,17 +1157,11 @@ func writeReceipt(path string, r Receipt) error {
 	if path == "" {
 		return nil
 	}
-	if err := rejectSymlinkChain(path, "receipt"); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	raw, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(raw, '\n'), 0o644)
+	return writeFileAtomicRoot(path, append(raw, '\n'), 0o644, "receipt")
 }
 
 func displayRelPath(p string) string {
@@ -719,30 +1176,29 @@ func displayRelPath(p string) string {
 }
 
 func copyFileStrict(src, dst string, perm os.FileMode) error {
-	if err := rejectSymlinkChain(src, "artifact_src"); err != nil {
-		return err
-	}
-	if err := rejectSymlinkChain(dst, "artifact_dst"); err != nil {
-		return err
-	}
-	st, err := os.Lstat(src)
+	data, _, err := readRegularFileNoFollow(src, maxOleanBytes, "artifact_src")
 	if err != nil {
 		return err
 	}
-	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-		return fmt.Errorf("refusing to copy non-regular or symlinked artifact: %s", src)
+	return writeFileAtomicRoot(dst, data, perm, "artifact_dst")
+}
+
+func classifyStaticForbidden(forb []string, scope string) (code, detail string) {
+	uniq := uniqueSorted(forb)
+	if len(uniq) == 1 && uniq[0] == "axiom" {
+		return "UNAPPROVED_AXIOM", fmt.Sprintf("unapproved axiom declaration detected in %s before compilation", scope)
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
+	return "FORBIDDEN_CONSTRUCT", fmt.Sprintf("forbidden constructs detected in %s before compilation: %s", scope, strings.Join(uniq, ", "))
+}
+
+func classifySandboxedFailure(stage string, out string, err error) (code, detail string) {
+	if isOutputLimitError(err) {
+		return "COMPILE_ERROR", "output_limit_exceeded"
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+	if isSandboxError(err) {
+		return "SANDBOX_ERROR", fmt.Sprintf("%s sandbox failure: %s", stage, strings.TrimSpace(out))
 	}
-	if err := rejectSymlinkChain(dst, "artifact_dst"); err != nil {
-		return err
-	}
-	return os.WriteFile(dst, data, perm)
+	return "COMPILE_ERROR", fmt.Sprintf("%s failed: %s", stage, strings.TrimSpace(out))
 }
 
 // Preflight is shared by both CLI front doors and the verifier. The second
@@ -760,9 +1216,10 @@ func (o *Options) Preflight(ctx context.Context) (novelty.Authorized, error) {
 }
 
 // Verify runs the full Zero-Drift Mathlib Lean 4 verification pipeline with
-// pre-compilation static screening, full ancestor-chain symlink rejection,
-// mandatory Linux kernel sandboxing (`bwrap --unshare-net --die-with-parent`),
-// and 3-stage directory isolation (stage_challenge -> stage_solution -> stage_audit).
+// unconditional pre-compilation static screening on both Challenge and Solution,
+// FD-pinned O_NOFOLLOW I/O, input/output overlap & hardlink protection,
+// minimal-root Linux kernel sandboxing (bwrap), 3-stage directory isolation,
+// and a standalone Lean.importModules (loadExts := false) auditor.
 func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	start := time.Now()
 	if opts.Timeout <= 0 {
@@ -782,6 +1239,7 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		TimestampUTC:  time.Now().UTC().Format(time.RFC3339),
 	}
 
+	receiptWritable := false
 	finalize := func(code, detail string, err error) (Receipt, error) {
 		receipt.ElapsedMS = time.Since(start).Milliseconds()
 		if code != "" {
@@ -792,11 +1250,21 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 				receipt.SandboxEnforced = false
 			}
 		}
-		_ = writeReceipt(opts.ReceiptPath, receipt)
+		if receiptWritable {
+			_ = writeReceipt(opts.ReceiptPath, receipt)
+		}
 		if err == nil && receipt.Status != "verified" {
 			err = fmt.Errorf("verification rejected (%s): %s", code, detail)
 		}
 		return receipt, err
+	}
+
+	// P1-5: Validate ReceiptPath symlink chain & input/LeanRoot overlap BEFORE ANY WRITE.
+	if opts.ReceiptPath != "" {
+		if err := validateReceiptDisjoint(opts); err != nil {
+			return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
+		}
+		receiptWritable = true
 	}
 
 	if opts.ChallengePath == "" {
@@ -813,17 +1281,12 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize("STATEMENT_DRIFT", fmt.Sprintf("invalid challenge declaration name: %q", opts.ChallengeDecl), nil)
 	}
 
-	// P1-6: Reject any symlink anywhere in the ancestor chain BEFORE resolving paths.
+	// Reject any symlink anywhere in the ancestor chain BEFORE resolving paths.
 	if err := rejectSymlinkChain(opts.ChallengePath, "Challenge.lean"); err != nil {
 		return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
 	}
 	if err := rejectSymlinkChain(opts.SolutionPath, "Solution"); err != nil {
 		return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
-	}
-	if opts.ReceiptPath != "" {
-		if err := rejectSymlinkChain(opts.ReceiptPath, "receipt"); err != nil {
-			return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
-		}
 	}
 
 	challengeAbs, err := filepath.Abs(opts.ChallengePath)
@@ -835,7 +1298,7 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 
-	chalInfo, err := ensureNoSymlink(challengeAbs, "Challenge.lean")
+	chalInfo, err := openRegularNoFollowStat(challengeAbs, "Challenge.lean")
 	if errors.Is(err, os.ErrNotExist) {
 		receipt.FailureCode = novelty.ErrMissingTarget.Error()
 		return receipt, novelty.ErrMissingTarget
@@ -864,9 +1327,24 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	challengeBytes := authorized.Bytes()
 	receipt.ChallengeSHA256 = authorized.Snapshot().Digest()
 
-	solEntries, err := collectSolutionFiles(challengeAbs, solutionAbs)
+	solEntries, err := collectSolutionFiles(challengeAbs, chalInfo, solutionAbs)
 	if err != nil {
 		return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
+	}
+	if err := checkReceiptAgainstSolutionEntries(opts.ReceiptPath, solEntries); err != nil {
+		receiptWritable = false
+		return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
+	}
+
+	// AW-01 / SEC-02: Unconditionally scan Challenge.lean BEFORE any Lean invocation.
+	chalSorry, chalForbidden := ScanStaticForbidden(string(challengeBytes))
+	if chalSorry > 0 {
+		receipt.SorryCount = chalSorry
+		return finalize("SORRY_DETECTED", "sorry/admit token detected in Challenge.lean before compilation", nil)
+	}
+	if len(chalForbidden) > 0 {
+		code, detail := classifyStaticForbidden(chalForbidden, "Challenge.lean")
+		return finalize(code, detail, nil)
 	}
 
 	staticSorryTotal := 0
@@ -887,12 +1365,12 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	}
 	receipt.SorryCount = staticSorryTotal
 
-	// P0-1 & P1-5: Enforce static forbidden-construct & sorry screening BEFORE ANY lean invocation.
 	if staticSorryTotal > 0 {
 		return finalize("SORRY_DETECTED", "sorry/admit token detected in solution files before compilation", nil)
 	}
 	if len(staticForbidden) > 0 {
-		return finalize("FORBIDDEN_CONSTRUCT", "forbidden constructs detected before compilation: "+strings.Join(uniqueSorted(staticForbidden), ", "), nil)
+		code, detail := classifyStaticForbidden(staticForbidden, "solution files")
+		return finalize(code, detail, nil)
 	}
 
 	order, err := TopoSortModules(depGraph)
@@ -900,7 +1378,7 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 
-	// P0-1: Mandatory Linux kernel sandbox (`bwrap --unshare-net --die-with-parent`) — fail closed if missing.
+	// P0-1: Mandatory Linux kernel sandbox (minimal-root bwrap) — fail closed if missing.
 	bwrapBin, err := resolveBwrapBin(opts.BwrapPath)
 	if err != nil {
 		return finalize("SANDBOX_ERROR", err.Error(), err)
@@ -910,7 +1388,14 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	if err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
-	leanBin, checkerBin, err := resolveToolchainBins(leanRoot)
+	if opts.ReceiptPath != "" {
+		if err := ensurePathsDisjoint(opts.ReceiptPath, leanRoot, "LeanRoot", false); err != nil {
+			receiptWritable = false
+			return finalize("FORBIDDEN_CONSTRUCT", err.Error(), err)
+		}
+	}
+
+	leanBin, checkerBin, toolchainDir, err := resolveToolchainBins(leanRoot)
 	if err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
@@ -955,10 +1440,16 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		}
 	}
 
+	var toolchainRO []string
+	if toolchainDir != "" {
+		toolchainRO = append(toolchainRO, toolchainDir)
+	}
+
 	verOut, verr := runSandboxedTool(ctx, bwrapBin, sandboxSpec{
 		WorkRoot: workRoot,
 		WorkDir:  challengeTmpDir,
 		TmpDir:   challengeTmpDir,
+		ROBind:   toolchainRO,
 		RWBind:   []string{challengeTmpDir},
 	}, leanBin, "--version")
 	if verr != nil {
@@ -968,14 +1459,14 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 	receipt.SandboxEnforced = true
 	receipt.SandboxBackend = sandboxBackendBwrap
 
-	// STAGE 1: Compile immutable Challenge.lean inside bwrap (--unshare-net, RO src, RW challenge olean/tmp only).
-	challengeLeanPath, err := buildLeanPath(ctx, bwrapBin, leanBin, leanRoot, workRoot, []string{challengeOleanDir}, challengeTmpDir)
+	// STAGE 1: Compile immutable Challenge.lean inside minimal-root bwrap.
+	challengeLeanPath, sysroot, mathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, workRoot, []string{challengeOleanDir}, challengeTmpDir)
 	if err != nil {
-		if isSandboxError(err) {
-			return finalize("SANDBOX_ERROR", err.Error(), err)
-		}
-		return finalize("COMPILE_ERROR", err.Error(), err)
+		code, detail := classifySandboxedFailure("Challenge.lean leanpath", err.Error(), err)
+		return finalize(code, detail, err)
 	}
+	baseLeanRO := append(append([]string{}, toolchainRO...), mathlibDirs...)
+
 	stageChallengeFile, err := authorized.MaterializeImmutableTarget(challengeSrcDir)
 	if err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
@@ -987,48 +1478,42 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		WorkDir:  challengeSrcDir,
 		TmpDir:   challengeTmpDir,
 		LeanPath: challengeLeanPath,
-		ROBind:   []string{challengeSrcDir},
+		Sysroot:  sysroot,
+		ROBind:   append(append([]string{}, baseLeanRO...), challengeSrcDir),
 		RWBind:   []string{challengeOleanDir, challengeTmpDir},
 	}, leanBin, "--root="+challengeSrcDir, "-o", trustedChallengeOlean, stageChallengeFile); cerr != nil {
-		if isSandboxError(cerr) {
-			return finalize("SANDBOX_ERROR", fmt.Sprintf("Challenge.lean sandbox failure: %s", strings.TrimSpace(out)), cerr)
-		}
-		return finalize("COMPILE_ERROR", fmt.Sprintf("Challenge.lean failed to compile: %s", strings.TrimSpace(out)), cerr)
+		code, detail := classifySandboxedFailure("Challenge.lean", out, cerr)
+		return finalize(code, detail, cerr)
 	}
-	trustedChallengeOleanBytes, err := os.ReadFile(trustedChallengeOlean)
+	trustedChallengeOleanBytes, _, err := readRegularFileNoFollow(trustedChallengeOlean, maxOleanBytes, "Challenge.olean")
 	if err != nil {
 		return finalize("COMPILE_ERROR", fmt.Sprintf("read trusted Challenge.olean: %v", err), err)
 	}
 	trustedChallengeOleanHash := sha256Hex(trustedChallengeOleanBytes)
 
-	// STAGE 2: Compile untrusted Solution/ inside bwrap (--unshare-net, --ro-bind / /,
-	// --ro-bind ro_challenge, --ro-bind solSrcDir, --bind solOleanDir/solTmpDir ONLY; stage_challenge invisible!).
-	if err := os.WriteFile(filepath.Join(solChallengeRODir, "Challenge.lean"), challengeBytes, 0o444); err != nil {
+	// STAGE 2: Compile untrusted Solution/ inside minimal-root bwrap.
+	if err := writeFileAtomicRoot(filepath.Join(solChallengeRODir, "Challenge.lean"), challengeBytes, 0o444, "ro_challenge_lean"); err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
-	if err := os.WriteFile(filepath.Join(solChallengeRODir, "Challenge.olean"), trustedChallengeOleanBytes, 0o444); err != nil {
+	if err := writeFileAtomicRoot(filepath.Join(solChallengeRODir, "Challenge.olean"), trustedChallengeOleanBytes, 0o444, "ro_challenge_olean"); err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 	if err := os.Chmod(solChallengeRODir, 0o555); err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 	// ro_challenge appears BEFORE solOleanDir so untrusted Solution cannot shadow Challenge.olean.
-	solLeanPath, err := buildLeanPath(ctx, bwrapBin, leanBin, leanRoot, workRoot, []string{solChallengeRODir, solOleanDir}, solTmpDir)
+	solLeanPath, solSysroot, solMathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, workRoot, []string{solChallengeRODir, solOleanDir}, solTmpDir)
 	if err != nil {
-		if isSandboxError(err) {
-			return finalize("SANDBOX_ERROR", err.Error(), err)
-		}
-		return finalize("COMPILE_ERROR", err.Error(), err)
+		code, detail := classifySandboxedFailure("Solution leanpath", err.Error(), err)
+		return finalize(code, detail, err)
 	}
+	solBaseRO := append(append([]string{}, toolchainRO...), solMathlibDirs...)
 
 	// Stage all untrusted Solution sources into solSrcDir BEFORE entering sandbox.
 	for _, mod := range order {
 		ent := byMod[mod]
 		dst := filepath.Join(solSrcDir, ent.stageRel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return finalize("COMPILE_ERROR", err.Error(), err)
-		}
-		if err := os.WriteFile(dst, []byte(ent.content), 0o444); err != nil {
+		if err := writeFileAtomicRoot(dst, []byte(ent.content), 0o444, ent.stageRel); err != nil {
 			return finalize("COMPILE_ERROR", err.Error(), err)
 		}
 	}
@@ -1046,28 +1531,28 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 			WorkDir:  solSrcDir,
 			TmpDir:   solTmpDir,
 			LeanPath: solLeanPath,
-			ROBind:   []string{solSrcDir, solChallengeRODir},
+			Sysroot:  solSysroot,
+			ROBind:   append(append([]string{}, solBaseRO...), solSrcDir, solChallengeRODir),
 			RWBind:   []string{solOleanDir, solTmpDir},
 		}, leanBin, "--root="+solSrcDir, "-o", olean, dst)
 		if strings.Contains(out, "declaration uses 'sorry'") {
 			compilerSorryWarnings += strings.Count(out, "declaration uses 'sorry'")
 		}
 		if cerr != nil {
-			if isSandboxError(cerr) {
-				return finalize("SANDBOX_ERROR", fmt.Sprintf("%s sandbox failure: %s", mod, strings.TrimSpace(out)), cerr)
-			}
-			return finalize("COMPILE_ERROR", fmt.Sprintf("%s failed to compile: %s", mod, strings.TrimSpace(out)), cerr)
+			code, detail := classifySandboxedFailure(mod, out, cerr)
+			return finalize(code, detail, cerr)
 		}
 	}
 	if compilerSorryWarnings > receipt.SorryCount {
 		receipt.SorryCount = compilerSorryWarnings
 	}
 
-	// STAGE 3: Copy ONLY the original immutable Challenge.olean (from stage_challenge/)
-	// plus the expected Solution/*.olean artifacts into fresh stage_audit/, then run
-	// V6Audit.lean and leanchecker inside bwrap with stage_audit/olean mounted strictly READ-ONLY.
+	// STAGE 3: Copy ONLY the original immutable Challenge.olean plus expected Solution/*.olean
+	// artifacts into fresh stage_audit/, then run the standalone pure-data auditor.lean
+	// (ZERO import of Challenge/Solution; Lean.importModules loadExts := false) and leanchecker
+	// inside minimal-root bwrap with stage_audit/olean mounted READ-ONLY.
 	auditChallengeOlean := filepath.Join(auditOleanDir, "Challenge.olean")
-	if err := os.WriteFile(auditChallengeOlean, trustedChallengeOleanBytes, 0o444); err != nil {
+	if err := writeFileAtomicRoot(auditChallengeOlean, trustedChallengeOleanBytes, 0o444, "audit_challenge_olean"); err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 	for _, mod := range order {
@@ -1085,26 +1570,15 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		}
 	}
 
-	auditLeanPath, err := buildLeanPath(ctx, bwrapBin, leanBin, leanRoot, workRoot, []string{auditOleanDir}, auditTmpDir)
+	auditLeanPath, auditSysroot, auditMathlibDirs, err := buildLeanPath(ctx, bwrapBin, leanBin, toolchainDir, leanRoot, workRoot, []string{auditOleanDir}, auditTmpDir)
 	if err != nil {
-		if isSandboxError(err) {
-			return finalize("SANDBOX_ERROR", err.Error(), err)
-		}
-		return finalize("COMPILE_ERROR", err.Error(), err)
+		code, detail := classifySandboxedFailure("Audit leanpath", err.Error(), err)
+		return finalize(code, detail, err)
 	}
+	auditBaseRO := append(append([]string{}, toolchainRO...), auditMathlibDirs...)
 
-	var impLines, modNameLits []string
-	for _, mod := range order {
-		impLines = append(impLines, "import "+mod)
-		modNameLits = append(modNameLits, "`"+mod)
-	}
-	auditSrc := strings.ReplaceAll(auditTemplate, "{{SOLUTION_IMPORTS}}", strings.Join(impLines, "\n"))
-	auditSrc = strings.ReplaceAll(auditSrc, "{{SOLUTION_MODULE_NAMES}}", strings.Join(modNameLits, ", "))
-	auditSrc = strings.ReplaceAll(auditSrc, "{{TARGET_DECL}}", opts.TargetDecl)
-	auditSrc = strings.ReplaceAll(auditSrc, "{{CHALLENGE_DECL}}", opts.ChallengeDecl)
-
-	stageAuditFile := filepath.Join(auditSrcDir, "V6Audit.lean")
-	if err := os.WriteFile(stageAuditFile, []byte(auditSrc), 0o444); err != nil {
+	stageAuditFile := filepath.Join(auditSrcDir, "auditor.lean")
+	if err := writeFileAtomicRoot(stageAuditFile, []byte(auditorSource), 0o444, "auditor.lean"); err != nil {
 		return finalize("COMPILE_ERROR", err.Error(), err)
 	}
 	auditSpec := sandboxSpec{
@@ -1112,12 +1586,24 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		WorkDir:  auditSrcDir,
 		TmpDir:   auditTmpDir,
 		LeanPath: auditLeanPath,
-		ROBind:   []string{auditSrcDir, auditOleanDir},
+		Sysroot:  auditSysroot,
+		ROBind:   append(append([]string{}, auditBaseRO...), auditSrcDir, auditOleanDir),
 		RWBind:   []string{auditTmpDir},
 	}
-	auditOut, auditErr := runSandboxedTool(ctx, bwrapBin, auditSpec, leanBin, "--root="+auditSrcDir, stageAuditFile)
+	auditArgs := []string{
+		"--run", stageAuditFile,
+		"--target", opts.TargetDecl,
+		"--challenge-decl", opts.ChallengeDecl,
+		"--solution-mods", strings.Join(order, ","),
+		"--lean-path", auditLeanPath,
+		"--sysroot", auditSysroot,
+	}
+	auditOut, auditErr := runSandboxedTool(ctx, bwrapBin, auditSpec, leanBin, auditArgs...)
+	if auditErr != nil && isOutputLimitError(auditErr) {
+		return finalize("COMPILE_ERROR", "output_limit_exceeded", auditErr)
+	}
 	if auditErr != nil && isSandboxError(auditErr) {
-		return finalize("SANDBOX_ERROR", fmt.Sprintf("V6Audit sandbox failure: %s", strings.TrimSpace(auditOut)), auditErr)
+		return finalize("SANDBOX_ERROR", fmt.Sprintf("auditor sandbox failure: %s", strings.TrimSpace(auditOut)), auditErr)
 	}
 	if rejectCode, rejectDetail := parseReject(auditOut); rejectCode != "" {
 		if rejectCode == "SORRY_DETECTED" && receipt.SorryCount == 0 {
@@ -1126,7 +1612,7 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize(rejectCode, rejectDetail, nil)
 	}
 	if auditErr != nil {
-		return finalize("COMPILE_ERROR", fmt.Sprintf("V6Audit failed: %s", strings.TrimSpace(auditOut)), auditErr)
+		return finalize("COMPILE_ERROR", fmt.Sprintf("auditor failed: %s", strings.TrimSpace(auditOut)), auditErr)
 	}
 	proofDecl, goalDecl, axioms, ok := parseAuditOK(auditOut)
 	if !ok {
@@ -1147,23 +1633,28 @@ func Verify(ctx context.Context, opts Options) (Receipt, error) {
 		return finalize("SORRY_DETECTED", "sorry/admit detected in solution compilation", nil)
 	}
 
-	// Independent kernel replay via leanchecker inside bwrap against read-only stage_audit/olean.
+	// Independent kernel replay via leanchecker inside minimal-root bwrap against read-only stage_audit/olean.
 	checkMods := append([]string{"Challenge"}, order...)
 	if out, lerr := runSandboxedTool(ctx, bwrapBin, auditSpec, checkerBin, checkMods...); lerr != nil {
+		if isOutputLimitError(lerr) {
+			return finalize("COMPILE_ERROR", "output_limit_exceeded", lerr)
+		}
 		if isSandboxError(lerr) {
 			return finalize("SANDBOX_ERROR", fmt.Sprintf("leanchecker sandbox failure on %v: %s", checkMods, strings.TrimSpace(out)), lerr)
 		}
 		return finalize("LEANCHECKER_FAILED", fmt.Sprintf("leanchecker failed on %v: %s", checkMods, strings.TrimSpace(out)), lerr)
 	}
-	if afterBytes, rerr := os.ReadFile(auditChallengeOlean); rerr != nil || sha256Hex(afterBytes) != trustedChallengeOleanHash {
+	if afterBytes, _, rerr := readRegularFileNoFollow(auditChallengeOlean, maxOleanBytes, "audit_challenge_olean"); rerr != nil || sha256Hex(afterBytes) != trustedChallengeOleanHash {
 		return finalize("FORBIDDEN_CONSTRUCT", "immutable Challenge.olean integrity check failed", rerr)
 	}
 	receipt.LeancheckerPass = true
 	receipt.Status = "verified"
 	receipt.FailureCode = ""
 	receipt.ElapsedMS = time.Since(start).Milliseconds()
-	if err := writeReceipt(opts.ReceiptPath, receipt); err != nil {
-		return receipt, err
+	if receiptWritable {
+		if err := writeReceipt(opts.ReceiptPath, receipt); err != nil {
+			return receipt, err
+		}
 	}
 	return receipt, nil
 }
