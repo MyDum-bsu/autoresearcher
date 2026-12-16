@@ -35,6 +35,8 @@ type SourceResult struct {
 	Query           string     `json:"query"`
 	Evidence        []Evidence `json:"evidence"`
 	Reason          string     `json:"reason,omitempty"`
+	ReportedCount   *int       `json:"reported_count,omitempty"`
+	CollectedCount  *int       `json:"collected_count,omitempty"`
 }
 type Report struct {
 	Local   NoveltyVerdict `json:"layer1"`
@@ -118,7 +120,8 @@ func classify(local Status, results []SourceResult) (string, string) {
 type Sweeper struct {
 	Offline                                         bool
 	PublishedIndex, GitHubTokenFile, AlphaTokenFile string
-	transport                                       http.RoundTripper
+	ChallengePath                                   string
+	Transport                                       http.RoundTripper
 	timeout                                         time.Duration
 	mu                                              sync.Mutex
 	cache                                           struct {
@@ -129,7 +132,21 @@ type Sweeper struct {
 }
 
 func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Report {
-	local, err := Layer1(m, s.PublishedIndex)
+	var local NoveltyVerdict
+	var err error
+	if m.ExecutionKind == Lean || s.ChallengePath != "" {
+		if s.ChallengePath == "" {
+			local = NoveltyVerdict{Verdict: Manual, Reason: "missing Challenge.lean for Layer 1 DND"}
+		} else if snap, serr := ResolveTargetSnapshot(s.ChallengePath, Lean); serr != nil {
+			local = NoveltyVerdict{Verdict: Manual, Reason: "invalid Challenge.lean for Layer 1 DND"}
+		} else if m.ExecutionKind == Lean && m.ChallengeSHA256 != "" && snap.Digest() != m.ChallengeSHA256 {
+			local = NoveltyVerdict{Verdict: Manual, Reason: "Challenge.lean SHA-256 mismatch"}
+		} else {
+			local, err = Layer1Challenge(m, s.PublishedIndex, snap.data)
+		}
+	} else {
+		local, err = Layer1(m, s.PublishedIndex)
+	}
 	if err != nil {
 		local = NoveltyVerdict{Verdict: Manual, Reason: "invalid registry or claim"}
 	}
@@ -142,10 +159,14 @@ func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Repo
 	var wg sync.WaitGroup
 	for i, name := range names {
 		rs[i] = SourceResult{Name: name, EffectiveStatus: "failed", Evidence: []Evidence{}}
-		if s.Offline || invalid != nil {
-			rs[i].Reason = "offline"
-			if invalid != nil {
+		if s.Offline || invalid != nil || local.Verdict != Pass {
+			switch {
+			case s.Offline:
+				rs[i].Reason = "offline"
+			case invalid != nil:
 				rs[i].Reason = invalid.Error()
+			default:
+				rs[i].Reason = "blocked by layer 1"
 			}
 			continue
 		}
@@ -192,8 +213,25 @@ func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Repo
 	return rep
 }
 
-var errWire = errors.New("invalid or incomplete response")
-var errCap = errors.New("pagination incomplete")
+type codedError struct {
+	code string
+	base error
+}
+
+func (e codedError) Error() string { return e.code }
+func (e codedError) Unwrap() error { return e.base }
+
+var (
+	errWire                  = errors.New("invalid or incomplete response")
+	errCap                   = errors.New("pagination incomplete")
+	errBodyLimit             = errors.New("response body limit exceeded")
+	errOpenAlexBodyLimit     = codedError{code: "openalex_body_limit", base: errWire}
+	errOpenAlexInvalidJSON   = codedError{code: "openalex_invalid_json", base: errWire}
+	errOpenAlexBadID         = codedError{code: "openalex_bad_id", base: errWire}
+	errOpenAlexEmptyPage     = codedError{code: "openalex_empty_page", base: errWire}
+	errOpenAlexCountMismatch = codedError{code: "openalex_count_mismatch", base: errWire}
+	errOpenAlexPaginationCap = codedError{code: "openalex_pagination_cap", base: errCap}
+)
 var familyNumber = regexp.MustCompile(`(?:^| )(wowii|writtenonthewallii|written on the wall ii|graphconjecture|graph conjecture|erdos)(?: (?:problem|conj|conjecture|number|no))? ?0*([1-9][0-9]*)\b`)
 
 func normalizedIdentity(match []string) (string, string) {

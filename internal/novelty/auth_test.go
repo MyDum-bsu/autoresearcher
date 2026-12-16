@@ -3,9 +3,11 @@ package novelty_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +36,7 @@ func TestAuthenticatedClearance(t *testing.T) {
 	if _, err := n.RequireClearance(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"fake HTTP 200", "modified evidence URL", "family spoof", "expired", "vote before sweep", "vote future", "profile downgrade", "serving model mismatch", "same family", "sweep policy", "vote policy", "missing source", "duplicate source", "bad status", "TTL exceeds policy", "zero TTL", "manifest mismatch", "redteam veto"} {
+	for _, name := range []string{"fake HTTP 200", "modified evidence URL", "family spoof", "expired", "vote before sweep", "vote future", "profile downgrade", "serving model mismatch", "same family", "sweep policy", "vote policy", "missing source", "duplicate source", "bad status", "TTL exceeds policy", "zero TTL", "manifest mismatch", "redteam veto", "missing private binding", "tampered private binding", "mismatched binding decl", "mismatched binding terms", "missing openalex counts"} {
 		t.Run(name, func(t *testing.T) {
 			b, err := n.LoadBundle(r.Config.ClearancePath)
 			if err != nil {
@@ -89,6 +91,24 @@ func TestAuthenticatedClearance(t *testing.T) {
 				b.Vote.ManifestSHA256 = "wrong"
 			case "redteam veto":
 				b.Vote.Verdict = "PRIOR_ART_FOUND"
+			case "missing private binding":
+				b.PrivateBinding = nil
+				b.PrivateBindingSignature = nil
+				resign = false
+			case "tampered private binding":
+				b.PrivateBindingSignature[0] ^= 0xff
+				resign = false
+			case "mismatched binding decl":
+				b.PrivateBinding.TargetDecl = "other"
+			case "mismatched binding terms":
+				b.PrivateBinding.PublicSearchTerms = []string{"other term"}
+			case "missing openalex counts":
+				for i := range b.Sweep.Sources {
+					if strings.HasPrefix(b.Sweep.Sources[i].Name, "openalex_") {
+						b.Sweep.Sources[i].ReportedCount = nil
+						b.Sweep.Sources[i].CollectedCount = nil
+					}
+				}
 			}
 			if resign {
 				k.Sign(&b)
@@ -154,12 +174,33 @@ func TestPolicyAndClosedSchema(t *testing.T) {
 			t.Fatal(mutation)
 		}
 	}
-	for _, key := range [][]byte{k.P.SweepPub, k.P.RedTeamPubs["openai"], make([]byte, 32)} {
+	negated := slices.Clone(k.P.RedTeamPubs["google"])
+	negated[31] ^= 0x80
+	badKeys := [][]byte{k.P.SweepPub, k.P.RedTeamPubs["openai"], negated, k.P.OwnerPub[:31]}
+	for _, encoded := range []string{
+		strings.Repeat("00", 32),
+		"01" + strings.Repeat("00", 31),
+		"ec" + strings.Repeat("ff", 30) + "7f",
+		"26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+		"c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+		"ed" + strings.Repeat("ff", 30) + "7f",
+		"02" + strings.Repeat("00", 31),
+	} {
+		rawKey, err := hex.DecodeString(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		badKeys = append(badKeys, rawKey)
+		flipped := slices.Clone(rawKey)
+		flipped[31] |= 0x80
+		badKeys = append(badKeys, flipped)
+	}
+	for _, key := range badKeys {
 		p := k.P
 		p.OwnerPub = key
 		testkeys.Write(t, path, p)
 		if _, err := n.LoadPolicy(path); err == nil {
-			t.Fatal("unsafe key")
+			t.Fatalf("unsafe key accepted: %x", key)
 		}
 	}
 	testkeys.Write(t, path, k.P)
@@ -192,30 +233,158 @@ func TestArchiveRequiresAuthenticationAndMembership(t *testing.T) {
 	r.Config.ClearancePath = ""
 	r.Config.ReplayArchive = true
 	r.Config.ArchiveManifest = filepath.Join(t.TempDir(), "archive.json")
-	m := n.ArchiveManifest{SchemaVersion: 2, Hashes: []string{b.Manifest.ChallengeSHA256}}
-	testkeys.Write(t, r.Config.ArchiveManifest, m)
+
 	check := func(want bool) {
 		t.Helper()
 		auth, err := n.RequireClearance(t.Context(), r)
 		if (err == nil) != want || auth.Archive() != want {
-			t.Fatal(err, want)
+			t.Fatalf("RequireClearance err=%v archive=%v, want ok=%v", err, auth.Archive(), want)
 		}
 	}
-	check(false)
+
+	// Case 1: Match (v3 schema, matching challenge_sha256 + target_decl) — both pinned and owner-signed.
+	m := n.ArchiveManifest{
+		SchemaVersion: 3,
+		Entries: []n.ArchiveEntry{
+			{ChallengeSHA256: b.Manifest.ChallengeSHA256, TargetDecl: r.TargetDecl},
+		},
+	}
+	testkeys.Write(t, r.Config.ArchiveManifest, m)
+	check(false) // unpinned & unsigned
 	raw, _ := os.ReadFile(r.Config.ArchiveManifest)
 	p := k.P
 	p.ArchiveManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
 	testkeys.Write(t, r.Config.PolicyPath, p)
-	check(true)
+	check(true) // policy-pinned v3 match
 	testkeys.Write(t, r.Config.PolicyPath, k.P)
-	testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: m, Signature: testkeys.Sign(k.Priv["owner"], "archive-manifest", m)})
-	check(true)
+	testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: m, Signature: testkeys.SignArchive(k.Priv["owner"], m)})
+	check(true) // owner-signed v3 match
 	r.VerifyOnly = false
-	check(false)
+	check(false) // replay only allowed for VerifyOnly
 	r.VerifyOnly = true
-	m.Hashes[0] = strings.Repeat("0", 64)
+
+	// Case 2: Decl mismatch (same challenge_sha256, different target_decl) -> fail closed (both signed & pinned).
+	mWrongDecl := n.ArchiveManifest{
+		SchemaVersion: 3,
+		Entries: []n.ArchiveEntry{
+			{ChallengeSHA256: b.Manifest.ChallengeSHA256, TargetDecl: "different_target"},
+		},
+	}
+	testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: mWrongDecl, Signature: testkeys.SignArchive(k.Priv["owner"], mWrongDecl)})
+	check(false)
+	testkeys.Write(t, r.Config.ArchiveManifest, mWrongDecl)
+	raw, _ = os.ReadFile(r.Config.ArchiveManifest)
+	p = k.P
+	p.ArchiveManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	testkeys.Write(t, r.Config.PolicyPath, p)
+	check(false)
+	testkeys.Write(t, r.Config.PolicyPath, k.P)
+
+	// Case 3: Legacy v2 manifest (challenge_sha256s OR schema_version:2 with v2/v3 signatures or pin) -> strictly rejected.
+	type legacyV2 struct {
+		SchemaVersion int      `json:"schema_version"`
+		Hashes        []string `json:"challenge_sha256s"`
+	}
+	type legacyEnv struct {
+		Manifest  legacyV2 `json:"manifest"`
+		Signature []byte   `json:"signature"`
+	}
+	leg := legacyV2{SchemaVersion: 2, Hashes: []string{b.Manifest.ChallengeSHA256}}
+	testkeys.Write(t, r.Config.ArchiveManifest, leg)
+	raw, _ = os.ReadFile(r.Config.ArchiveManifest)
+	p = k.P
+	p.ArchiveManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	testkeys.Write(t, r.Config.PolicyPath, p)
+	check(false)
+	testkeys.Write(t, r.Config.PolicyPath, k.P)
+	testkeys.Write(t, r.Config.ArchiveManifest, legacyEnv{Manifest: leg, Signature: testkeys.Sign(k.Priv["owner"], "archive-manifest", leg)})
+	check(false)
+	// Also reject schema_version:2 with v3 entries layout and v3 domain signature.
+	mBadVer := m
+	mBadVer.SchemaVersion = 2
+	testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: mBadVer, Signature: testkeys.SignArchive(k.Priv["owner"], mBadVer)})
+	check(false)
+	// Also reject v3 manifest signed with legacy v2 domain separator.
 	testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: m, Signature: testkeys.Sign(k.Priv["owner"], "archive-manifest", m)})
 	check(false)
+
+	// Case 4: Malformed entries (empty entries, invalid hex hash, invalid target_decl, bad entry alongside valid entry, unknown JSON member).
+	malformed := []n.ArchiveManifest{
+		{SchemaVersion: 3, Entries: []n.ArchiveEntry{}},
+		{SchemaVersion: 3, Entries: []n.ArchiveEntry{{ChallengeSHA256: "not-a-hash", TargetDecl: r.TargetDecl}}},
+		{SchemaVersion: 3, Entries: []n.ArchiveEntry{{ChallengeSHA256: b.Manifest.ChallengeSHA256, TargetDecl: "bad decl!"}}},
+		{SchemaVersion: 3, Entries: []n.ArchiveEntry{
+			{ChallengeSHA256: b.Manifest.ChallengeSHA256, TargetDecl: r.TargetDecl},
+			{ChallengeSHA256: "INVALID", TargetDecl: "other"},
+		}},
+		{SchemaVersion: 3, Entries: []n.ArchiveEntry{{ChallengeSHA256: strings.Repeat("0", 64), TargetDecl: r.TargetDecl}}},
+	}
+	for i, bad := range malformed {
+		testkeys.Write(t, r.Config.ArchiveManifest, n.ArchiveEnvelope{Manifest: bad, Signature: testkeys.SignArchive(k.Priv["owner"], bad)})
+		if auth, err := n.RequireClearance(t.Context(), r); err == nil || auth.Archive() {
+			t.Fatalf("malformed archive[%d] accepted", i)
+		}
+	}
+	badJSON := []byte(fmt.Sprintf(`{"entries":[{"challenge_sha256":%q,"target_decl":%q,"extra":1}],"schema_version":3}`, b.Manifest.ChallengeSHA256, r.TargetDecl))
+	if err := os.WriteFile(r.Config.ArchiveManifest, badJSON, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p = k.P
+	p.ArchiveManifestSHA256 = fmt.Sprintf("%x", sha256.Sum256(badJSON))
+	testkeys.Write(t, r.Config.PolicyPath, p)
+	check(false)
+}
+
+func TestRequireClearanceBlocksDNDChallenge(t *testing.T) {
+	k := testkeys.New(t)
+	k.Config.Domain = "optimization"
+	path := filepath.Join(t.TempDir(), "Challenge.lean")
+	if err := os.WriteFile(path, []byte("namespace Challenge\ndef riemann_hypothesis : Prop := True\nend Challenge\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := n.Request{Config: k.Config, Path: path, ProblemID: "innocent-id", Track: "track0", TargetDecl: "riemann_hypothesis", Kind: n.Lean}
+	k.Issue(t, r)
+	if _, err := n.RequireClearance(t.Context(), r); err == nil {
+		t.Fatal("RequireClearance accepted DND-blocked Challenge.lean")
+	}
+}
+
+func TestEvolutionRejectsPrivateChallengeBinding(t *testing.T) {
+	k := testkeys.New(t)
+	k.Config.Domain = "optimization"
+	evalPath := filepath.Join(t.TempDir(), "evaluators.py")
+	if err := os.WriteFile(evalPath, []byte("def evaluate():\n    return 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := n.Request{
+		Config:      k.Config,
+		Path:        evalPath,
+		ProblemID:   "evo-private-test",
+		Track:       "track0",
+		Kind:        n.Evolution,
+		EvaluatorID: "eval_v1",
+		Params:      map[string]any{"method": "cma", "problemDim": 4},
+	}
+	b := k.Issue(t, r)
+	now := time.Now().UTC()
+	if b.PrivateBinding != nil || len(b.PrivateBindingSignature) != 0 {
+		t.Fatal("expected absent private binding for Evolution")
+	}
+	if err := n.VerifyClearance(b, k.P, "google", now); err != nil {
+		t.Fatal(err)
+	}
+	// Attaching a private binding when Kind != Lean must fail closed.
+	binding := &n.PrivateChallengeBinding{
+		SchemaVersion:     1,
+		ChallengeSHA256:   strings.Repeat("a", 64),
+		TargetDecl:        "target",
+		PublicSearchTerms: b.Manifest.PublicSearchTerms,
+	}
+	b.PrivateBinding = binding
+	b.PrivateBindingSignature = testkeys.SignPrivateBinding(k.Priv["owner"], *binding)
+	if err := n.VerifyClearance(b, k.P, "google", now); err == nil {
+		t.Fatal("VerifyClearance accepted private binding for Evolution manifest")
+	}
 }
 func TestRegistryExtensions(t *testing.T) {
 	for _, id := range []string{"D1", "d1.P1", "hyp-o8-1d-sion-zero-gap", "wowii-conj-402"} {

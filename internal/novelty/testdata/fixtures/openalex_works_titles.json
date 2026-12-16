@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "count": 4,
+    "next_cursor": null
+  },
+  "results": [
+    {
+      "id": "https://openalex.org/W1001",
+      "title": "  Trimmed Primary Title  ",
+      "display_name": "Ignored Display"
+    },
+    {
+      "id": "https://openalex.org/W1002",
+      "title": null,
+      "display_name": "  Fallback Display Title  "
+    },
+    {
+      "id": "https://openalex.org/W1003",
+      "title": "   \t\n ",
+      "display_name": "Whitespace Title Fallback"
+    },
+    {
+      "id": "https://openalex.org/W1004",
+      "title": null,
+      "display_name": "   "
+    }
+  ]
+}

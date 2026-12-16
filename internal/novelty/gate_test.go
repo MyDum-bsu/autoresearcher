@@ -1,17 +1,17 @@
 package novelty
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"strings"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"autoresearcher/internal/v6/tracks"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRegistry(t *testing.T) {
 	reg, err := tracks.LoadDNDRegistry("")
@@ -38,20 +38,30 @@ func TestRegistry(t *testing.T) {
 		{"Erdos 36<=0.38085489", Duplicate},
 		{"Erdos-36<=0.38085489", Duplicate}, {"Erdos 36<=38085489/100000000", Duplicate},
 	} {
-		called := false
-		lit := SearchFunc(func(context.Context, []string) ([]Paper, error) { called = true; return nil, nil })
-		v, err := Check(t.Context(), reg, Candidate{ProblemID: tc.claim}, lit)
-		if err != nil || v.Verdict != tc.want || called != (tc.want == Pass) || tc.want == Weaker && v.Reason != KnownRecord {
-			t.Errorf("%s: %+v %v, search=%v", tc.claim, v, err, called)
+		v, err := local(reg, Candidate{ProblemID: tc.claim})
+		if err == nil && v.Verdict == "" {
+			v.Verdict = Pass
+		}
+		if err != nil || v.Verdict != tc.want || tc.want == Weaker && v.Reason != KnownRecord {
+			t.Errorf("%s: %+v %v", tc.claim, v, err)
 		}
 	}
-	// Regression: ProblemID + historical alias must stay blocked (no DND bypass).
-	if v, err := Check(t.Context(), reg, Candidate{ProblemID: "fc-erdos-0036", Title: "Erdos #36 <= 0.38085489"}, SearchFunc(func(context.Context, []string) ([]Paper, error) {
-		t.Error("historical alias reached arXiv")
-		return nil, nil
-	})); err != nil || v.Verdict != Duplicate {
-		t.Fatalf("expected Duplicate for ProblemID+historical alias, got %+v %v", v, err)
+
+	// Regression: ProblemID + historical alias must stay blocked in Sweeper without touching network.
+	var calls atomic.Int32
+	s := mock(t, func(string, http.ResponseWriter, *http.Request, string) bool {
+		calls.Add(1)
+		return false
+	})
+	m := sample()
+	m.ProblemID = "fc-erdos-0036"
+	m.Title = "Erdos #36 <= 0.38085489"
+	m.Statement = ""
+	rep := s.Sweep(t.Context(), m, Policy{})
+	if rep.Local.Verdict != Duplicate || rep.State != "DUPLICATE" || calls.Load() != 0 {
+		t.Fatalf("historical alias reached network or bypassed DND: %+v calls=%d", rep, calls.Load())
 	}
+
 	cat, err := tracks.LoadCatalog("")
 	if err != nil {
 		t.Fatal(err)
@@ -66,77 +76,49 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-func TestLiterature(t *testing.T) {
-	reg, _ := tracks.LoadDNDRegistry("")
-	c := Candidate{ProblemID: "toy", Title: "An emerald triangle identity"}
-	for _, tc := range []struct {
-		hits []Paper
-		err  error
-		want Status
-	}{
-		{nil, errors.New("timeout"), Manual}, {[]Paper{{"id", "Something else", "A related topic"}}, nil, Manual},
-		{[]Paper{{"id", c.Title, "abstract"}}, nil, Duplicate}, {[]Paper{{"id", "Identities", "We prove an emerald triangle identity."}}, nil, Duplicate},
-	} {
-		v, err := Check(t.Context(), reg, c, SearchFunc(func(context.Context, []string) ([]Paper, error) { return tc.hits, tc.err }))
-		if err != nil || v.Verdict != tc.want {
-			t.Fatalf("%+v %v", v, err)
-		}
+func TestSweeperRoundTripper(t *testing.T) {
+	// Invalid bounds fail closed in local().
+	reg, err := tracks.LoadDNDRegistry("")
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, bad := range []string{"NaN", "1/0", "1e9999", "--"} {
-		if _, err := Check(t.Context(), reg, Candidate{ProblemID: "toy", Bound: bad, Direction: "upper"}, nil); err == nil {
+		if _, err := local(reg, Candidate{ProblemID: "toy", Bound: bad, Direction: "upper"}); err == nil {
 			t.Fatal(bad)
 		}
 	}
-}
 
-func TestArXiv(t *testing.T) {
-	const start = `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">`
-	for _, body := range []string{
-		"<html/>",
-		start + "</feed>",
-		start + "<totalResults>0</totalResults></feed>",
-		start + "<opensearch:totalResults/></feed>",
-		start + "<opensearch:totalResults> </opensearch:totalResults></feed>",
-		start + "<opensearch:totalResults>1</opensearch:totalResults></feed>",
-		start + "<opensearch:totalResults>1</opensearch:totalResults><opensearch:totalResults>0</opensearch:totalResults></feed>",
-		start + "<opensearch:totalResults>0</opensearch:totalResults><entry/></feed>",
-	} {
-		if _, err := parseFeed(strings.NewReader(body)); err == nil {
-			t.Fatal(body)
+	// Sweeper with a failing RoundTripper fails closed to INCOMPLETE.
+	var netCalls atomic.Int32
+	chal := writeTest(t, "Challenge.lean", sampleChallenge, 0600)
+	s := &Sweeper{
+		ChallengePath: chal,
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			netCalls.Add(1)
+			return nil, fmt.Errorf("transport unavailable")
+		}),
+	}
+	m := sample()
+	rep := s.Sweep(t.Context(), m, Policy{})
+	if rep.Local.Verdict != Pass || rep.State != Incomplete || netCalls.Load() == 0 {
+		t.Fatalf("expected INCOMPLETE via failing RoundTripper: %+v calls=%d", rep, netCalls.Load())
+	}
+
+	// Sweeper with healthy mock RoundTripper distinguishes no hits vs related hits.
+	sOK := mock(t, nil)
+	rep = sOK.Sweep(t.Context(), m, Policy{})
+	if rep.State != NoHits {
+		t.Fatalf("expected COMPLETE_NO_HITS, got %+v", rep)
+	}
+	sHit := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+		if name != "openalex_works" {
+			return false
 		}
+		fmt.Fprint(w, `{"meta":{"count":1,"next_cursor":null},"results":[{"id":"https://openalex.org/W42","title":"An emerald triangle identity"}]}`)
+		return true
+	})
+	rep = sHit.Sweep(t.Context(), m, Policy{})
+	if rep.State != WithHits || len(source(t, rep, "openalex_works").Evidence) != 1 {
+		t.Fatalf("expected COMPLETE_WITH_RELATED_HITS, got %+v", rep)
 	}
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		q := r.URL.Query()
-		if q.Get("search_query") != `all:"two words" AND all:"alpha"` || q.Get("sortBy") != "submittedDate" || q.Get("sortOrder") != "descending" {
-			t.Error(q)
-		}
-		if calls == 1 {
-			w.WriteHeader(503)
-			return
-		}
-		fmt.Fprint(w, start+`<opensearch:totalResults>1</opensearch:totalResults><entry><id>https://arxiv.org/abs/1234.56789</id><title>Test</title><summary>Found</summary></entry></feed>`)
-	}))
-	defer srv.Close()
-	a := NewArXiv()
-	a.interval = time.Millisecond
-	a.endpoint = srv.URL
-	hits, err := a.Search(t.Context(), []string{"two words", "alpha"})
-	if err != nil || len(hits) != 1 || hits[0].Abstract != "Found" {
-		t.Fatal(hits, err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := a.Search(ctx, []string{"two words", "alpha"}); err == nil {
-		t.Fatal("ignored cancellation")
-	}
-	// Context cancellation while waiting for another in-flight request's semaphore.
-	a.sem <- struct{}{}
-	shortCtx, shortCancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
-	defer shortCancel()
-	if _, err := a.Search(shortCtx, []string{"two words"}); err == nil {
-		t.Fatal("ignored context while waiting for semaphore")
-	}
-	<-a.sem
 }

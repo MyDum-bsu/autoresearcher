@@ -37,10 +37,10 @@ func write(name string, v any) []byte {
 func main() {
 	dir := os.Args[1]
 	cfg := novelty.Config{PolicyPath: filepath.Join(dir, "policy.json"), Domain: "general-math", ReplayArchive: true, ArchiveManifest: filepath.Join(dir, "archive.json")}
-	raw := write(cfg.ArchiveManifest, novelty.ArchiveManifest{SchemaVersion: 2, Hashes: []string{
-		"b138ce0a7f46fbc93ca1575d81074cdd0a2a4e9fb58e48f1b7cbe9a118a5fcff", // pos_mathlib_dag
-		"c13cc7e08e6cf1ff90b09350f954180a1fe6a58c2daab56f941db1bb8a3c7af5", // TargetProp
-		"14b176f4a9dfaea89cd3f41db61c651864c703a3e526821986d9f6379dee2528", // ok_t
+	raw := write(cfg.ArchiveManifest, novelty.ArchiveManifest{SchemaVersion: 3, Entries: []novelty.ArchiveEntry{
+		{ChallengeSHA256: "b138ce0a7f46fbc93ca1575d81074cdd0a2a4e9fb58e48f1b7cbe9a118a5fcff", TargetDecl: "v6_pos_target"},  // pos_mathlib_dag
+		{ChallengeSHA256: "c13cc7e08e6cf1ff90b09350f954180a1fe6a58c2daab56f941db1bb8a3c7af5", TargetDecl: "Solution.other"}, // TargetProp
+		{ChallengeSHA256: "14b176f4a9dfaea89cd3f41db61c651864c703a3e526821986d9f6379dee2528", TargetDecl: "ok_t"},           // ok_t
 	}})
 	write(cfg.PolicyPath, novelty.Policy{SchemaVersion: 2, OwnerPub: public(), SweepPub: public(), RedTeamPubs: map[string][]byte{"google": public(), "openai": public(), "anthropic": public()}, Skew: 300, MaxTTLHours: 1, ArchiveManifestSHA256: fmt.Sprintf("%x", sha256.Sum256(raw))})
 	b, err := novelty.Canonical(cfg.VerifyArgs("track0", "offline-controls"))

@@ -333,4 +333,259 @@ func TestRoutingAndRequiredCoverage(t *testing.T) {
 	if m.Validate() == nil {
 		t.Fatal("private statement reused as a Loogle query")
 	}
+	// Whitespace and Unicode case folding in private-statement egress guard.
+	for _, tc := range []struct {
+		name, statement, title, id, term string
+	}{
+		{"case_ascii", "Private Statement", "t", "id", "PRIVATE STATEMENT"},
+		{"whitespace", "private   statement\nhere", "t", "id", "\tprivate\tstatement  here "},
+		{"unicode_cyrillic", "Приватное  утверждение", "t", "id", "ПРИВАТНОЕ УТВЕРЖДЕНИЕ"},
+		{"unicode_greek", "Σύστημα Α", "t", "id", "σύστημα α"},
+		{"title_case", "stmt", "Secret  Title", "id", "secret title"},
+		{"id_case", "stmt", "title", "Private-ID", "  private-id "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mm := sample()
+			mm.Statement = tc.statement
+			mm.Title = tc.title
+			mm.ProblemID = tc.id
+			mm.PublicSearchTerms = []string{tc.term}
+			if mm.Validate() == nil {
+				t.Fatalf("%s bypassed private egress guard", tc.name)
+			}
+		})
+	}
+}
+
+func makeOpenAlexPage(count int, startID, n int, nextCursor any) string {
+	entries := make([]string, 0, n)
+	for i := range n {
+		id := startID + i
+		entries = append(entries, fmt.Sprintf(`{"id":"https://openalex.org/W%d","title":"Work %d","display_name":"Display %d"}`, id, id, id))
+	}
+	nextJSON := "null"
+	if s, ok := nextCursor.(string); ok {
+		nextJSON = fmt.Sprintf("%q", s)
+	}
+	return fmt.Sprintf(`{"meta":{"count":%d,"next_cursor":%s},"results":[%s]}`, count, nextJSON, strings.Join(entries, ","))
+}
+
+func TestOpenAlexTitlesAndWireCodes(t *testing.T) {
+	// Non-empty fixture covering trimmed title, null title -> display_name, whitespace title -> display_name, and both empty -> "OpenAlex work W...".
+	rawTitles, err := os.ReadFile("testdata/fixtures/openalex_works_titles.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+		if name != "openalex_works" {
+			return false
+		}
+		q := r.URL.Query()
+		if q.Get("select") != "id,title,display_name" || q.Get("per-page") != "100" || q.Get("cursor") != "*" {
+			t.Errorf("unexpected OpenAlex works query: %v", q)
+		}
+		w.Write(rawTitles)
+		return true
+	})
+	rep := s.Sweep(t.Context(), sample(), Policy{})
+	oa := source(t, rep, "openalex_works")
+	if rep.State != WithHits || oa.EffectiveStatus != "success" || len(oa.Evidence) != 4 {
+		t.Fatalf("unexpected OpenAlex titles result: %+v", oa)
+	}
+	wantTitles := []string{"Trimmed Primary Title", "Fallback Display Title", "Whitespace Title Fallback", "OpenAlex work W1004"}
+	for i, want := range wantTitles {
+		if oa.Evidence[i].Title != want {
+			t.Errorf("evidence[%d].Title = %q, want %q", i, oa.Evidence[i].Title, want)
+		}
+	}
+	if oa.ReportedCount == nil || *oa.ReportedCount != 4 || oa.CollectedCount == nil || *oa.CollectedCount != 4 {
+		t.Fatalf("unexpected OpenAlex counts: reported=%v collected=%v", oa.ReportedCount, oa.CollectedCount)
+	}
+
+	// Branch-specific redacted wire error codes (must never leak query text into Reason).
+	secretQuery := "unique-sentinel-query-term"
+	wireCases := []struct {
+		name     string
+		wantCode string
+		handler  func(w http.ResponseWriter)
+	}{
+		{
+			name:     "body_limit",
+			wantCode: "openalex_body_limit",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":0,"next_cursor":null},"results":[]}`, strings.Repeat(" ", wireLimit+64))
+			},
+		},
+		{
+			name:     "invalid_json",
+			wantCode: "openalex_invalid_json",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":0},"results":[`)
+			},
+		},
+		{
+			name:     "wrong_media",
+			wantCode: "openalex_invalid_json",
+			handler: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/html")
+				fmt.Fprint(w, `<html>bad</html>`)
+			},
+		},
+		{
+			name:     "bad_id",
+			wantCode: "openalex_bad_id",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":1,"next_cursor":null},"results":[{"id":"https://evil.example/W1","title":"Bad"}]}`)
+			},
+		},
+		{
+			name:     "empty_page",
+			wantCode: "openalex_empty_page",
+			handler: func(w http.ResponseWriter) {
+				fmt.Fprint(w, `{"meta":{"count":12,"next_cursor":null},"results":[]}`)
+			},
+		},
+	}
+	for _, tc := range wireCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sw := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_works" {
+					return false
+				}
+				tc.handler(w)
+				return true
+			})
+			m := sample()
+			m.PublicSearchTerms = []string{secretQuery}
+			r := sw.Sweep(t.Context(), m, Policy{})
+			got := source(t, r, "openalex_works")
+			if r.State != Incomplete || got.EffectiveStatus != "failed" || got.Reason != tc.wantCode {
+				t.Fatalf("%s: got state=%s status=%s reason=%q, want %q", tc.name, r.State, got.EffectiveStatus, got.Reason, tc.wantCode)
+			}
+			if strings.Contains(got.Reason, secretQuery) {
+				t.Fatalf("query text leaked in reason: %q", got.Reason)
+			}
+		})
+	}
+}
+
+func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
+	// 1. Exact 5-page (500-work) clean termination succeeds.
+	t.Run("exact_500_clean_pass", func(t *testing.T) {
+		var pages atomic.Int32
+		s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			p := int(pages.Add(1))
+			var next any
+			if p < 5 {
+				next = fmt.Sprintf("cursor-%d", p+1)
+			}
+			fmt.Fprint(w, makeOpenAlexPage(500, (p-1)*100+1, 100, next))
+			return true
+		})
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != WithHits || oa.EffectiveStatus != "success" || pages.Load() != 5 || len(oa.Evidence) != 500 {
+			t.Fatalf("expected 500-work clean pass: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
+		}
+		if oa.ReportedCount == nil || *oa.ReportedCount != 500 || oa.CollectedCount == nil || *oa.CollectedCount != 500 {
+			t.Fatalf("unexpected counts: %v %v", oa.ReportedCount, oa.CollectedCount)
+		}
+	})
+
+	// 2. Cap overflow: 5 pages fetched with next_cursor != null -> errCap / openalex_pagination_cap.
+	t.Run("cap_5pages_next_cursor", func(t *testing.T) {
+		var pages atomic.Int32
+		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			p := int(pages.Add(1))
+			fmt.Fprint(w, makeOpenAlexPage(500, (p-1)*100+1, 100, fmt.Sprintf("cursor-%d", p+1)))
+			return true
+		})
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" || pages.Load() != 5 {
+			t.Fatalf("expected openalex_pagination_cap after 5 pages: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
+		}
+	})
+
+	// 3. Cap overflow: *meta.count > 500 -> openalex_pagination_cap even if next_cursor == null.
+	t.Run("cap_count_over_500", func(t *testing.T) {
+		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+			if name != "openalex_works" {
+				return false
+			}
+			fmt.Fprint(w, makeOpenAlexPage(501, 1, 100, nil))
+			return true
+		})
+		r := s.Sweep(t.Context(), sample(), Policy{})
+		oa := source(t, r, "openalex_works")
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" {
+			t.Fatalf("expected openalex_pagination_cap for count=501: state=%s oa=%+v", r.State, oa)
+		}
+		if oa.ReportedCount == nil || *oa.ReportedCount != 501 {
+			t.Fatalf("expected reported_count=501, got %v", oa.ReportedCount)
+		}
+	})
+
+	// 4. Drift boundaries: <= max(5, 5%) and <= +5 pass; > max(5, 5%) and > +5 fail with openalex_count_mismatch.
+	driftCases := []struct {
+		name      string
+		reported  int
+		pageSizes []int
+		wantPass  bool
+	}{
+		{"5pct_pass_200_190", 200, []int{100, 90}, true},
+		{"5pct_fail_200_189", 200, []int{100, 89}, false},
+		{"min5_pass_10_5", 10, []int{5}, true},
+		{"min5_fail_10_4", 10, []int{4}, false},
+		{"up5_pass_200_205", 200, []int{100, 100, 5}, true},
+		{"up6_fail_200_206", 200, []int{100, 100, 6}, false},
+		{"empty_page_after_p1_pass", 100, []int{98, 0}, true},
+		{"empty_page_after_p1_fail", 100, []int{90, 0}, false},
+	}
+	for _, tc := range driftCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var idx atomic.Int32
+			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+				if name != "openalex_works" {
+					return false
+				}
+				i := int(idx.Add(1)) - 1
+				if i >= len(tc.pageSizes) {
+					t.Errorf("unexpected extra page %d", i)
+					fmt.Fprint(w, makeOpenAlexPage(tc.reported, 1, 0, nil))
+					return true
+				}
+				var next any
+				if i < len(tc.pageSizes)-1 {
+					next = fmt.Sprintf("p%d", i+2)
+				}
+				fmt.Fprint(w, makeOpenAlexPage(tc.reported, i*100+1, tc.pageSizes[i], next))
+				return true
+			})
+			r := s.Sweep(t.Context(), sample(), Policy{})
+			oa := source(t, r, "openalex_works")
+			wantCollected := 0
+			for _, sz := range tc.pageSizes {
+				wantCollected += sz
+			}
+			if oa.ReportedCount == nil || *oa.ReportedCount != tc.reported || oa.CollectedCount == nil || *oa.CollectedCount != wantCollected {
+				t.Fatalf("%s: counts reported=%v collected=%v, want %d/%d", tc.name, oa.ReportedCount, oa.CollectedCount, tc.reported, wantCollected)
+			}
+			if tc.wantPass {
+				if oa.EffectiveStatus != "success" || r.State != WithHits {
+					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, r.State, oa)
+				}
+			} else {
+				if oa.EffectiveStatus != "failed" || oa.Reason != "openalex_count_mismatch" || r.State != Incomplete {
+					t.Fatalf("%s: expected openalex_count_mismatch, got state=%s oa=%+v", tc.name, r.State, oa)
+				}
+			}
+		})
+	}
 }

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -46,9 +48,18 @@ func New(t testing.TB) *Keys {
 	return k
 }
 func hash(v any) string { b, _ := novelty.Canonical(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
-func Sign(priv ed25519.PrivateKey, domain string, v any) []byte {
+func SignDomain(priv ed25519.PrivateKey, fullDomain string, v any) []byte {
 	b, _ := novelty.Canonical(v)
-	return ed25519.Sign(priv, append([]byte("autoresearcher/v6/"+domain+"/v2\x00"), b...))
+	return ed25519.Sign(priv, append([]byte(fullDomain), b...))
+}
+func Sign(priv ed25519.PrivateKey, domain string, v any) []byte {
+	return SignDomain(priv, "autoresearcher/v6/"+domain+"/v2\x00", v)
+}
+func SignArchive(priv ed25519.PrivateKey, m novelty.ArchiveManifest) []byte {
+	return SignDomain(priv, "autoresearcher/v6/archive-manifest/v3\x00", m)
+}
+func SignPrivateBinding(priv ed25519.PrivateKey, binding novelty.PrivateChallengeBinding) []byte {
+	return SignDomain(priv, "autoresearcher/v6/private-challenge-binding/v1\x00", binding)
 }
 func (k *Keys) Sign(b *novelty.ClearanceBundle) {
 	b.Sweep.EvidenceSHA256 = hash(b.Sweep.Sources)
@@ -56,6 +67,20 @@ func (k *Keys) Sign(b *novelty.ClearanceBundle) {
 	b.Vote.SweepSHA256 = hash(b.Sweep)
 	b.SweepSignature = Sign(k.Priv["sweep"], "novelty-sweep", b.Sweep)
 	b.VoteSignature = Sign(k.Priv[b.Vote.Family], "novelty-redteam", b.Vote)
+	if !k.P.AllowPrivate && b.Manifest.ExecutionKind == novelty.Lean {
+		if b.PrivateBinding == nil {
+			b.PrivateBinding = &novelty.PrivateChallengeBinding{
+				SchemaVersion:     1,
+				ChallengeSHA256:   b.Manifest.ChallengeSHA256,
+				TargetDecl:        b.Manifest.TargetDecl,
+				PublicSearchTerms: slices.Clone(b.Manifest.PublicSearchTerms),
+			}
+		}
+		b.PrivateBindingSignature = SignPrivateBinding(k.Priv["owner"], *b.PrivateBinding)
+	} else {
+		b.PrivateBinding = nil
+		b.PrivateBindingSignature = nil
+	}
 }
 func (k *Keys) Issue(t testing.TB, r novelty.Request) novelty.ClearanceBundle {
 	t.Helper()
@@ -82,7 +107,13 @@ func (k *Keys) Issue(t testing.TB, r novelty.Request) novelty.ClearanceBundle {
 	now := time.Now().UTC().Format(time.RFC3339)
 	b := novelty.ClearanceBundle{Manifest: m, Sweep: novelty.SweepReceipt{SchemaVersion: 2, ManifestSHA256: m.Digest(), PolicySHA256: k.P.Digest(), CheckedAt: now, TTLHours: 1, Layer1Verdict: novelty.Pass, Layer2State: novelty.NoHits}, Vote: novelty.RedTeamVote{SchemaVersion: 2, ManifestSHA256: m.Digest(), PolicySHA256: k.P.Digest(), CheckedAt: now, Family: "openai", ServedModel: "served", Verdict: "NO_PRIOR_ART_FOUND", Summary: "checked", RequestSHA256: hash("request"), ResponseSHA256: hash("response")}}
 	for _, name := range novelty.RequiredSources(m, k.P) {
-		b.Sweep.Sources = append(b.Sweep.Sources, novelty.SourceResult{Name: name, Query: "public mathematics", EffectiveStatus: "success", HTTPStatus: 200})
+		sr := novelty.SourceResult{Name: name, Query: "public mathematics", EffectiveStatus: "success", HTTPStatus: 200}
+		if strings.HasPrefix(name, "openalex_") {
+			zero := 0
+			sr.ReportedCount = &zero
+			sr.CollectedCount = &zero
+		}
+		b.Sweep.Sources = append(b.Sweep.Sources, sr)
 	}
 	k.Sign(&b)
 	Write(t, r.Config.ClearancePath, b)

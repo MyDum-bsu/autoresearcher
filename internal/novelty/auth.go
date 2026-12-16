@@ -17,18 +17,18 @@ import (
 	"syscall"
 	"time"
 
-	"autoresearcher/internal/v5/review"
 	"autoresearcher/internal/v6/tracks"
 )
 
 const (
-	manifestDomain = "autoresearcher/v6/candidate-manifest/v2\x00"
-	policyDomain   = "autoresearcher/v6/novelty-policy/v2\x00"
-	sweepDomain    = "autoresearcher/v6/novelty-sweep/v2\x00"
-	voteDomain     = "autoresearcher/v6/novelty-redteam/v2\x00"
-	archiveDomain  = "autoresearcher/v6/archive-manifest/v2\x00"
-	Lean           = "lean_proof"
-	Evolution      = "evolutionary_search"
+	manifestDomain       = "autoresearcher/v6/candidate-manifest/v2\x00"
+	policyDomain         = "autoresearcher/v6/novelty-policy/v2\x00"
+	sweepDomain          = "autoresearcher/v6/novelty-sweep/v2\x00"
+	voteDomain           = "autoresearcher/v6/novelty-redteam/v2\x00"
+	archiveDomain        = "autoresearcher/v6/archive-manifest/v3\x00"
+	privateBindingDomain = "autoresearcher/v6/private-challenge-binding/v1\x00"
+	Lean                 = "lean_proof"
+	Evolution            = "evolutionary_search"
 )
 
 var (
@@ -144,6 +144,24 @@ func Profile(track, explicit string) (string, error) {
 	}
 	return explicit, nil
 }
+func normalizePrivateField(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func matchesPrivateField(candidate string, privates ...string) bool {
+	nc := normalizePrivateField(candidate)
+	if nc == "" {
+		return false
+	}
+	for _, priv := range privates {
+		np := normalizePrivateField(priv)
+		if np != "" && (strings.EqualFold(nc, np) || strings.ToLower(nc) == strings.ToLower(np)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m CandidateManifest) validateSearch() error {
 	profile, err := Profile(m.Track, m.DomainProfile)
 	if err != nil || profile != m.DomainProfile || words(m.ProblemID) == "" {
@@ -153,7 +171,7 @@ func (m CandidateManifest) validateSearch() error {
 		return errors.New("invalid benchmark or missing public search terms")
 	}
 	for _, s := range m.PublicSearchTerms {
-		if strings.TrimSpace(s) == "" || len(s) > 512 || !m.PublicBenchmark && (s == m.ProblemID || s == m.Statement || s == m.Title) {
+		if strings.TrimSpace(s) == "" || len(s) > 512 || !m.PublicBenchmark && matchesPrivateField(s, m.ProblemID, m.Statement, m.Title) {
 			return errors.New("invalid search terms")
 		}
 	}
@@ -168,8 +186,7 @@ func (m CandidateManifest) validateSearch() error {
 		}
 	}
 	if m.LeanTypeQuery != "" {
-		q := strings.TrimSpace(m.LeanTypeQuery)
-		if !validType(m.LeanTypeQuery) || !m.PublicBenchmark && (q == m.ProblemID || q == m.Statement || q == m.Title) {
+		if !validType(m.LeanTypeQuery) || !m.PublicBenchmark && matchesPrivateField(m.LeanTypeQuery, m.ProblemID, m.Statement, m.Title) {
 			return errors.New("invalid Mathlib type query")
 		}
 	}
@@ -231,12 +248,7 @@ func (p Policy) validate() error {
 			return errors.New("invalid model family")
 		}
 	}
-	// Reuse the v5 point, small-order, and negated-key enrollment checks.
-	b, err := json.Marshal(review.Policy{SchemaVersion: 1, L1: p.SweepPub, Owner: p.OwnerPub, Google: keys["google"], OpenAI: keys["openai"], Anthropic: keys["anthropic"]})
-	if err != nil {
-		return err
-	}
-	return review.ValidatePolicy(b)
+	return validatePolicyKeys(p)
 }
 func LoadPolicy(path string) (Policy, error) {
 	var p Policy
@@ -279,12 +291,51 @@ type RedTeamVote struct {
 	Summary        string   `json:"summary"`
 	KilledByURLs   []string `json:"killed_by_urls"`
 }
+type PrivateChallengeBinding struct {
+	SchemaVersion     int      `json:"schema_version"`
+	ChallengeSHA256   string   `json:"challenge_sha256"`
+	TargetDecl        string   `json:"target_decl"`
+	PublicSearchTerms []string `json:"public_search_terms"`
+}
+
+type PrivateChallengeBindingEnvelope struct {
+	Binding   PrivateChallengeBinding `json:"private_binding"`
+	Signature []byte                  `json:"private_binding_signature"`
+}
+
 type ClearanceBundle struct {
-	Manifest       CandidateManifest `json:"manifest"`
-	Sweep          SweepReceipt      `json:"sweep"`
-	SweepSignature []byte            `json:"sweep_signature"`
-	Vote           RedTeamVote       `json:"vote"`
-	VoteSignature  []byte            `json:"vote_signature"`
+	Manifest                CandidateManifest        `json:"manifest"`
+	Sweep                   SweepReceipt             `json:"sweep"`
+	SweepSignature          []byte                   `json:"sweep_signature"`
+	Vote                    RedTeamVote              `json:"vote"`
+	VoteSignature           []byte                   `json:"vote_signature"`
+	PrivateBinding          *PrivateChallengeBinding `json:"private_binding,omitempty"`
+	PrivateBindingSignature []byte                   `json:"private_binding_signature,omitempty"`
+}
+
+func verifyPrivateBinding(binding *PrivateChallengeBinding, sig []byte, m CandidateManifest, p Policy) error {
+	need := !p.AllowPrivate && m.ExecutionKind == Lean
+	if !need {
+		if binding != nil || len(sig) != 0 {
+			return errors.New("unexpected private challenge binding")
+		}
+		return nil
+	}
+	if binding == nil || len(sig) == 0 {
+		return errors.New("missing private challenge binding")
+	}
+	if binding.SchemaVersion != 1 ||
+		!hashPattern.MatchString(binding.ChallengeSHA256) ||
+		!declPattern.MatchString(binding.TargetDecl) ||
+		binding.ChallengeSHA256 != m.ChallengeSHA256 ||
+		binding.TargetDecl != m.TargetDecl ||
+		!slices.Equal(binding.PublicSearchTerms, m.PublicSearchTerms) {
+		return errors.New("private challenge binding mismatch")
+	}
+	if !authentic(p.OwnerPub, privateBindingDomain, *binding, sig) {
+		return errors.New("invalid private challenge binding signature")
+	}
+	return nil
 }
 
 func authentic(key []byte, domain string, value any, sig []byte) bool {
@@ -296,6 +347,9 @@ func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) 
 		return err
 	}
 	if err := b.Manifest.Validate(); err != nil {
+		return err
+	}
+	if err := verifyPrivateBinding(b.PrivateBinding, b.PrivateBindingSignature, b.Manifest, p); err != nil {
 		return err
 	}
 	s, v := b.Sweep, b.Vote
@@ -321,6 +375,13 @@ func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) 
 	for _, r := range s.Sources {
 		if seen[r.Name] || !slices.Contains(required, r.Name) || !covered(r) || r.Query == "" {
 			return errors.New("invalid source coverage")
+		}
+		if strings.HasPrefix(r.Name, "openalex_") && (r.ReportedCount == nil || r.CollectedCount == nil) {
+			return errors.New("missing OpenAlex source counts")
+		}
+		if (r.ReportedCount != nil) != (r.CollectedCount != nil) ||
+			r.ReportedCount != nil && (*r.ReportedCount < 0 || *r.CollectedCount < 0) {
+			return errors.New("invalid source counts")
 		}
 		seen[r.Name] = true
 	}

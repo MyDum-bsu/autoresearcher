@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,9 +32,11 @@ const usage = `autoresearcher v6.2
   explore --dir DIR --out FILE_OR_DIR [--showcase FILE]
 Use --db to select the telemetry database. Proof work requires --clearance-policy, --clearance, --prover-family and a track profile (--domain for track0).`
 
+var sweepTransport http.RoundTripper
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code, err := run(ctx, os.Args[1:], os.Stdout, nil)
+	code, err := run(ctx, os.Args[1:], os.Stdout)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -42,7 +45,7 @@ func main() {
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, out io.Writer, lit novelty.Literature) (int, error) {
+func run(ctx context.Context, args []string, out io.Writer) (int, error) {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		fmt.Fprintln(out, usage)
 		return 0, nil
@@ -50,7 +53,7 @@ func run(ctx context.Context, args []string, out io.Writer, lit novelty.Literatu
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
 	case "novelty-check", "verify":
-		return screen(ctx, fs, args[1:], out, lit)
+		return screen(ctx, fs, args[1:], out)
 	case "table-check":
 		path := fs.String("tex", "", "LaTeX source")
 		producer := fs.String("producer", "", "registered producer")
@@ -89,7 +92,7 @@ func run(ctx context.Context, args []string, out io.Writer, lit novelty.Literatu
 	}
 }
 
-func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer, lit novelty.Literature) (int, error) {
+func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer) (int, error) {
 	var c novelty.Candidate
 	var opts verifier.Options
 	var u telemetry.Usage
@@ -118,12 +121,14 @@ func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer,
 		}
 		fs.StringVar(&m.LeanTypeQuery, "lean-type-query", "", "public Mathlib type query")
 		fs.StringVar(&sweeper.PublishedIndex, "published-index", "", "local published registry")
+		fs.StringVar(&sweeper.ChallengePath, "challenge", "", "frozen Challenge.lean file (required for lean_proof)")
 		fs.StringVar(&sweeper.GitHubTokenFile, "github-token-file", "", "0600 token file")
 		fs.StringVar(&sweeper.AlphaTokenFile, "alphaxiv-token-file", "", "0600 token file")
 		fs.StringVar(&signing.SweepKey, "sweep-key", "", "trusted sweep signing key file")
 		fs.StringVar(&signing.RedTeamKey, "redteam-key", "", "trusted transport signing key file")
 		fs.StringVar(&signing.Family, "redteam-family", "", "transport family")
 		fs.StringVar(&signing.Runner, "redteam-runner", "", "trusted absolute transport executable")
+		fs.StringVar(&signing.PrivateBindingPath, "private-binding", "", "owner-signed private challenge binding envelope JSON")
 		fs.IntVar(&signing.TTLHours, "ttl-hours", 0, "clearance TTL (default policy maximum)")
 	}
 	if verify {
@@ -231,6 +236,7 @@ func screen(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer,
 	}
 	if !verify {
 		sweeper.Offline = config.Offline
+		sweeper.Transport = sweepTransport
 		signing.ProverFamily = config.ProverFamily
 		var policy novelty.Policy
 		if config.PolicyPath != "" {

@@ -132,12 +132,16 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 		case "arxiv_rss", "arxiv_api":
 			w.Header().Set("Content-Type", "application/xml")
 		case "openalex_resolve":
-			if r.URL.Path != "/works/https://doi.org/10.48550/arxiv.2602.16465" {
-				t.Error(r.URL.Path)
+			if r.URL.Path != "/works/https://doi.org/10.48550/arxiv.2602.16465" || r.URL.Query().Get("select") != openAlexSelectFields {
+				t.Error(r.URL.Path, r.URL.Query())
+			}
+		case "openalex_works", "openalex_arxiv", "openalex_citations":
+			if r.URL.Query().Get("select") != openAlexSelectFields {
+				t.Error("missing select on", name, r.URL.Query())
 			}
 		case "openalex_last":
-			if r.URL.Query().Get("cursor") != "second==" {
-				t.Error("cursor")
+			if r.URL.Query().Get("cursor") != "second==" || r.URL.Query().Get("select") != openAlexSelectFields {
+				t.Error("cursor/select", r.URL.Query())
 			}
 		case "loogle_mathlib4":
 			if r.URL.Query().Get("q") != "Nat → Nat" {
@@ -158,10 +162,14 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 	t.Cleanup(server.Close)
 	u, _ := url.Parse(server.URL)
 	key := writeTest(t, "credential", "fixture-secret", 0600)
-	return &Sweeper{transport: reroute{u}, GitHubTokenFile: key, AlphaTokenFile: key}
+	chal := writeTest(t, "Challenge.lean", sampleChallenge, 0600)
+	return &Sweeper{Transport: reroute{u}, ChallengePath: chal, GitHubTokenFile: key, AlphaTokenFile: key}
 }
+
+const sampleChallenge = "namespace Challenge\ndef target : Prop := True\nend Challenge\n"
+
 func sample() CandidateManifest {
-	return CandidateManifest{SchemaVersion: "ar.candidate.v2", ProblemID: "private-id", Title: "private-title", Statement: "private-statement", Track: "track0", DomainProfile: "general-math", ExecutionKind: Lean, TargetDecl: "target", ChallengeSHA256: sha([]byte("challenge")), CanonicalParams: map[string]any{}, PublicSearchTerms: []string{"testing topic"}}
+	return CandidateManifest{SchemaVersion: "ar.candidate.v2", ProblemID: "private-id", Title: "private-title", Statement: "private-statement", Track: "track0", DomainProfile: "general-math", ExecutionKind: Lean, TargetDecl: "target", ChallengeSHA256: sha([]byte(sampleChallenge)), CanonicalParams: map[string]any{}, PublicSearchTerms: []string{"testing topic"}}
 }
 func source(t *testing.T, r Report, name string) SourceResult {
 	t.Helper()
@@ -358,9 +366,10 @@ func TestAlphaStateMachine(t *testing.T) {
 		}
 	}
 }
-func signing(t *testing.T) (Policy, SigningConfig) {
+func signing(t *testing.T) (Policy, SigningConfig, ed25519.PrivateKey) {
 	p := Policy{SchemaVersion: 2, Skew: 300, MaxTTLHours: 12, ModelFamilyMap: map[string]string{"model": "openai"}, RedTeamPubs: map[string][]byte{}}
 	c := SigningConfig{Family: "openai", ProverFamily: "google"}
+	var ownerPriv ed25519.PrivateKey
 	for _, role := range []string{"sweep", "owner", "google", "openai", "anthropic"} {
 		pub, key, err := ed25519.GenerateKey(nil)
 		if err != nil {
@@ -372,6 +381,7 @@ func signing(t *testing.T) (Policy, SigningConfig) {
 			c.SweepKey = writeTest(t, role, base64.StdEncoding.EncodeToString(key), 0600)
 		case "owner":
 			p.OwnerPub = pub
+			ownerPriv = key
 		default:
 			p.RedTeamPubs[role] = pub
 			if role == "openai" {
@@ -379,14 +389,30 @@ func signing(t *testing.T) (Policy, SigningConfig) {
 			}
 		}
 	}
-	return p, c
+	return p, c, ownerPriv
 }
+
+func signPrivateBinding(owner ed25519.PrivateKey, m CandidateManifest) (*PrivateChallengeBinding, []byte) {
+	binding := &PrivateChallengeBinding{
+		SchemaVersion:     1,
+		ChallengeSHA256:   m.ChallengeSHA256,
+		TargetDecl:        m.TargetDecl,
+		PublicSearchTerms: append([]string(nil), m.PublicSearchTerms...),
+	}
+	raw, err := Canonical(*binding)
+	if err != nil {
+		panic(err)
+	}
+	return binding, ed25519.Sign(owner, append([]byte(privateBindingDomain), raw...))
+}
+
 func TestSignedSweepForwardingAndRecheck(t *testing.T) {
 	t.Setenv("SECRET_CANARY", "do-not-send")
-	p, c := signing(t)
+	p, c, owner := signing(t)
 	s := mock(t, nil)
 	m := sample()
 	m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
+	c.PrivateBinding, c.PrivateBindingSignature = signPrivateBinding(owner, m)
 	c.Runner = writeTest(t, "runner", `#!/usr/bin/python3
 import os,sys,json
 req=json.load(sys.stdin)
@@ -401,6 +427,17 @@ print(json.dumps(dict(served_model='model',verdict='NO_PRIOR_ART_FOUND',summary=
 	}
 	if err := VerifyClearance(b, p, "google", time.Now()); err != nil {
 		t.Fatal("signed zbMATH 404 coverage", err)
+	}
+	wire, err := Canonical(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded ClearanceBundle
+	if err := Decode(wire, &decoded); err != nil {
+		t.Fatal("round-trip decode failed:", err)
+	}
+	if !strings.Contains(string(wire), `"reported_count":0`) || !strings.Contains(string(wire), `"collected_count":0`) {
+		t.Fatalf("missing explicit zero OpenAlex counts in signed sweep: %s", wire)
 	}
 	if _, err = Recheck(t.Context(), s, b, p, "google"); err != nil {
 		t.Fatal(err)
@@ -422,8 +459,9 @@ func TestOfflineNoOutboundOrRunner(t *testing.T) {
 	s.Offline = true
 	m := sample()
 	m.ExplicitGitHubRepos = []string{"org/repo"}
-	p, c := signing(t)
+	p, c, owner := signing(t)
 	p.RequireAlphaXiv = true
+	c.PrivateBinding, c.PrivateBindingSignature = signPrivateBinding(owner, m)
 	marker := filepath.Join(t.TempDir(), "ran")
 	c.Runner = writeTest(t, "runner", "#!/bin/sh\ntouch "+marker+"\n", 0700)
 	_, rep, err := RunSweep(context.Background(), s, m, p, c)
@@ -432,5 +470,209 @@ func TestOfflineNoOutboundOrRunner(t *testing.T) {
 	}
 	if _, err = os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("runner invoked")
+	}
+}
+
+func TestAllowPrivateChallengeForwarding(t *testing.T) {
+	p, c, owner := signing(t)
+	p.AllowPrivate = true
+	s := mock(t, nil)
+	m := sample()
+	c.Runner = writeTest(t, "runner", `#!/usr/bin/python3
+import sys, json
+req = json.load(sys.stdin)
+assert set(req) == {'public_search_terms', 'evidence', 'statement', 'challenge_lean'}, req.keys()
+assert req['statement'] == 'private-statement'
+assert 'def target : Prop := True' in req['challenge_lean']
+print(json.dumps(dict(served_model='model', verdict='NO_PRIOR_ART_FOUND', summary='checked', killed_by_urls=[])))
+`, 0700)
+	b, rep, err := RunSweep(t.Context(), s, m, p, c)
+	if err != nil || rep.State != NoHits {
+		t.Fatal(rep, err)
+	}
+	if b.PrivateBinding != nil || len(b.PrivateBindingSignature) != 0 {
+		t.Fatal("unexpected private binding when AllowPrivate=true")
+	}
+	wire, err := Canonical(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private_binding") {
+		t.Fatalf("unexpected private_binding member in JSON: %s", wire)
+	}
+	var decoded ClearanceBundle
+	if err := Decode(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyClearance(decoded, p, "google", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Supplying PrivateChallengeBinding when AllowPrivate=true MUST fail closed.
+	cBad := c
+	cBad.PrivateBinding, cBad.PrivateBindingSignature = signPrivateBinding(owner, m)
+	if _, _, err := RunSweep(t.Context(), s, m, p, cBad); err == nil {
+		t.Fatal("RunSweep accepted private binding with AllowPrivate=true")
+	}
+	decoded.PrivateBinding, decoded.PrivateBindingSignature = signPrivateBinding(owner, m)
+	if err := VerifyClearance(decoded, p, "google", time.Now()); err == nil {
+		t.Fatal("VerifyClearance accepted private binding with AllowPrivate=true")
+	}
+}
+
+func TestPrivateChallengeBindingRunSweep(t *testing.T) {
+	p, c, owner := signing(t)
+	p.AllowPrivate = false
+	var calls atomic.Int32
+	s := mock(t, func(string, http.ResponseWriter, *http.Request, string) bool {
+		calls.Add(1)
+		return false
+	})
+	m := sample()
+	c.Runner = writeTest(t, "runner", `#!/usr/bin/python3
+import sys, json
+req = json.load(sys.stdin)
+assert set(req) == {'public_search_terms', 'evidence'}
+print(json.dumps(dict(served_model='model', verdict='NO_PRIOR_ART_FOUND', summary='checked', killed_by_urls=[])))
+`, 0700)
+
+	// Missing binding fails closed before any network call.
+	if _, _, err := RunSweep(t.Context(), s, m, p, c); err == nil || calls.Load() != 0 {
+		t.Fatalf("expected fail-closed on missing binding without network calls: err=%v calls=%d", err, calls.Load())
+	}
+
+	// Tampered target_decl / challenge_sha256 / public_search_terms / wrong key all fail closed.
+	_, wrongKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validB, validSig := signPrivateBinding(owner, m)
+	badCases := []struct {
+		name string
+		mod  func() (*PrivateChallengeBinding, []byte)
+	}{
+		{"wrong_key", func() (*PrivateChallengeBinding, []byte) { return signPrivateBinding(wrongKey, m) }},
+		{"tampered_sig", func() (*PrivateChallengeBinding, []byte) {
+			sig := append([]byte(nil), validSig...)
+			sig[0] ^= 0xff
+			return validB, sig
+		}},
+		{"decl_mismatch", func() (*PrivateChallengeBinding, []byte) {
+			mm := m
+			mm.TargetDecl = "other_decl"
+			return signPrivateBinding(owner, mm)
+		}},
+		{"hash_mismatch", func() (*PrivateChallengeBinding, []byte) {
+			mm := m
+			mm.ChallengeSHA256 = strings.Repeat("a", 64)
+			return signPrivateBinding(owner, mm)
+		}},
+		{"terms_mismatch", func() (*PrivateChallengeBinding, []byte) {
+			mm := m
+			mm.PublicSearchTerms = []string{"different topic"}
+			return signPrivateBinding(owner, mm)
+		}},
+		{"bad_schema_version", func() (*PrivateChallengeBinding, []byte) {
+			b := *validB
+			b.SchemaVersion = 2
+			raw, _ := Canonical(b)
+			return &b, ed25519.Sign(owner, append([]byte(privateBindingDomain), raw...))
+		}},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls.Store(0)
+			cc := c
+			cc.PrivateBinding, cc.PrivateBindingSignature = tc.mod()
+			if _, _, err := RunSweep(t.Context(), s, m, p, cc); err == nil || calls.Load() != 0 {
+				t.Fatalf("%s accepted or leaked network: err=%v calls=%d", tc.name, err, calls.Load())
+			}
+		})
+	}
+
+	// Valid owner-signed binding envelope file succeeds end-to-end.
+	envRaw, err := Canonical(PrivateChallengeBindingEnvelope{Binding: *validB, Signature: validSig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := c
+	cc.PrivateBindingPath = writeTest(t, "private_binding.json", string(envRaw), 0600)
+	b, rep, err := RunSweep(t.Context(), s, m, p, cc)
+	if err != nil || rep.State != NoHits {
+		t.Fatal(rep, err)
+	}
+	if err := VerifyClearance(b, p, "google", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tampering bundle private binding fails VerifyClearance.
+	tampered := b
+	tb := *b.PrivateBinding
+	tb.PublicSearchTerms = []string{"tampered"}
+	tampered.PrivateBinding = &tb
+	if err := VerifyClearance(tampered, p, "google", time.Now()); err == nil {
+		t.Fatal("VerifyClearance accepted tampered private binding")
+	}
+	stripped := b
+	stripped.PrivateBinding = nil
+	stripped.PrivateBindingSignature = nil
+	if err := VerifyClearance(stripped, p, "google", time.Now()); err == nil {
+		t.Fatal("VerifyClearance accepted stripped private binding")
+	}
+}
+
+func TestChallengeLeanLayer1DND(t *testing.T) {
+	blockedCases := []struct {
+		name string
+		lean string
+	}{
+		{"snake_decl", "namespace Challenge\ndef riemann_hypothesis : Prop := True\nend Challenge\n"},
+		{"camel_decl", "namespace Challenge\ndef ChvatalConjecture : Prop := True\nend Challenge\n"},
+		{"wowii_402", "namespace Challenge\ndef wowii_conj_402 : Prop := True\nend Challenge\n"},
+		{"import_ident", "import FormalConjectures.Sendov\nnamespace Challenge\ndef innocent_target : Prop := True\nend Challenge\n"},
+		{"comment_dnd", "/-- Proves Polynomial Hirsch conjecture -/\ndef innocent_target : Prop := True\n"},
+		{"graveyard_decl", "namespace Challenge\ndef hyp_o8_1d_sion_zero_gap : Prop := True\nend Challenge\n"},
+	}
+	for _, tc := range blockedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			s := mock(t, func(string, http.ResponseWriter, *http.Request, string) bool {
+				calls.Add(1)
+				return false
+			})
+			chalPath := writeTest(t, "Challenge.lean", tc.lean, 0600)
+			s.ChallengePath = chalPath
+			m := sample()
+			m.ChallengeSHA256 = sha([]byte(tc.lean))
+			m.TargetDecl = "innocent_target"
+			rep := s.Sweep(t.Context(), m, Policy{})
+			if rep.Local.Verdict != Duplicate || rep.State != "DUPLICATE" || calls.Load() != 0 {
+				t.Fatalf("%s: expected DUPLICATE with 0 network calls, got local=%+v state=%s calls=%d", tc.name, rep.Local, rep.State, calls.Load())
+			}
+		})
+	}
+
+	// Missing ChallengePath for ExecutionKind==Lean must fail closed with 0 outbound calls.
+	var calls atomic.Int32
+	s := mock(t, func(string, http.ResponseWriter, *http.Request, string) bool {
+		calls.Add(1)
+		return false
+	})
+	s.ChallengePath = ""
+	rep := s.Sweep(t.Context(), sample(), Policy{})
+	if rep.Local.Verdict != Manual || rep.State != Incomplete || calls.Load() != 0 {
+		t.Fatalf("missing Challenge.lean did not fail closed: %+v calls=%d", rep, calls.Load())
+	}
+
+	// Real pos_mathlib_dag Challenge.lean (with multiple <= operators) must PASS Layer 1 DND.
+	posBytes, err := os.ReadFile("../../verification/v6_controls/pos_mathlib_dag/Challenge.lean")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := sample()
+	m.ChallengeSHA256 = sha(posBytes)
+	m.TargetDecl = "v6_pos_target"
+	v, err := Layer1Challenge(m, "", posBytes)
+	if err != nil || v.Verdict != Pass {
+		t.Fatalf("pos_mathlib_dag Challenge.lean falsely rejected: %+v err=%v", v, err)
 	}
 }

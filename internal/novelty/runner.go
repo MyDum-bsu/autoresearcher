@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -69,6 +70,34 @@ func RunCommand(ctx context.Context, dir, bin string, args []string, input []byt
 type SigningConfig struct {
 	SweepKey, RedTeamKey, Family, Runner, ProverFamily string
 	TTLHours                                           int
+	PrivateBindingPath                                 string
+	PrivateBinding                                     *PrivateChallengeBinding
+	PrivateBindingSignature                            []byte
+}
+
+func resolvePrivateBinding(c SigningConfig) (*PrivateChallengeBinding, []byte, error) {
+	if c.PrivateBindingPath != "" {
+		if c.PrivateBinding != nil || len(c.PrivateBindingSignature) != 0 {
+			return nil, nil, errors.New("ambiguous private challenge binding input")
+		}
+		raw, err := readFile(c.PrivateBindingPath, 1<<20, false, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		var env PrivateChallengeBindingEnvelope
+		if err := Decode(raw, &env); err != nil {
+			return nil, nil, errors.New("invalid private challenge binding envelope")
+		}
+		b := env.Binding
+		b.PublicSearchTerms = slices.Clone(b.PublicSearchTerms)
+		return &b, bytes.Clone(env.Signature), nil
+	}
+	if c.PrivateBinding == nil {
+		return nil, bytes.Clone(c.PrivateBindingSignature), nil
+	}
+	b := *c.PrivateBinding
+	b.PublicSearchTerms = slices.Clone(b.PublicSearchTerms)
+	return &b, bytes.Clone(c.PrivateBindingSignature), nil
 }
 
 func signingKey(path string, pub []byte) (ed25519.PrivateKey, error) {
@@ -92,10 +121,30 @@ func signingKey(path string, pub []byte) (ed25519.PrivateKey, error) {
 func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c SigningConfig) (ClearanceBundle, Report, error) {
 	var b ClearanceBundle
 	if err := p.validate(); err != nil {
-		return b, Report{}, err
+		return b, Report{State: Incomplete, Reason: err.Error()}, err
 	}
 	if err := m.Validate(); err != nil {
-		return b, Report{}, err
+		return b, Report{State: Incomplete, Reason: err.Error()}, err
+	}
+	binding, bindingSig, err := resolvePrivateBinding(c)
+	if err != nil {
+		return b, Report{State: Incomplete, Reason: err.Error()}, err
+	}
+	if err := verifyPrivateBinding(binding, bindingSig, m, p); err != nil {
+		return b, Report{State: Incomplete, Reason: err.Error()}, err
+	}
+	var challengeBytes []byte
+	if m.ExecutionKind == Lean {
+		if s.ChallengePath == "" {
+			err := errors.New("missing Challenge.lean")
+			return b, Report{State: Incomplete, Reason: err.Error()}, err
+		}
+		snap, serr := ResolveTargetSnapshot(s.ChallengePath, Lean)
+		if serr != nil || snap.Digest() != m.ChallengeSHA256 {
+			err := errors.New("invalid or mismatched Challenge.lean")
+			return b, Report{State: Incomplete, Reason: err.Error()}, err
+		}
+		challengeBytes = bytes.Clone(snap.data)
 	}
 	rep := s.Sweep(ctx, m, p)
 	if !complete(rep.State) || s.Offline {
@@ -114,6 +163,8 @@ func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c 
 	}
 	sources := rep.Sources[:len(RequiredSources(m, p))]
 	b.Manifest = m
+	b.PrivateBinding = binding
+	b.PrivateBindingSignature = bindingSig
 	b.Sweep = SweepReceipt{2, m.Digest(), p.Digest(), time.Now().UTC().Format(time.RFC3339), ttl, rep.Local.Verdict, rep.State, sources, digest("", sources)}
 	raw, err := Canonical(b.Sweep)
 	if err != nil {
@@ -141,6 +192,9 @@ func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c 
 	request := map[string]any{"public_search_terms": searchTerms(m), "evidence": evidence}
 	if p.AllowPrivate {
 		request["statement"] = m.Statement
+		if m.ExecutionKind == Lean {
+			request["challenge_lean"] = string(challengeBytes)
+		}
 	}
 	input, err := Canonical(request)
 	if err != nil {

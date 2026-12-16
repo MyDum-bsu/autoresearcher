@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -161,7 +160,7 @@ func RequireClearance(ctx context.Context, r Request) (Authorized, error) {
 		return zero, err
 	}
 	if c.ReplayArchive {
-		if !r.VerifyOnly || r.Kind != Lean || c.ClearancePath != "" || !archiveMember(c.ArchiveManifest, p, snap.hash) {
+		if !r.VerifyOnly || r.Kind != Lean || c.ClearancePath != "" || !archiveMember(c.ArchiveManifest, p, snap.hash, r.TargetDecl) {
 			return zero, errors.New("unauthenticated or inapplicable archive replay")
 		}
 		return Authorized{snap, true}, nil
@@ -189,38 +188,58 @@ func RequireClearance(ctx context.Context, r Request) (Authorized, error) {
 	if digest("", r.Params) != digest("", m.CanonicalParams) || r.Kind == Lean && (m.ChallengeSHA256 != snap.hash || m.TargetDecl != r.TargetDecl) || r.Kind == Evolution && (m.EvaluatorSHA256 != snap.hash || m.EvaluatorID != r.EvaluatorID) {
 		return zero, errors.New("target SHA, declaration, evaluator or parameters mismatch")
 	}
+	if r.Kind == Lean {
+		if v, err := Layer1Challenge(m, "", snap.data); err != nil || v.Verdict != Pass {
+			return zero, errors.New("challenge blocked by Layer 1 DND")
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return zero, err
 	}
 	return Authorized{snap, false}, nil
 }
 
+type ArchiveEntry struct {
+	ChallengeSHA256 string `json:"challenge_sha256"`
+	TargetDecl      string `json:"target_decl"`
+}
 type ArchiveManifest struct {
-	SchemaVersion int      `json:"schema_version"`
-	Hashes        []string `json:"challenge_sha256s"`
+	SchemaVersion int            `json:"schema_version"`
+	Entries       []ArchiveEntry `json:"entries"`
 }
 type ArchiveEnvelope struct {
 	Manifest  ArchiveManifest `json:"manifest"`
 	Signature []byte          `json:"signature"`
 }
 
-func archiveMember(path string, p Policy, hash string) bool {
+func archiveMember(path string, p Policy, hash, targetDecl string) bool {
+	wantHash := strings.ToLower(hash)
+	if !hashPattern.MatchString(wantHash) || !declPattern.MatchString(targetDecl) {
+		return false
+	}
 	raw, err := readFile(path, 8<<20, false, false)
 	if err != nil {
 		return false
 	}
 	var a ArchiveEnvelope
-	if sha(raw) == p.ArchiveManifestSHA256 && external(path) {
+	if p.ArchiveManifestSHA256 != "" && sha(raw) == p.ArchiveManifestSHA256 && external(path) {
 		if Decode(raw, &a.Manifest) != nil {
 			return false
 		}
 	} else if Decode(raw, &a) != nil || !authentic(p.OwnerPub, archiveDomain, a.Manifest, a.Signature) {
 		return false
 	}
-	for _, h := range a.Manifest.Hashes {
-		if !hashPattern.MatchString(h) {
+	if a.Manifest.SchemaVersion != 3 || len(a.Manifest.Entries) == 0 {
+		return false
+	}
+	matched := false
+	for _, e := range a.Manifest.Entries {
+		if !hashPattern.MatchString(e.ChallengeSHA256) || !declPattern.MatchString(e.TargetDecl) {
 			return false
 		}
+		if e.ChallengeSHA256 == wantHash && e.TargetDecl == targetDecl {
+			matched = true
+		}
 	}
-	return a.Manifest.SchemaVersion == 2 && slices.Contains(a.Manifest.Hashes, strings.ToLower(hash))
+	return matched
 }

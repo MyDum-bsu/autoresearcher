@@ -2,7 +2,6 @@
 package novelty
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -40,14 +39,6 @@ type NoveltyVerdict struct {
 	Query    []string `json:"query,omitempty"`
 	Evidence []string `json:"evidence,omitempty"`
 }
-
-type Paper struct{ ID, Title, Abstract string }
-type Literature interface {
-	Search(context.Context, []string) ([]Paper, error)
-}
-type SearchFunc func(context.Context, []string) ([]Paper, error)
-
-func (f SearchFunc) Search(ctx context.Context, q []string) ([]Paper, error) { return f(ctx, q) }
 
 var fold = strings.NewReplacer("ő", "o", "ö", "o", "á", "a", "é", "e", "τ", "tau", "₅", "5", "₆", "6", "₇", "7", "≤", "<=", "≥", ">=")
 var tau = regexp.MustCompile(`\btau[\s_-]*([567])\b`)
@@ -356,46 +347,4 @@ func local(reg *tracks.DNDRegistry, c Candidate) (NoveltyVerdict, error) {
 		return NoveltyVerdict{Verdict: Duplicate, EntryID: m.EntryID, Reason: m.MatchedBy}, nil
 	}
 	return pending, nil
-}
-
-// Check never upgrades an unavailable or ambiguous search to a pass.
-func Check(ctx context.Context, reg *tracks.DNDRegistry, c Candidate, lit Literature) (NoveltyVerdict, error) {
-	v, err := local(reg, c)
-	if err != nil || v.Verdict != "" {
-		return v, err
-	}
-	q := c.Keywords
-	title := words(c.Title)
-	if title == "" {
-		title = words(c.ProblemID)
-	}
-	if len(q) == 0 {
-		q = []string{title}
-	}
-	v = NoveltyVerdict{Verdict: Manual, Reason: "literature unavailable", Query: q}
-	if lit == nil {
-		return v, nil
-	}
-	hits, err := lit.Search(ctx, q)
-	if err != nil {
-		v.Reason = err.Error()
-		return v, nil
-	}
-	if ctx.Err() != nil {
-		return v, nil
-	}
-	if len(hits) == 0 {
-		v.Verdict = Pass
-		v.Reason = "registry clear and no matching preprints"
-		return v, nil
-	}
-	v.Reason = "review related preprints"
-	for _, p := range hits {
-		v.Evidence = append(v.Evidence, p.ID)
-		if words(p.Title) == title || len(title) >= 18 && strings.Contains(" "+words(p.Abstract)+" ", " "+title+" ") {
-			v.Verdict = Duplicate
-			v.Reason = "matching title or claim in abstract"
-		}
-	}
-	return v, nil
 }
