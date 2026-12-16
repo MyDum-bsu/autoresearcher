@@ -1,135 +1,123 @@
-// Package telemetry adds a candidate ledger alongside the v6 lemma_events table.
+// Package telemetry stores candidate decisions, runs and lemma events in one SQLite ledger.
 package telemetry
 
-/*
-#cgo LDFLAGS: -lsqlite3
-#include <sqlite3.h>
-#include <stdlib.h>
-*/
-import "C"
-
 import (
-	"context"
+	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
-	"unsafe"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"autoresearcher/internal/novelty"
-	"autoresearcher/internal/v6/tracks"
 	"autoresearcher/internal/v6/verifier"
 )
 
 const DefaultDB = "state/telemetry.db"
 
-// The JSON contains the complete verdict, including query and evidence IDs.
-// Generated columns make the same data available to external SQLite readers.
-const schema = `CREATE TABLE IF NOT EXISTS candidate_events (
- id INTEGER PRIMARY KEY,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- payload TEXT NOT NULL CHECK(json_valid(payload)),
- track TEXT AS (payload->>'track') NOT NULL,
- candidate_id TEXT AS (payload->>'candidate_id') NOT NULL,
- gate_id INTEGER AS (payload->>'gate_id') REFERENCES candidate_events(id),
- verdict TEXT AS (payload->>'$.verdict.verdict'),
- outcome TEXT AS (payload->>'outcome'),
- wall_ms REAL AS (payload->>'wall_ms'),
- tokens_in INTEGER AS (payload->>'tokens_in'),
- tokens_out INTEGER AS (payload->>'tokens_out'),
- cost_usd REAL AS (payload->>'cost_usd'),
- lean_attempts INTEGER AS (payload->>'lean_attempts'),
- sorry_before INTEGER AS (payload->>'sorry_before'),
- sorry_after INTEGER AS (payload->>'sorry_after')
-)`
+//go:embed schema.sql
+var schema string
 
 type Store struct {
-	mu sync.Mutex
-	db *C.sqlite3
+	DBPath string
+	db     *sql.DB
 }
 
 func Open(path string) (*Store, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" || strings.ContainsRune(path, 0) || strings.HasPrefix(trimmed, ":") || strings.HasPrefix(strings.ToLower(trimmed), "file:") {
-		return nil, errors.New("invalid or non-persistent telemetry path")
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	abs, err := databasePath(path)
+	if err != nil {
 		return nil, err
 	}
-	name := C.CString(path)
-	defer C.free(unsafe.Pointer(name))
-	s := &Store{}
-	if C.sqlite3_open_v2(name, &s.db, C.SQLITE_OPEN_READWRITE|C.SQLITE_OPEN_CREATE, nil) != C.SQLITE_OK {
-		err := s.err()
-		s.Close()
+	// Encode the filename separately so it cannot change driver options.
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(abs),
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
 		return nil, err
 	}
-	mainName := C.CString("main")
-	defer C.free(unsafe.Pointer(mainName))
-	if C.GoString(C.sqlite3_db_filename(s.db, mainName)) == "" {
-		s.Close()
-		return nil, errors.New("telemetry database must be backed by a file")
+	db.SetMaxOpenConns(1)
+	if err := initialize(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open telemetry: %w", err)
 	}
-	C.sqlite3_busy_timeout(s.db, 5000)
-	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", schema} {
-		if err := s.query(q, "", nil); err != nil {
-			s.Close()
-			return nil, err
-		}
-	}
-	return s, nil
+	return &Store{DBPath: abs, db: db}, nil
 }
-func (s *Store) Close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.db != nil {
-		C.sqlite3_close(s.db)
-		s.db = nil
-	}
-}
-func (s *Store) err() error { return fmt.Errorf("telemetry: %s", C.GoString(C.sqlite3_errmsg(s.db))) }
 
-// Caller owns the connection lock. Only constant SQL is prepared.
-func (s *Store) query(sql, arg string, read func(string) error) error {
-	if s.db == nil {
-		return errors.New("telemetry closed")
+func databasePath(path string) (string, error) {
+	name := strings.TrimSpace(path)
+	first, _, _ := strings.Cut(name, "/")
+	if name == "" || strings.ContainsAny(path, "\x00?") || strings.Contains(first, ":") ||
+		strings.HasSuffix(path, "/") {
+		return "", errors.New("invalid or non-persistent telemetry path")
 	}
-	q := C.CString(sql)
-	defer C.free(unsafe.Pointer(q))
-	var stmt *C.sqlite3_stmt
-	if C.sqlite3_prepare_v2(s.db, q, -1, &stmt, nil) != C.SQLITE_OK {
-		return s.err()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
 	}
-	// Bound memory must outlive the statement when using SQLITE_STATIC.
-	var value *C.char
-	if arg != "" {
-		value = C.CString(arg)
-		defer C.free(unsafe.Pointer(value))
+	if info, err := os.Stat(abs); err == nil && !info.Mode().IsRegular() {
+		return "", errors.New("telemetry database must be a regular file")
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
 	}
-	defer C.sqlite3_finalize(stmt)
-	if value != nil && C.sqlite3_bind_text(stmt, 1, value, -1, nil) != C.SQLITE_OK {
-		return s.err()
-	}
+	return abs, os.MkdirAll(filepath.Dir(abs), 0700)
+}
+
+// Switching a new file to WAL can fail immediately with SQLITE_BUSY when
+// simultaneous openers upgrade their locks, even with busy_timeout set.
+func enableWAL(db *sql.DB) error {
+	deadline := time.Now().Add(5 * time.Second)
 	for {
-		switch C.sqlite3_step(stmt) {
-		case C.SQLITE_DONE:
-			return nil
-		case C.SQLITE_ROW:
-			if read != nil {
-				raw := C.GoString((*C.char)(unsafe.Pointer(C.sqlite3_column_text(stmt, 0))))
-				if err := read(raw); err != nil {
-					return err
-				}
-			}
-		default:
-			return s.err()
+		var mode string
+		err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode)
+		if err == nil && mode != "wal" {
+			return fmt.Errorf("expected WAL journal, got %q", mode)
 		}
+		var busy *sqlite.Error
+		if !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func initialize(db *sql.DB) error {
+	if err := enableWAL(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	const hasSource = `SELECT EXISTS(SELECT 1 FROM pragma_table_info('lemma_events') WHERE name='source')`
+	var present bool
+	if err := db.QueryRow(hasSource).Scan(&present); err != nil || present {
+		return err
+	}
+	// Recheck under BEGIN IMMEDIATE in case another Go or Python process
+	// migrated the database between the initial check and the write lock.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRow(hasSource).Scan(&present); err != nil {
+		return err
+	}
+	if !present {
+		if _, err := tx.Exec(`ALTER TABLE lemma_events ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy_unattested'`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Close() error { return s.db.Close() }
 
 type Usage struct {
 	WallMS       float64 `json:"wall_ms"`
@@ -143,7 +131,6 @@ type Usage struct {
 type event struct {
 	Track        string                  `json:"track"`
 	ID           string                  `json:"candidate_id"`
-	Candidate    *novelty.Candidate      `json:"candidate,omitempty"`
 	Verdict      *novelty.NoveltyVerdict `json:"verdict,omitempty"`
 	GateID       int64                   `json:"gate_id,omitempty"`
 	Outcome      string                  `json:"outcome,omitempty"`
@@ -160,21 +147,18 @@ func (s *Store) append(e event) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sql := `INSERT INTO candidate_events(payload) VALUES (?1)`
+	query := `INSERT INTO candidate_events(payload) VALUES (?1)`
 	if e.GateID != 0 {
-		sql = `INSERT INTO candidate_events(payload) SELECT ?1 FROM candidate_events
+		query = `INSERT INTO candidate_events(payload) SELECT ?1 FROM candidate_events
  WHERE id=(?1->>'gate_id') AND track=(?1->>'track') AND candidate_id=(?1->>'candidate_id')
  AND verdict='PASS_NOVEL'`
 	}
-	if err := s.query(sql, string(data), nil); err != nil {
-		return 0, err
-	}
-	if C.sqlite3_changes(s.db) != 1 {
+	var id int64
+	err = s.db.QueryRow(query+" RETURNING id", string(data)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errors.New("no matching passing gate")
 	}
-	return int64(C.sqlite3_last_insert_rowid(s.db)), nil
+	return id, err
 }
 
 type Gate struct {
@@ -182,20 +166,6 @@ type Gate struct {
 	Track       string `json:"track"`
 	CandidateID string `json:"candidate_id"`
 	novelty.NoveltyVerdict
-}
-
-// Screen returns a usable gate only after the decision has been committed.
-func (s *Store) Screen(ctx context.Context, reg *tracks.DNDRegistry, track string, c novelty.Candidate, lit novelty.Literature) (Gate, error) {
-	start := time.Now()
-	v, err := novelty.Check(ctx, reg, c, lit)
-	if err != nil {
-		return Gate{}, err
-	}
-	id, err := s.append(event{Track: track, ID: c.ProblemID, Candidate: &c, Verdict: &v, Usage: Usage{WallMS: float64(time.Since(start)) / float64(time.Millisecond)}})
-	if err != nil {
-		return Gate{}, err
-	}
-	return Gate{id, track, c.ProblemID, v}, nil
 }
 
 // RecordGate only records the decision; it is never an execution capability.

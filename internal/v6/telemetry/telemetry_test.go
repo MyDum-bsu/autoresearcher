@@ -10,6 +10,8 @@ import (
 )
 
 func TestStoreLogAndReportConcurrent(t *testing.T) {
+	t.Setenv("AR_V6_PYTHON", filepath.Join(t.TempDir(), "unavailable"))
+	t.Setenv("PATH", "")
 	tmp := t.TempDir()
 	dbPath := filepath.Join(tmp, "telemetry.db")
 	st, err := Open(dbPath)
@@ -17,6 +19,7 @@ func TestStoreLogAndReportConcurrent(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 
+	defer st.Close()
 	ctx := context.Background()
 	events := []Event{
 		{
@@ -58,6 +61,9 @@ func TestStoreLogAndReportConcurrent(t *testing.T) {
 	if rep.TotalEvents != 3 {
 		t.Fatalf("expected 3 events, got %d", rep.TotalEvents)
 	}
+	if rep.ProvedLemmas != 0 || rep.ProvedUnits != 0 || rep.ComparatorPassed != 0 || rep.PassRate != 0 {
+		t.Fatalf("untagged repair or compression counted as proof: %+v", rep)
+	}
 	if rep.TotalRuns != 2 {
 		t.Fatalf("expected 2 runs, got %d", rep.TotalRuns)
 	}
@@ -93,7 +99,7 @@ func TestConcurrentSeparateStoresSameRunID(t *testing.T) {
 	dbPath := filepath.Join(tmp, "race_runs.db")
 	ctx := context.Background()
 
-	// Spawn 6 independent Store instances (distinct mutexes & OS subprocesses) writing the SAME new run_id.
+	// Spawn 6 independent Store instances (independent SQLite connections) writing the SAME new run_id.
 	const workers = 6
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
@@ -106,6 +112,7 @@ func TestConcurrentSeparateStoresSameRunID(t *testing.T) {
 				errs <- err
 				return
 			}
+			defer st.Close()
 			_, err = st.LogEvent(ctx, Event{
 				RunID:          "shared-race-run",
 				Track:          "track2",
@@ -131,6 +138,7 @@ func TestConcurrentSeparateStoresSameRunID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	defer st.Close()
 	rep, err := st.Report(ctx)
 	if err != nil {
 		t.Fatalf("Report: %v", err)

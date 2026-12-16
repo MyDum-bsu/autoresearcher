@@ -9,14 +9,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-
 	"strings"
 	"time"
 
 	"autoresearcher/internal/novelty"
-	roi "autoresearcher/internal/telemetry"
+	"autoresearcher/internal/telemetry"
 	"autoresearcher/internal/v6/tactics"
-	"autoresearcher/internal/v6/telemetry"
 	"autoresearcher/internal/v6/tracks"
 )
 
@@ -115,21 +113,8 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		return openProblems[i].ID < openProblems[j].ID
 	})
 
-	var ledger *roi.Store
-	if !opts.DryRun {
-		if opts.TelemetryDB == "" {
-			opts.TelemetryDB = roi.DefaultDB
-		}
-		opts.TelemetryDB, err = filepath.Abs(opts.TelemetryDB)
-		if err != nil {
-			return Summary{}, err
-		}
-		ledger, err = roi.Open(opts.TelemetryDB)
-		if err != nil {
-			return Summary{}, err
-		}
-		defer ledger.Close()
-
+	if !opts.DryRun && opts.TelemetryDB == "" {
+		opts.TelemetryDB = telemetry.DefaultDB
 	}
 	var store *telemetry.Store
 	if opts.TelemetryDB != "" {
@@ -137,6 +122,9 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		if err != nil {
 			return Summary{}, err
 		}
+		defer store.Close()
+		// Python runners execute from the repository root, not the caller's cwd.
+		opts.TelemetryDB = store.DBPath
 	}
 
 	repoRoot, pyBin, err := tactics.FindRepoRootAndPython()
@@ -214,6 +202,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 					ProblemID:      prob.ID,
 					Wave:           wave,
 					Stage:          "loop_dry_run",
+					Source:         "loop",
 					LemmaName:      prob.ID,
 					PassAtK:        0.0,
 					ReplLatencyMS:  float64(wr.ElapsedMS),
@@ -235,10 +224,10 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		}
 		authorized, err := novelty.RequireClearance(ctx, req)
 		if err != nil {
-			_, logErr := ledger.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: "blocked clearance"}, opts.Clearance.Offline)
+			_, logErr := store.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: "blocked clearance"}, opts.Clearance.Offline)
 			return sum, errors.Join(err, logErr)
 		}
-		gate, err := ledger.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
+		gate, err := store.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
 		if err != nil {
 			return sum, err
 		}
@@ -317,7 +306,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			wr.ApolloOutputFile = repairedLean
 			// Account for orchestration in addition to the latency already
 			// recorded in lemma_events, without counting that latency twice.
-			if err := ledger.RecordSearch(gate, overhead(computeStart, repairRes.ReplLatencyMS), status == "lean_proof_search_executed"); err != nil {
+			if err := store.RecordSearch(gate, overhead(computeStart, repairRes.ReplLatencyMS), status == "lean_proof_search_executed"); err != nil {
 				return sum, err
 			}
 			wr.ElapsedMS = time.Since(t0).Milliseconds()
@@ -379,7 +368,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		wr.BestFitness = parsed.BestFitness
 		wr.Certified = parsed.BestCertified
 		wr.PrunedBranches = parsed.PrunedBranches
-		if err := ledger.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.Certified); err != nil {
+		if err := store.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.Certified); err != nil {
 			return sum, err
 		}
 		wr.ElapsedMS = time.Since(t0).Milliseconds()
@@ -390,8 +379,8 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 	return sum, nil
 }
 
-func overhead(start time.Time, loggedMS float64) roi.Usage {
-	return roi.Usage{WallMS: max(0, float64(time.Since(start))/float64(time.Millisecond)-loggedMS)}
+func overhead(start time.Time, loggedMS float64) telemetry.Usage {
+	return telemetry.Usage{WallMS: max(0, float64(time.Since(start))/float64(time.Millisecond)-loggedMS)}
 }
 
 func problemDim(prob tracks.Problem) int {

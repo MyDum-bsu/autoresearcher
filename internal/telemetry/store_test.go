@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"context"
 	"encoding/json"
 	"encoding/xml"
 	"path/filepath"
@@ -10,20 +9,19 @@ import (
 	"testing"
 
 	"autoresearcher/internal/novelty"
-	legacy "autoresearcher/internal/v6/telemetry"
-	"autoresearcher/internal/v6/tracks"
 	"autoresearcher/internal/v6/verifier"
 )
 
 func TestLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "telemetry.db")
-	original, err := legacy.Open(path)
+	original, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer original.Close()
 	track := "demo"
 	id := "Toy <script> | sample"
-	_, err = original.LogEvent(t.Context(), legacy.Event{RunID: "demo", Track: track, ProblemID: id, Stage: "verify", TokensIn: 23, TokensOut: 12, CostUSD: 0.5, ReplLatencyMS: 10, ComparatorPass: true})
+	_, err = original.LogEvent(t.Context(), Event{RunID: "demo", Track: track, ProblemID: id, Stage: "verify", TokensIn: 23, TokensOut: 12, CostUSD: 0.5, ReplLatencyMS: 10, ComparatorPass: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,22 +30,18 @@ func TestLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	reg, err := tracks.LoadDNDRegistry("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	clear := novelty.SearchFunc(func(context.Context, []string) ([]novelty.Paper, error) { return nil, nil })
-	screen := func(track, id string, lit novelty.Literature) Gate {
-		g, err := s.Screen(t.Context(), reg, track, novelty.Candidate{ProblemID: id}, lit)
+	record := func(track, id string, verdict novelty.Status) Gate {
+		t.Helper()
+		g, err := s.RecordGate(track, id, novelty.NoveltyVerdict{Verdict: verdict}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return g
 	}
-	blocked := screen("other", "tau_7 <= 500", nil)
-	screen(track, "Riemann Hypothesis", nil)
-	screen(track, id, nil)
-	g := screen(track, id, clear)
+	blocked := record("other", "tau_7 <= 500", novelty.Weaker)
+	record(track, "Riemann Hypothesis", novelty.Duplicate)
+	record(track, id, novelty.Manual)
+	g := record(track, id, novelty.Pass)
 	if g.Verdict != novelty.Pass {
 		t.Fatal(g)
 	}
@@ -91,7 +85,7 @@ func TestLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, err := original.Report(t.Context())
-	if err != nil || old.TotalEvents != 1 {
+	if err != nil || old.TotalEvents != 1 || old.ProvedLemmas != 0 {
 		t.Fatal("legacy events changed", err)
 	}
 }
@@ -102,11 +96,10 @@ func TestConcurrentEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	reg, _ := tracks.LoadDNDRegistry("")
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			if _, err := s.Screen(t.Context(), reg, "track", novelty.Candidate{ProblemID: "RH"}, nil); err != nil {
+			if _, err := s.RecordGate("track", "RH", novelty.NoveltyVerdict{Verdict: novelty.Duplicate}, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -116,7 +109,11 @@ func TestConcurrentEvents(t *testing.T) {
 	if err != nil || r.Total.Duplicate != 6 {
 		t.Fatal(r, err)
 	}
-	for _, bad := range []string{"", "   ", ":memory:", "file:memdb1?mode=memory"} {
+}
+
+func TestInvalidPaths(t *testing.T) {
+	for _, bad := range []string{"", "   ", ":memory:", " :memory: ", "file:memdb1?mode=memory",
+		"FiLe:/tmp/uri.db", "sqlite://db", "input\x00name", "db?mode=memory", t.TempDir()} {
 		if s2, err := Open(bad); err == nil {
 			s2.Close()
 			t.Fatalf("expected non-persistent path %q to be rejected", bad)

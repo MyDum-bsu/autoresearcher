@@ -1,7 +1,7 @@
 """First-class SQLite + append-only JSONL telemetry storage for Autoresearcher v6.
 
-Uses Python's built-in sqlite3 module in WAL mode so both Python pipelines and the
-zero-dependency Go `ar-v6` binary share one exact schema without cgo or network deps.
+Python's sqlite3 driver and the pure-Go telemetry store share one WAL database
+and the same table definitions.
 
 Atomicity guarantee (P1-10):
   `log_event` performs `INSERT OR IGNORE INTO runs`, `INSERT INTO lemma_events`, and
@@ -13,56 +13,16 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import pathlib
 import sqlite3
 import statistics
+import time
 from typing import Any
 
-SCHEMA_SQL = """
-PRAGMA journal_mode=WAL;
-PRAGMA busy_timeout=5000;
-
-CREATE TABLE IF NOT EXISTS runs (
-    run_id TEXT PRIMARY KEY,
-    track TEXT NOT NULL DEFAULT '',
-    problem_id TEXT NOT NULL DEFAULT '',
-    started_at TEXT NOT NULL,
-    finished_at TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'running',
-    waves_completed INTEGER NOT NULL DEFAULT 0,
-    total_cost_usd REAL NOT NULL DEFAULT 0.0,
-    best_score REAL NOT NULL DEFAULT 0.0
-);
-
-CREATE TABLE IF NOT EXISTS lemma_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id TEXT NOT NULL,
-    track TEXT NOT NULL DEFAULT '',
-    problem_id TEXT NOT NULL DEFAULT '',
-    wave INTEGER NOT NULL DEFAULT 0,
-    stage TEXT NOT NULL DEFAULT '',
-    lemma_name TEXT NOT NULL DEFAULT '',
-    tokens_in INTEGER NOT NULL DEFAULT 0,
-    tokens_out INTEGER NOT NULL DEFAULT 0,
-    cost_usd REAL NOT NULL DEFAULT 0.0,
-    sorry_before INTEGER NOT NULL DEFAULT 0,
-    sorry_after INTEGER NOT NULL DEFAULT 0,
-    sorry_velocity REAL NOT NULL DEFAULT 0.0,
-    pass_at_k REAL NOT NULL DEFAULT 0.0,
-    tactic_cascade_hits INTEGER NOT NULL DEFAULT 0,
-    tactic_cascade_attempts INTEGER NOT NULL DEFAULT 0,
-    tactic_cascade_hit_rate REAL NOT NULL DEFAULT 0.0,
-    repl_latency_ms REAL NOT NULL DEFAULT 0.0,
-    repair_rounds INTEGER NOT NULL DEFAULT 0,
-    pruned_branches INTEGER NOT NULL DEFAULT 0,
-    comparator_pass INTEGER NOT NULL DEFAULT 0,
-    loc_before INTEGER NOT NULL DEFAULT 0,
-    loc_after INTEGER NOT NULL DEFAULT 0,
-    compression_ratio REAL NOT NULL DEFAULT 0.0,
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
-);
-"""
+SCHEMA_SQL = (
+    pathlib.Path(__file__).resolve().parents[2] / "internal" / "telemetry" / "schema.sql"
+).read_text(encoding="utf-8")
 
 
 def utc_now() -> str:
@@ -75,17 +35,53 @@ def jsonl_path_for(db_path: pathlib.Path) -> pathlib.Path:
     return pathlib.Path(str(db_path) + ".jsonl")
 
 
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    # Concurrent first opens can get SQLITE_BUSY immediately during the WAL upgrade.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+            continue
+        if mode != "wal":
+            raise sqlite3.OperationalError(f"expected WAL journal, got {mode!r}")
+        return
+
+
+def _migrate_source(conn: sqlite3.Connection) -> None:
+    check = "SELECT 1 FROM pragma_table_info('lemma_events') WHERE name='source'"
+    if conn.execute(check).fetchone():
+        return
+    # Serialize with other openers, including the Go store, and recheck under the lock.
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute(check).fetchone():
+            conn.execute(
+                "ALTER TABLE lemma_events ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy_unattested'"
+            )
+
+
 def connect(db_path: pathlib.Path) -> sqlite3.Connection:
+    name = str(db_path).strip()
+    if not name or "\x00" in name or "?" in name or ":" in name.split("/", 1)[0]:
+        raise ValueError("invalid or non-persistent telemetry path")
+    if db_path.exists() and not db_path.is_file():
+        raise ValueError("telemetry database must be a regular file")
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    # isolation_level=None puts sqlite3 in explicit-transaction mode so BEGIN IMMEDIATE / COMMIT / ROLLBACK
-    # are controlled strictly and deterministically without implicit driver auto-transactions.
-    conn = sqlite3.connect(str(db_path), timeout=15.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(SCHEMA_SQL)
-    conn.execute("PRAGMA busy_timeout=5000")
-    return conn
+    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        _enable_wal(conn)
+        conn.executescript(SCHEMA_SQL)
+        _migrate_source(conn)
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _upsert_run_in_tx(
@@ -183,6 +179,15 @@ def log_event(db_path: pathlib.Path, event: dict[str, Any]) -> dict[str, Any]:
     problem_id = str(event.get("problem_id") or "")
     wave = int(event.get("wave") or 0)
     stage = str(event.get("stage") or "")
+    # Manual callers can supply any stage. Never infer a verifier from "verify".
+    source = str(event.get("source") or "")
+    if not source:
+        if stage in ("manual", "archive_replay"):
+            source = stage
+        elif stage in ("compress", "grh_compress"):
+            source = "compress"
+        else:
+            source = "legacy_unattested"
     lemma_name = str(event.get("lemma_name") or "")
     tokens_in = int(event.get("tokens_in") or 0)
     tokens_out = int(event.get("tokens_out") or 0)
@@ -205,7 +210,7 @@ def log_event(db_path: pathlib.Path, event: dict[str, Any]) -> dict[str, Any]:
     repl_latency_ms = float(event.get("repl_latency_ms") or 0.0)
     repair_rounds = int(event.get("repair_rounds") or 0)
     pruned_branches = int(event.get("pruned_branches") or 0)
-    comparator_pass = 1 if bool(event.get("comparator_pass")) else 0
+    comparator_pass = int(event.get("comparator_pass") == 1)
     loc_before = int(event.get("loc_before") or 0)
     loc_after = int(event.get("loc_after") or 0)
     if "compression_ratio" in event and event["compression_ratio"] is not None:
@@ -245,9 +250,9 @@ def log_event(db_path: pathlib.Path, event: dict[str, Any]) -> dict[str, Any]:
                     tactic_cascade_attempts, tactic_cascade_hit_rate,
                     repl_latency_ms, repair_rounds, pruned_branches,
                     comparator_pass, loc_before, loc_after, compression_ratio,
-                    notes, created_at
+                    notes, created_at, source
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -276,6 +281,7 @@ def log_event(db_path: pathlib.Path, event: dict[str, Any]) -> dict[str, Any]:
                     compression_ratio,
                     notes,
                     now,
+                    source,
                 ),
             )
             event_id = int(cur.lastrowid or 0)
@@ -289,6 +295,7 @@ def log_event(db_path: pathlib.Path, event: dict[str, Any]) -> dict[str, Any]:
 
     record = {
         "id": event_id,
+        "source": source,
         "run_id": run_id,
         "track": track,
         "problem_id": problem_id,
@@ -330,11 +337,11 @@ def _summarize_rows(rows: list[sqlite3.Row]) -> dict[str, Any]:
     latencies = [float(r["repl_latency_ms"]) for r in rows if float(r["repl_latency_ms"]) > 0]
     median_lat = round(statistics.median(latencies), 3) if latencies else 0.0
     comp_ratios = [float(r["compression_ratio"]) for r in rows if float(r["compression_ratio"]) > 0]
-    avg_comp = round(sum(comp_ratios) / len(comp_ratios), 6) if comp_ratios else 1.0
+    avg_comp = round(math.fsum(comp_ratios) / len(comp_ratios), 6) if comp_ratios else 1.0
     sorry_burned = sum(max(0, int(r["sorry_before"]) - int(r["sorry_after"])) for r in rows)
     sorry_vel = round(sorry_burned / total, 4) if total > 0 else 0.0
-    total_cost = round(sum(float(r["cost_usd"]) for r in rows), 6)
-    proved = sum(1 for r in rows if int(r["comparator_pass"]) == 1)
+    total_cost = round(math.fsum(float(r["cost_usd"]) for r in rows), 6)
+    proved = sum(1 for r in rows if r["comparator_pass"] == 1 and r["source"] == "verifier")
     cost_per_proved = round(total_cost / proved, 6) if proved > 0 else total_cost
     pruned = sum(int(r["pruned_branches"]) for r in rows)
     pruning_rate = round(pruned / max(1, total + pruned), 6)
@@ -362,6 +369,7 @@ def _summarize_rows(rows: list[sqlite3.Row]) -> dict[str, Any]:
 def build_report(db_path: pathlib.Path) -> dict[str, Any]:
     conn = connect(db_path)
     try:
+        conn.execute("BEGIN")
         run_count = int(conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0])
         rows = conn.execute("SELECT * FROM lemma_events ORDER BY id ASC").fetchall()
     finally:
@@ -375,28 +383,12 @@ def build_report(db_path: pathlib.Path) -> dict[str, Any]:
 
     per_track = {track: _summarize_rows(trows) for track, trows in sorted(by_track.items())}
     recent_events = [
-        {
-            "id": int(r["id"]),
-            "run_id": r["run_id"],
-            "track": r["track"],
-            "problem_id": r["problem_id"],
-            "wave": int(r["wave"]),
-            "stage": r["stage"],
-            "lemma_name": r["lemma_name"],
-            "sorry_before": int(r["sorry_before"]),
-            "sorry_after": int(r["sorry_after"]),
-            "tactic_cascade_hits": int(r["tactic_cascade_hits"]),
-            "tactic_cascade_attempts": int(r["tactic_cascade_attempts"]),
-            "tactic_cascade_hit_rate": float(r["tactic_cascade_hit_rate"]),
-            "repl_latency_ms": float(r["repl_latency_ms"]),
-            "pruned_branches": int(r["pruned_branches"]),
-            "comparator_pass": bool(int(r["comparator_pass"])),
-            "loc_before": int(r["loc_before"]),
-            "loc_after": int(r["loc_after"]),
-            "compression_ratio": float(r["compression_ratio"]),
-            "created_at": r["created_at"],
-        }
-        for r in rows[-50:]
+        dict(
+            row,
+            comparator_pass=row["comparator_pass"] == 1,
+            source=row["source"] if isinstance(row["source"], str) else "legacy_unattested",
+        )
+        for row in rows[-50:]
     ]
 
     return {

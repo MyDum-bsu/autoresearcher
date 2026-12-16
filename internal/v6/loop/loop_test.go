@@ -1,8 +1,6 @@
 package loop
 
 import (
-	"autoresearcher/internal/novelty/testdata/testkeys"
-	"autoresearcher/internal/v6/tracks"
 	"context"
 	"errors"
 	"os"
@@ -12,8 +10,9 @@ import (
 	"testing"
 
 	"autoresearcher/internal/novelty"
-	roi "autoresearcher/internal/telemetry"
-	"autoresearcher/internal/v6/telemetry"
+	"autoresearcher/internal/novelty/testdata/testkeys"
+	"autoresearcher/internal/telemetry"
+	"autoresearcher/internal/v6/tracks"
 )
 
 func catalogFixture(t *testing.T, count int) (*tracks.Catalog, novelty.Config) {
@@ -143,7 +142,7 @@ func TestIncompleteLiteratureStopsBeforeCompute(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("wave artifacts before pass")
 	}
-	s, err := roi.Open(db)
+	s, err := telemetry.Open(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,12 +183,19 @@ func TestDryRunAllThreeTracksAndStopFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("telemetry.Open: %v", err)
 	}
+	defer st.Close()
 	rep, err := st.Report(ctx)
 	if err != nil {
 		t.Fatalf("telemetry.Report: %v", err)
 	}
-	if rep.TotalEvents != 10 || rep.ProvedLemmas != 0 || rep.ProvedUnits != 0 || rep.ComparatorPassed != 0 {
+	if rep.TotalEvents != 10 || rep.ProvedLemmas != 0 || rep.ProvedUnits != 0 || rep.ComparatorPassed != 0 || rep.PassRate != 0 {
 		t.Fatalf("dry-run falsely logged proved/comparator_passed units: %+v", rep)
+	}
+
+	for _, event := range rep.Events {
+		if event.Source != "loop" || event.ComparatorPass {
+			t.Fatalf("unexpected dry-run source or pass: %+v", event)
+		}
 	}
 
 	stopFile := filepath.Join(tmp, "STOP")
@@ -264,6 +270,7 @@ func TestP17Track3RoutesLeanProofSearchWithoutNumericalProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("telemetry.Open: %v", err)
 	}
+	defer st.Close()
 	rep, err := st.Report(ctx)
 	if err != nil {
 		t.Fatalf("telemetry.Report: %v", err)
@@ -285,5 +292,16 @@ func TestP17Track3RoutesLeanProofSearchWithoutNumericalProbe(t *testing.T) {
 	}
 	if !sawApolloTelemetry {
 		t.Fatalf("missing lean_proof_search APOLLO event in SQLite telemetry: %+v", rep.Events)
+	}
+}
+
+func TestLoopRejectsNonPersistentTelemetry(t *testing.T) {
+	for _, dry := range []bool{true, false} {
+		for _, db := range []string{":memory:", "file:events.db?mode=memory"} {
+			_, err := Run(t.Context(), Options{Track: "track1", TelemetryDB: db, DryRun: dry})
+			if err == nil || !strings.Contains(err.Error(), "telemetry path") {
+				t.Fatalf("dry=%v db=%q: expected invalid telemetry path, got %v", dry, db, err)
+			}
+		}
 	}
 }

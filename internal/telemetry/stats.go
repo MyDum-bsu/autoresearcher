@@ -1,6 +1,8 @@
 package telemetry
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"sort"
 
@@ -83,9 +85,25 @@ const legacySQL = `SELECT json_object('day',substr(created_at,1,10),'track',trac
  'lean_attempts',CASE WHEN stage IN ('verify','archive_replay') THEN 1 ELSE tactic_cascade_attempts END)
  FROM lemma_events WHERE stage!='loop_dry_run' ORDER BY id`
 
+func readLedger(tx *sql.Tx, query string, aggregate func(string) error) error {
+	rows, err := tx.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if err := aggregate(raw); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func (s *Store) Stats() (Report, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	r := Report{Tracks: map[string]*Metrics{}, Candidates: []CandidateRow{}, Trend: []Day{}}
 	days := map[string]*Metrics{}
 	type key struct{ track, id string }
@@ -123,22 +141,16 @@ func (s *Store) Stats() (Report, error) {
 		}
 		return nil
 	}
-	if err := s.query("BEGIN", "", nil); err != nil {
-		return r, err
-	}
-	defer s.query("ROLLBACK", "", nil)
-	var legacy bool
-	err := s.query(`SELECT name FROM sqlite_master WHERE type='table' AND name='lemma_events'`, "", func(string) error { legacy = true; return nil })
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return r, err
 	}
-	if legacy {
-		if err := s.query(legacySQL, "", aggregate); err != nil {
-			return r, err
-		}
+	defer tx.Rollback()
+	if err := readLedger(tx, legacySQL, aggregate); err != nil {
+		return r, err
 	}
-	err = s.query(`SELECT json_set(payload,'$.day',substr(created_at,1,10)) FROM candidate_events ORDER BY id`, "", aggregate)
-	if err != nil {
+	const candidatesSQL = `SELECT json_set(payload,'$.day',substr(created_at,1,10)) FROM candidate_events ORDER BY id`
+	if err := readLedger(tx, candidatesSQL, aggregate); err != nil {
 		return r, err
 	}
 	for k, m := range candidates {
