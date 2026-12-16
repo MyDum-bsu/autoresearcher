@@ -1,5 +1,7 @@
 # Autoresearcher v6.1
 
+> **Archived design note.** These commands describe a historical engine, not the [current release](../README.md).
+
 Build from the repository with Go 1.27, cgo, a C compiler and SQLite 3.38+ with JSON support and development headers. The build uses no third-party Go modules. The verifier also needs the [v6 Lean environment](V6_ENGINE.md).
 
 ```sh

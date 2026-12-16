@@ -1,20 +1,14 @@
-# Autoresearcher: Optimal Guaranteed Control and Adaptive Robust Optimization
+# Autoresearcher 0.1 (pre-1.0)
 
-[![CI: Google Cloud Build](https://img.shields.io/badge/CI-Google_Cloud_Build-4285F4?logo=googlecloud&logoColor=white)](cloudbuild.yaml)
+Autoresearcher studies when a guaranteed control problem can be reformulated as adaptive robust optimization **without changing what the controller observes**. The [development version](VERSION) is `0.1.0.dev0`. Older engine numbers identify historical designs and reproduction tools, not product releases.
 
-This repository studies when a guaranteed control problem can be reformulated as adaptive robust optimization without changing the controller’s information. It pairs **SymPy exact-grid falsification (T1–T7)**, **exact rational LP and Bellman oracles**, the offline **Autoresearcher v5** Go engine, and a **174-entry `#print axioms` Lean 4 inventory (22 imported proof modules, `0 sorry`)**, alongside the **OPR-14** two-stage selection development (`research/opr14/`) and the revised 81-page BSU master's thesis (`thesis/`).
+The [Go CLI](cmd/autoresearcher/) screens claims for prior work, checks numerical tables, exports offline proof explorers and reports research costs from SQLite. A search result is not proof of novelty. The [scientific charter](CHARTER.md) defines the evidence required for a claim; the [operating contract](AGENTS.md) covers dispatch and review. No local run authorizes publication.
 
-## Novelty screening and proof archives
+## Verification cycle
 
-[Autoresearcher v6.1](docs/V61_ENGINE.md) checks candidate claims against exact record thresholds and the arXiv Atom feed before launching a proof search. The Go CLI also exports offline proof explorers and reports research costs from SQLite.
+Before attempting a proof, replay known counterexamples and run the T1–T7 exact grids. Rational LP and Bellman oracles check individual instances. A surviving conjecture still needs a kernel-checked Lean proof and independent review.
 
-## Offline research engine
-
-[Autoresearcher v5](docs/V5_ENGINE.md) freezes one problem, checks priority and attacks the claim before synthesis. The [worked examples](examples/v5/) cover two-stage selection, minimum overlap and Lean 4. The controller preserves refutations and binds independent review to the replayed evidence. A local run has no publication authority.
-
-## v4 verification cycle
-
-![Autoresearcher v4 — Falsify-First Research Loop with a Lean 4 Kernel Boundary](docs/architecture-sketchnote.png)
+![Falsification, Lean 4 kernel checks and independent review in the historical research loop](docs/architecture-sketchnote.png)
 
 <details>
 <summary>Text / Mermaid verification cycle diagram</summary>
@@ -64,11 +58,11 @@ flowchart LR
 
 | If you want to ... | Read ... |
 |---|---|
-| Run the offline v5 research engine | [Autoresearcher v5 guide](docs/V5_ENGINE.md) · [Worked examples](examples/v5/) |
+| Inspect a bounded discovery run | [Discovery worker runbook](docs/AUTONOMOUS_DISCOVERY_RUNBOOK.md) |
+| Reproduce historical offline runs | [Archived engine guide](docs/V5_ENGINE.md) · [Worked examples](examples/v5/) |
 | Inspect OPR-14 two-stage selection bounds | [OPR-14 overview](research/opr14/README.md) · [Sharpness trials](research/opr14/SHARPNESS.md) |
 | Review the revised 81-page BSU master's thesis | [Referee response and replay](thesis/REFEREE_RESPONSE_CHANGELOG.md) · [Thesis PDF](thesis/main.pdf) |
 | Reproduce the 55-target OPR-02 advisor demo | [Presentation (RU)](docs/ADVISOR_DEMO_RU.md) · [English source](docs/ADVISOR_DEMO_EN.md) · [`scripts/advisor_demo.sh`](scripts/advisor_demo.sh) |
-| Run or resume a bounded local research card | [v4 engine and review handoff](docs/V4_ENGINE.md) |
 | Identify the next paper and its open claims | [Publication roadmap](docs/ROADMAP.md) |
 | Compare models, information patterns and notions of exactness | [Unified mathematical foundation](docs/FOUNDATIONS.md) · [bridge correspondence](research/claims/bridge-transfer-v1/correspondence.md) |
 | Inspect the statements checked by Lean | [Declaration inventory](verification/lean/AroProofs/Inventory.lean) |
@@ -136,9 +130,10 @@ These are executable checks on specified instances, not additional Lean declarat
 
 When can an optimal guaranteed control (OGU) problem be written as adaptive robust optimization (ARO) **without changing what the controller observes**? With one measurement, the controller chooses an initial control block, observes the current state, then commits to a second block. The bridge preserves that information pattern; it does not grant access to the disturbance history. An exact reformulation need not admit an optimal affine policy. The [roadmap](docs/ROADMAP.md) uses this distinction to separate proved results from publication targets.
 
-| Area | Role in v3/v4/v5 |
+| Area | Role |
 |---|---|
-| [cmd/ar-v5/](cmd/ar-v5/) and [internal/v5/](internal/v5/) | Offline Go v5 research engine: frozen specifications, deterministic search/Lean adapters, content-addressed journal, and Ed25519 review gates. |
+| [cmd/autoresearcher/](cmd/autoresearcher/) and [internal/](internal/) | Go CLI, novelty screening, numerical checks, proof archives and telemetry. |
+| [cmd/ar-v5/](cmd/ar-v5/) and [internal/v5/](internal/v5/) | Legacy offline engine for replaying frozen specifications, search journals and signed reviews. |
 | [engine/](engine/) | Domain-independent execution of the bounded resumable research cycle, graveyard memory, hypothesis tree, and referee panel. |
 | [domains/ogu_aro/](domains/ogu_aro/) | The OGU/ARO model, Program A/B checks, graveyard witnesses, and domain-specific sweeps. |
 | [papers/](papers/) and [thesis/](thesis/) | Manuscript drafts, dossiers, and the revised 81-page BSU master's thesis with offline Lean replay. The roadmap lists publication targets, not publications. |
@@ -152,7 +147,7 @@ The pre-v3 archives remain available at Git tag `archive/v2-pre-v3-clean`. Archi
 
 ## Reproducing the Checks
 
-Run from the repository root with Git, Make, Python 3.12, PyYAML, SymPy, pypdf, pytest, NumPy and SciPy. For the live atlas audit and Lean-backed engine tests, use `elan` with the version in [lean-toolchain](verification/lean/lean-toolchain) and the dependencies in [lake-manifest.json](verification/lean/lake-manifest.json). On a fresh checkout, populate the Mathlib cache before running the offline gates:
+Run from the repository root with Git, Make, Go 1.27, Python 3.12, PyYAML, SymPy, pypdf, pytest, NumPy and SciPy. To check the Go, Python and root version metadata alone, run `go test -count=1 ./internal/version/...`. For the live atlas audit and Lean-backed engine tests, use `elan` with the version in [lean-toolchain](verification/lean/lean-toolchain) and the dependencies in [lake-manifest.json](verification/lean/lake-manifest.json). On a fresh checkout, populate the Mathlib cache before running the offline gates:
 
 ```sh
 (cd verification/lean && lake exe cache get && LEAN_NUM_THREADS=1 lake build AroProofs.Inventory BridgeFormalV2.Model BridgeFormalV2.Goals)
@@ -165,11 +160,11 @@ python3 -B verification/gates/verify_guides.py --no-style
 LEAN_NUM_THREADS=1 make verify-atlas
 ```
 
-`verify-lean` checks sources and negative controls (`BridgeFormalV2` only, 10 targets); it is not the live kernel audit. In Google Cloud Build CI ([`cloudbuild.yaml`](cloudbuild.yaml); setup runbook in [`docs/CLOUD_BUILD_CI.md`](docs/CLOUD_BUILD_CI.md)):
+`verify-lean` checks sources and negative controls, not the live kernel. Run `LEAN_NUM_THREADS=1 make verify-lean-compile verify-claim` for the compilation and claim gates. `scripts/verify_lean_axioms.sh` runs the standalone OPR-02 advisor demo.
 
-- **`python-verify`** (`python:3.12-slim-bookworm`, installing `pyyaml`, `sympy`, `pypdf`, `pytest`, `numpy`, `scipy`) runs `make verify-public-hygiene` (`-B` and `-B -O`), read-only `git archive` `verify-m0` and `verify-counterexamples`, `make verify-corpus verify-transfer verify-falsifiers verify-lean verify-literature verify-discovery verify-remote verify-run02 verify-learn`, `verify_guides.py --no-style` (and `--self-test`, `-B` and `-B -O`), plus the pure-Python `pytest` suite across `engine` and `domains` (`-B` and `-B -O`).
-- **`lean-verify`** (`python:3.12-slim-bookworm` + `elan` pinned to `verification/lean/lean-toolchain`) hydrates the Mathlib cache (`lake exe cache get || true`), builds `AroProofs.Inventory`, `BridgeFormalV2.Model`, and `BridgeFormalV2.Goals` with `LEAN_NUM_THREADS=1`, then runs `LEAN_NUM_THREADS=1 make verify-lean verify-lean-compile verify-atlas verify-claim` plus the Lean-backed `test_ogu_live_controls_and_lean_receipt` (`scripts/verify_lean_axioms.sh` 55/55 OPR-02 check) under `-B` and `-B -O`.
-- **`scripts/verify_lean_axioms.sh`** is also the standalone local OPR-02 advisor demo and the v4 engine's `lean_proof` stage gate.
+The historical [Google Cloud Build][Google_Cloud_Build] configuration and [setup notes](docs/CLOUD_BUILD_CI.md) document earlier checks, not the status of this checkout.
+
+[Google_Cloud_Build]: cloudbuild.yaml
 
 The portable guide command checks structure and anchors without an external Russian style linter. With that linter configured, `make verify-guides` also checks style.
 

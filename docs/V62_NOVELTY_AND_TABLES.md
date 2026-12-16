@@ -1,5 +1,7 @@
 # v6.2: novelty clearance and numerical integrity
 
+> **Archived design note.** These schemas and commands are historical, not a clearance policy for the [current release](../README.md).
+
 The checks certify completion of a configured prior-art search, **not worldwide priority**. A Layer 1 pass, an HTTP 200, an empty search, an audit receipt and a SQLite event are not authority to start work. The only positive decision for a new candidate is a fresh, independently signed clearance. A blocked operation must not be retried by substituting a different domain, declaration or evaluator.
 
 ## Trust boundary

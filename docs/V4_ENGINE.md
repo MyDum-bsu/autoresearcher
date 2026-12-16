@@ -1,5 +1,7 @@
 # Running the Autoresearcher v4 Engine
 
+> **Archived design note.** Historical workflow only. See the [current operating contract](../AGENTS.md) for dispatch and review.
+
 For new work, follow [the v5 engine and migration guide](V5_ENGINE.md).
 Historical v4 checkpoints, proofs and referee reports cannot authorize a v5
 release. Recheck each claim against an independently frozen specification.

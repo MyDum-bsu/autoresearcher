@@ -1,6 +1,6 @@
 # Operating the single-card discovery worker
 
-The configured Board dispatches one scoped question to one worktree. The dispatcher can run continuously; **each lease is finite**. The worker neither polls a second queue nor creates cards when a lease expires. No service is installed by this repository. Nothing here publishes a paper, pushes a guide, spends cloud CU or sets `attested`.
+`dfc` assigns one scoped question per isolated worktree and records the assignment in `book.db`. The dispatcher can run continuously; **each lease is finite**. The worker neither polls a second queue nor creates tickets when a lease expires. No service is installed by this repository. Nothing here publishes a paper, pushes a guide, spends cloud CU or sets `attested`.
 
 ## Inspect before dispatch
 
@@ -16,7 +16,7 @@ Dry-run prints the live plan and ceilings without opening a checkpoint or contac
 
 ## Live lease (opt-in)
 
-Use an isolated worker account/container with the assigned clean Git checkout, a local pinned Lean/Mathlib cache, persistent private state, GNU timeout, and subscription-authenticated `pi` and `agy`. Put the pinned `lake` on `PATH`. Isolate synthesized code from private corpora, billing credentials, the host socket and other worktrees. Do not expose paid API credentials. Set `RUN_ID`, `SHA`, `CLAIM` from the trusted assignment and `CANON` to the read-only operator model canon. No checkout-supplied model routing or fallback is used. Inspect `agy models` and `pi --list-models gpt-6.2-astra` on the target before launch.
+Use an isolated worker account/container with the assigned clean Git checkout, a local pinned Lean/Mathlib cache, persistent private state, GNU timeout, and subscription-authenticated `pi` and `agy`. Put the pinned `lake` on `PATH`. Isolate synthesized code from private corpora, billing credentials, the host socket and other worktrees. Do not expose paid API credentials. Set `RUN_ID`, `SHA`, `CLAIM` from the trusted assignment and `CANON` to the read-only operator model canon. No checkout-supplied model routing or fallback is used. Inspect `agy models` and `pi --list-models gpt-6.3-astra` on the target before launch. This two-provider recipe is for ordinary research only; do not use it for tasks subject to the [D-88 exclusion](../AGENTS.md#routing-and-authority).
 
 ```sh
 python3 -B scripts/run_autonomous_discovery.py --live --run-id "$RUN_ID" \
@@ -24,7 +24,7 @@ python3 -B scripts/run_autonomous_discovery.py --live --run-id "$RUN_ID" \
   --max-tokens 32000 --max-calls 32 --max-compactions 6
 ```
 
-Only `gpt-6.2-astra:high` (proposal/proof) and `gemini-4-neon:high` (literature/formalist/parity) are instantiated. The latter uses the high-effort subscription seat, sandboxed plan mode. The existing [discovery graph](V4_ENGINE.md) performs literature screening, exact falsification before proof, bounded proof iterations and kernel checks. Its independent audit cannot be replaced by the author's two seats. The expected positive stop is a hold at `cross_family_audit`: send the candidate to the trusted offline L1 and independent review controller. An unavailable seat, inconclusive proof or missing receipt is never an acceptance.
+Only `gpt-6.3-astra:high` (proposal/proof) and `gemini-4-neon:high` (literature/formalist/parity) are instantiated. The latter uses the high-effort subscription seat, sandboxed plan mode. The [discovery graph](../engine/workflow_graph.py) performs literature screening, exact falsification before proof, bounded proof iterations and kernel checks. Its independent audit cannot be replaced by the author's two seats. The expected positive stop is a hold at `cross_family_audit`: send the candidate to the trusted offline L1 and independent review controller. An unavailable seat, inconclusive proof or missing receipt is never an acceptance.
 
 ## Unattended operation and recovery
 
@@ -32,7 +32,7 @@ For a **resident worker**, connect the trusted dispatcher's private pipe to `pyt
 
 A fresh child checks the assignment against the slot's checkout and uses the existing ledger on resume. Standard output is one JSON receipt per dispatch with `run_id`, `sha` and `exit_code`; operator logs use standard error. The service remains idle after a held lease, terminates on EOF and refuses malformed frames. Reconnect the trusted dispatcher after a service restart. For an offline transport rehearsal use `--offline-smoke --serve`, omitting `claim_key` from each frame. No live integration is enabled by these examples.
 
-Alternatively use the single-shot invocation as a Board entry point. For example, the launch body of a supervised single-assignment service can use:
+Alternatively, run the worker once per `dfc` assignment. For example, the launch body of a supervised single-assignment service can use:
 
 ```bash
 set -eu

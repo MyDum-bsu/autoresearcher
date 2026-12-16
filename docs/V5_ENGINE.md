@@ -1,5 +1,7 @@
 # Autoresearcher v5
 
+> **Archived design note.** For reproducing historical runs only. See the [current operating contract](../AGENTS.md) for dispatch and review.
+
 `ar-v5` runs one research problem at a time on a trusted offline Linux host. It freezes the question, tries to disprove it, constructs and checks evidence, and verifies externally signed reviews. It has no inference client, signing key, uploader, publishing command or Board adapter. The Board remains the only queue. The [charter](../CHARTER.md) governs scientific acceptance.
 
 ## First run

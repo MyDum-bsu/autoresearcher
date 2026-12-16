@@ -19,6 +19,7 @@ verification/lean/build/
 *.trace
 
 # OS & temporary scratch
+.scratch/
 .DS_Store
 tmp/
 *.tmp
