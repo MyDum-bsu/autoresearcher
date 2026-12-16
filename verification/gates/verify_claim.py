@@ -60,7 +60,7 @@ LEAN_PREFIX_TIMEOUT_SEC = 30
 CHECKER_SCRIPT_TIMEOUT_SEC = 60
 PYTHON_GATE_TIMEOUT_SEC = 120
 GIT_TIMEOUT_SEC = 30
-_VALID_THREADS_RE = re.compile(r"^[1-9][0-9]{0,2}$")
+_VALID_THREADS_RE = re.compile(r"^[1-9][0-9]{0,2}\Z")
 
 FROZEN_CORE_MANIFEST_REL = "verification/lean/manifests/frozen-core-sha256.json"
 FROZEN_CORE_MANIFEST = ROOT / FROZEN_CORE_MANIFEST_REL
@@ -300,13 +300,31 @@ def _scrubbed_git_env() -> dict[str, str]:
     }
 
 
+def _scrubbed_thread_vars() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
+        val = os.environ.get(k, "")
+        if _VALID_THREADS_RE.match(val):
+            out[k] = val
+    return out
+
+
 def _scrubbed_python_env(
     *,
     pythonpath: pathlib.Path | None = None,
     extra: dict[str, str] | None = None,
     include_lean: bool = False,
     lean_root: pathlib.Path | None = None,
+    allow_usersite: bool = False,
 ) -> dict[str, str]:
+    """Build a minimal scrubbed Python env.
+
+    NEVER injects `site.getusersitepackages()` into `PYTHONPATH` (which would place
+    user-site ahead of Python stdlib). By default sets `PYTHONNOUSERSITE=1`. Only when
+    `allow_usersite=True` under non-venv system Python (e.g. G2 SymPy falsifiers) is
+    `PYTHONNOUSERSITE` omitted and `PYTHONUSERBASE` provided so `site.py` appends
+    user-site strictly AFTER stdlib.
+    """
     path_parts = ["/usr/local/bin", "/usr/bin", "/bin"]
     py_dir = os.path.dirname(os.path.abspath(sys.executable))
     if py_dir and py_dir not in path_parts:
@@ -316,9 +334,14 @@ def _scrubbed_python_env(
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONNOUSERSITE": "1",
         "TMPDIR": tempfile.gettempdir(),
     }
+    if allow_usersite and sys.prefix == sys.base_prefix:
+        user_base = site.getuserbase()
+        if user_base and os.path.isdir(user_base):
+            env["PYTHONUSERBASE"] = user_base
+    else:
+        env["PYTHONNOUSERSITE"] = "1"
     if include_lean:
         lean_env = _scrubbed_lean_env(lean_root or LEAN_ROOT)
         elan_bin = os.path.join(lean_env["ELAN_HOME"], "bin")
@@ -326,22 +349,9 @@ def _scrubbed_python_env(
             path_parts.insert(0, elan_bin)
         env.update(lean_env)
         env["PATH"] = os.pathsep.join(path_parts)
-    for k in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
-        val = os.environ.get(k, "")
-        if _VALID_THREADS_RE.match(val):
-            env[k] = val
-    py_paths: list[str] = []
+    env.update(_scrubbed_thread_vars())
     if pythonpath is not None:
-        py_paths.append(str(pythonpath))
-    if sys.prefix == sys.base_prefix:
-        try:
-            user_site = site.getusersitepackages()
-        except Exception:
-            user_site = ""
-        if user_site and os.path.isdir(user_site) and user_site not in py_paths:
-            py_paths.append(user_site)
-    if py_paths:
-        env["PYTHONPATH"] = os.pathsep.join(py_paths)
+        env["PYTHONPATH"] = str(pythonpath)
     if extra:
         env.update(extra)
     return env
@@ -352,29 +362,11 @@ def _scrubbed_lean_env(
     *,
     lean_path: str | None = None,
 ) -> dict[str, str]:
-    home = os.environ.get("HOME") or str(pathlib.Path.home())
-    elan_home = os.environ.get("ELAN_HOME") or os.path.join(home, ".elan")
-    path_parts = [os.path.join(elan_home, "bin"), "/usr/local/bin", "/usr/bin", "/bin"]
-    env: dict[str, str] = {
-        "PATH": os.pathsep.join(path_parts),
-        "HOME": home,
-        "ELAN_HOME": elan_home,
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "LAKE_NO_CACHE": "true",
-        "TMPDIR": tempfile.gettempdir(),
-    }
-    tc_file = lean_root / "lean-toolchain"
-    if not tc_file.is_file():
-        tc_file = LEAN_ROOT / "lean-toolchain"
-    if tc_file.is_file():
-        env["ELAN_TOOLCHAIN"] = tc_file.read_text(encoding="utf-8").strip()
-    threads = os.environ.get("LEAN_NUM_THREADS", "")
-    if _VALID_THREADS_RE.match(threads):
-        env["LEAN_NUM_THREADS"] = threads
-    if lean_path is not None:
-        env["LEAN_PATH"] = lean_path
-    return env
+    if str(GATES_DIR) not in sys.path:
+        sys.path.insert(0, str(GATES_DIR))
+    import verify_lean as vl  # type: ignore[import-not-found]
+
+    return vl._scrubbed_lean_env(lean_path=lean_path, lean_root=lean_root)
 
 
 def _run_bounded_subprocess(
@@ -411,11 +403,7 @@ def _run_bounded_subprocess(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-def _resolve_allowlisted_checker_script(
-    script_rel: object,
-    repo_root: pathlib.Path,
-) -> tuple[str, pathlib.Path]:
-    """Validate `script_rel` against the committed allowlist and reject any symlink."""
+def _validate_checker_script_rel(script_rel: object) -> tuple[str, pathlib.Path]:
     if not isinstance(script_rel, str) or not script_rel.strip():
         raise GateError("checker_script claim requires non-empty 'script' path")
     if script_rel != script_rel.strip() or "\x00" in script_rel or "\\" in script_rel:
@@ -428,6 +416,15 @@ def _resolve_allowlisted_checker_script(
     norm_rel = raw_path.as_posix()
     if norm_rel not in ALLOWED_CHECKER_SCRIPTS:
         raise GateError(f"checker_script not in committed allowlist: {script_rel!r}")
+    return norm_rel, raw_path
+
+
+def _resolve_allowlisted_checker_script(
+    script_rel: object,
+    repo_root: pathlib.Path,
+) -> tuple[str, pathlib.Path]:
+    """Validate `script_rel` against the committed allowlist and reject any symlink."""
+    norm_rel, raw_path = _validate_checker_script_rel(script_rel)
     if repo_root.is_symlink():
         raise GateError(f"symlink forbidden at repo_root: {repo_root}")
     resolved_root = repo_root.resolve()
@@ -971,10 +968,8 @@ def compile_and_audit_lean(
         src = lean_root / rel
         if not src.is_file():
             raise GateError(f"Missing Lean module: {rel}")
-        cleaned = vl.strip_lean_comments_and_strings(src.read_text(encoding="utf-8"))
-        for bad in ("sorry", "admit", "axiom", "native_decide", "unsafe", "partial", "partial_fixpoint"):
-            if re.search(rf"\b{bad}\b", cleaned):
-                raise GateError(f"Forbidden token '{bad}' in proof module {rel}")
+        for bad in vl.find_static_forbidden_tokens(src.read_text(encoding="utf-8")):
+            raise GateError(f"Forbidden token '{bad}' in proof module {rel}")
 
     if fresh:
         with tempfile.TemporaryDirectory(prefix="aro-g3-lean-") as tmp:
@@ -1304,13 +1299,13 @@ def run_g2(
     validate_claim_spec(spec)
 
     base_env = _scrubbed_python_env()
-    repo_env = _scrubbed_python_env(pythonpath=repo_root)
+    sympy_env = _scrubbed_python_env(pythonpath=repo_root, allow_usersite=True)
 
     def _run_cmd(cmd: list[str], cwd: pathlib.Path, label: str, *, use_env: bool = False) -> str:
         proc = _run_bounded_subprocess(
             cmd,
             cwd=cwd,
-            env=(repo_env if use_env else base_env),
+            env=(sympy_env if use_env else base_env),
             timeout=PYTHON_GATE_TIMEOUT_SEC,
             label=label,
         )
@@ -1738,27 +1733,68 @@ def run_self_test() -> int:
             f"Valid allowlisted checker_script unexpectedly failed: {ok_res}",
         )
 
-    # 3d (SEC-06): Scrubbed subprocess env helpers must NEVER leak unrelated host secrets
+    # 3d (SEC-06 / P1-3 / P2-1): Scrubbed subprocess env helpers must NEVER leak host secrets,
+    # NEVER accept trailing-newline LEAN_NUM_THREADS, and NEVER inject user-site into PYTHONPATH!
     prev_sec = os.environ.get("ARO_CLAIM_SECRET_CANARY")
+    prev_thr = os.environ.get("LEAN_NUM_THREADS")
     os.environ["ARO_CLAIM_SECRET_CANARY"] = "TOP_SECRET_CANARY"
+    os.environ["LEAN_NUM_THREADS"] = "2\n"
     try:
+        py_default_env = _scrubbed_python_env(pythonpath=ROOT)
+        py_sympy_env = _scrubbed_python_env(pythonpath=ROOT, allow_usersite=True)
+        lean_env = _scrubbed_lean_env(LEAN_ROOT)
         _expect(
-            "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_python_env(),
+            "ARO_CLAIM_SECRET_CANARY" not in py_default_env,
             "_scrubbed_python_env leaked unrelated secret!",
         )
         _expect(
-            "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_lean_env(LEAN_ROOT),
+            "ARO_CLAIM_SECRET_CANARY" not in lean_env,
             "_scrubbed_lean_env leaked unrelated secret!",
         )
         _expect(
             "ARO_CLAIM_SECRET_CANARY" not in _scrubbed_git_env(),
             "_scrubbed_git_env leaked unrelated secret!",
         )
+        _expect(
+            "LEAN_NUM_THREADS" not in lean_env,
+            "Trailing-newline LEAN_NUM_THREADS ('2\\n') was accepted!",
+        )
+        _expect(
+            py_default_env.get("PYTHONNOUSERSITE") == "1"
+            and "PYTHONUSERBASE" not in py_default_env,
+            f"Default scrubbed Python env must enforce PYTHONNOUSERSITE=1: {py_default_env}",
+        )
+        user_site = site.getusersitepackages()
+        for label_env, cand_env in (("default", py_default_env), ("sympy", py_sympy_env)):
+            py_path_entries = [p for p in cand_env.get("PYTHONPATH", "").split(os.pathsep) if p]
+            _expect(
+                user_site not in py_path_entries,
+                f"_scrubbed_python_env({label_env}) injected user_site into PYTHONPATH: {py_path_entries}",
+            )
+        # Live check: even when allow_usersite=True, stdlib MUST strictly precede user_site on sys.path!
+        p_syspath = _run_bounded_subprocess(
+            [*_py_flags(), "-c", "import json, os, sys; print(json.dumps([os.path.dirname(os.__file__), sys.path]))"],
+            cwd=ROOT,
+            env=py_sympy_env,
+            timeout=CHECKER_SCRIPT_TIMEOUT_SEC,
+            label="self-test sys.path ordering",
+        )
+        _expect(p_syspath.returncode == 0, f"sys.path probe failed: {p_syspath.stderr}")
+        stdlib_dir, child_sys_path = json.loads(p_syspath.stdout)
+        if user_site in child_sys_path:
+            _expect(
+                child_sys_path.index(stdlib_dir) < child_sys_path.index(user_site),
+                f"user_site preceded stdlib in child sys.path: {child_sys_path}",
+            )
     finally:
         if prev_sec is None:
             os.environ.pop("ARO_CLAIM_SECRET_CANARY", None)
         else:
             os.environ["ARO_CLAIM_SECRET_CANARY"] = prev_sec
+        if prev_thr is None:
+            os.environ.pop("LEAN_NUM_THREADS", None)
+        else:
+            os.environ["LEAN_NUM_THREADS"] = prev_thr
 
     # 4. Forbidden custom axiom MUST fail G3 axiom audit
     fake_ax_out = "\n".join(

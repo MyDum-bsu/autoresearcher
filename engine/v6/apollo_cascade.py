@@ -157,6 +157,7 @@ def _run_batched_probe(
             tmp_dir=str(tmp_dir),
             lean_path=ctx.lean_path,
             sysroot=ctx.sysroot,
+            lean_root=str(root),
             ro_binds=(*ctx.ro_binds, str(src_dir)),
             rw_binds=(str(tmp_dir),),
         )
@@ -173,6 +174,9 @@ def _run_batched_probe(
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return {}, 0, 0, latency_ms
         latency_ms = res.elapsed_ms
+
+    if res.output_truncated:
+        return {}, 0, 0, latency_ms
 
     combined = res.stdout + "\n" + res.stderr
     winners: dict[int, str] = {}

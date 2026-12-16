@@ -150,6 +150,7 @@ def check_lean_file(
             tmp_dir=str(tmp_dir),
             lean_path=ctx.lean_path,
             sysroot=ctx.sysroot,
+            lean_root=str(root),
             ro_binds=(*ctx.ro_binds, str(src_dir)),
             rw_binds=(str(tmp_dir),),
         )
@@ -261,6 +262,7 @@ class LeanLSPClient:
             tmp_dir=str(tmp_dir),
             lean_path=self._ctx.lean_path,
             sysroot=self._ctx.sysroot,
+            lean_root=str(self.lean_root),
             ro_binds=self._ctx.ro_binds,
             rw_binds=(str(work_dir), str(tmp_dir)),
         )
@@ -284,17 +286,23 @@ class LeanLSPClient:
         )
         self._stderr_thread.start()
 
-        self.request(
-            "initialize",
-            {
-                # Inside --unshare-pid, host PID is invisible; null disables parent-PID polling
-                # while bwrap --die-with-parent enforces kernel lifecycle cleanup.
-                "processId": None,
-                "rootUri": work_dir.as_uri(),
-                "capabilities": {},
-            },
-        )
-        self.notify("initialized", {})
+        try:
+            init_resp, _ = self.request(
+                "initialize",
+                {
+                    # Inside --unshare-pid, host PID is invisible; null disables parent-PID polling
+                    # while bwrap --die-with-parent enforces kernel lifecycle cleanup.
+                    "processId": None,
+                    "rootUri": work_dir.as_uri(),
+                    "capabilities": {},
+                },
+            )
+            if init_resp is None:
+                raise RuntimeError("Lean LSP server failed to respond to initialize request")
+            self.notify("initialized", {})
+        except Exception:
+            self.close()
+            raise
 
     def _send(self, payload: dict[str, Any]) -> None:
         if self.proc is None or self.proc.stdin is None:
@@ -312,7 +320,9 @@ class LeanLSPClient:
         line_buf = bytearray()
         deadline = time.monotonic() + timeout_sec
         while True:
-            rem = max(0.05, deadline - time.monotonic())
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
             ready, _, _ = select.select([fd], [], [], rem)
             if not ready:
                 return None
@@ -333,7 +343,9 @@ class LeanLSPClient:
             return None
         body = bytearray()
         while len(body) < length:
-            rem = max(0.05, deadline - time.monotonic())
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
             ready, _, _ = select.select([fd], [], [], rem)
             if not ready:
                 return None
@@ -354,8 +366,11 @@ class LeanLSPClient:
         self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
         notifications: list[dict[str, Any]] = []
         deadline = time.monotonic() + timeout_sec
-        while time.monotonic() < deadline:
-            msg = self._read_message(timeout_sec=max(0.2, deadline - time.monotonic()))
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            msg = self._read_message(timeout_sec=rem)
             if msg is None:
                 break
             if msg.get("id") == rid:

@@ -3,8 +3,11 @@ package tactics
 import (
 	"autoresearcher/internal/novelty/testdata/testkeys"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +106,78 @@ func TestRepairRejectsForbiddenMeta(t *testing.T) {
 	}
 	if _, serr := os.Stat(outPath); !os.IsNotExist(serr) {
 		t.Fatalf("expected output file %s not to be created on rejected candidate", outPath)
+	}
+}
+
+func TestRepairRejectsUnenforcedSandbox(t *testing.T) {
+	// 1. Direct parseRepairOutput checks (exit 0 and exit 1 with sandbox_enforced: false).
+	unenforcedJSON := []byte(`{"input_file":"/tmp/a.lean","output_file":"/tmp/b.lean","compiled_ok":true,"sandbox_enforced":false}`)
+	for _, tc := range []struct {
+		name   string
+		runErr error
+	}{
+		{"exit_0_unenforced", nil},
+		{"exit_1_unenforced", errors.New("exit status 1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := parseRepairOutput(unenforcedJSON, tc.runErr)
+			if err == nil || !strings.Contains(err.Error(), "sandbox enforcement") {
+				t.Fatalf("expected sandbox enforcement error, got res=%+v err=%v", res, err)
+			}
+			if !reflect.DeepEqual(res, RepairResult{}) {
+				t.Fatalf("expected zero RepairResult on sandbox failure, got %+v", res)
+			}
+		})
+	}
+
+	// Partial repair (exit 1) WITH sandbox_enforced: true must still preserve res + runErr.
+	enforcedPartial := []byte(`{"input_file":"/tmp/a.lean","compiled_ok":false,"sandbox_enforced":true}`)
+	partialErr := errors.New("exit status 1")
+	resOK, errOK := parseRepairOutput(enforcedPartial, partialErr)
+	if !errors.Is(errOK, partialErr) || !resOK.SandboxEnforced || resOK.InputFile != "/tmp/a.lean" {
+		t.Fatalf("expected partial enforced result to propagate, got res=%+v err=%v", resOK, errOK)
+	}
+
+	// 2. End-to-end Repair() with stub AR_V6_PYTHON emitting sandbox_enforced:false on exit 0 and exit 1.
+	for _, tc := range []struct {
+		name     string
+		exitCode string
+		compiled string
+	}{
+		{"e2e_exit_0", "0", "true"},
+		{"e2e_exit_1", "1", "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			inPath := filepath.Join(tmp, "Target.lean")
+			outPath := filepath.Join(tmp, "Out.lean")
+			if err := os.WriteFile(inPath, []byte("theorem hole_rfl : 1 = 1 := by\n  sorry\n"), 0o600); err != nil {
+				t.Fatalf("write input: %v", err)
+			}
+			stub := filepath.Join(tmp, "fake_py.sh")
+			script := fmt.Sprintf(
+				"#!/bin/sh\nprintf '{\"input_file\":\"%s\",\"output_file\":\"%s\",\"compiled_ok\":%s,\"sandbox_enforced\":false}\\n'\nexit %s\n",
+				inPath, outPath, tc.compiled, tc.exitCode,
+			)
+			if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+				t.Fatalf("write stub: %v", err)
+			}
+			t.Setenv("AR_V6_PYTHON", stub)
+			r := testkeys.Lean(t, inPath, "hole_rfl", "unenforced-"+tc.name)
+			res, err := Repair(context.Background(), RepairOptions{
+				Clearance:  r.Config,
+				TargetDecl: r.TargetDecl,
+				File:       inPath,
+				Out:        outPath,
+				Track:      "track0",
+				ProblemID:  "unenforced-" + tc.name,
+			})
+			if err == nil || !strings.Contains(err.Error(), "sandbox enforcement") {
+				t.Fatalf("expected sandbox enforcement error, got res=%+v err=%v", res, err)
+			}
+			if !reflect.DeepEqual(res, RepairResult{}) {
+				t.Fatalf("expected zero RepairResult{}, got %+v", res)
+			}
+		})
 	}
 }

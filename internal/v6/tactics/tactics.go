@@ -166,6 +166,17 @@ func buildRepairArgs(path string, opts RepairOptions, probeTimeout time.Duration
 	return args
 }
 
+func parseRepairOutput(stdout []byte, runErr error) (RepairResult, error) {
+	var res RepairResult
+	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err != nil {
+		return RepairResult{}, fmt.Errorf("apollo_cascade invalid output (exit=%v)", runErr)
+	}
+	if !res.SandboxEnforced {
+		return RepairResult{}, fmt.Errorf("apollo_cascade did not confirm bwrap sandbox enforcement")
+	}
+	return res, runErr
+}
+
 // Repair invokes the sandboxed APOLLO cheap-first tactic cascade and returns structured telemetry.
 func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 	if strings.TrimSpace(opts.File) == "" || strings.TrimSpace(opts.Out) == "" {
@@ -203,14 +214,7 @@ func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 	args := buildRepairArgs(path, opts, effTimeout)
 
 	stdout, runErr := novelty.RunCommand(runCtx, repoRoot, pyBin, args, nil, nil)
-	var res RepairResult
-	if err := json.Unmarshal(bytes.TrimSpace(stdout), &res); err != nil {
-		return RepairResult{}, fmt.Errorf("apollo_cascade invalid output (exit=%v)", runErr)
-	}
-	if runErr == nil && !res.SandboxEnforced {
-		return res, fmt.Errorf("apollo_cascade did not confirm bwrap sandbox enforcement")
-	}
-	return res, runErr
+	return parseRepairOutput(stdout, runErr)
 }
 
 // Compress invokes grh-lean 3-stage proof compression with Pillar 1 zero-drift re-verification.

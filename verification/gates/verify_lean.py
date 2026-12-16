@@ -5,17 +5,17 @@ Lean 4 verifier for BridgeFormalV2 (10 F1/F2 declarations).
 Modes:
   --mode=static   Strip Lean comments (-- and nested /- ... -/) AND non-interpolated
                   string literals (while preserving executable `{...}` expressions
-                  inside interpolated strings `s!"..."`, `m!"..."`, etc.) across all
-                  modules, then verify: 5/5 modules present, 0 sorry/admit/axiom/
-                  native_decide/unsafe/partial/partial_fixpoint, and 10/10 expected
-                  targets declared & listed in `#print axioms` inside Inventory.lean.
+                  inside interpolated strings and screening guillemet-unwrapped
+                  forbidden constructs) across all modules, then verify: 5/5 modules
+                  present, 0 sorry/admit/sorryAx/axiom/native_decide/unsafe/partial/
+                  partial_fixpoint/implemented_by/extern/ofReduceBool/trustCompiler/
+                  meta-attributes, and 10/10 expected targets declared & listed in
+                  `#print axioms` inside Inventory.lean.
   --mode=compile  Fresh offline `lean --root=... -o` compilation of all 5 modules
-                  against hydrated .lake/packages .oleans with scrubbed env & timeouts
-                  + strict duplicate-rejecting `#print axioms` audit.
-  --self-test     Run negative unit self-tests proving commented-out declarations,
-                  string-hidden declarations, interpolated `sorry`/`native_decide`,
-                  `unsafe`/`partial`, and duplicate `#print axioms` overwrites are
-                  all rejected.
+                  against hydrated .lake/packages .oleans with scrubbed env, explicit
+                  timeouts + PGID kill, and duplicate-rejecting `#print axioms` audit.
+  --self-test     Run negative unit self-tests (zero `assert` — works identically
+                  under `-B` and `-B -O`).
 """
 
 from __future__ import annotations
@@ -25,9 +25,11 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LEAN_ROOT = ROOT / "verification/lean"
@@ -35,7 +37,8 @@ ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 LEAN_PREFIX_TIMEOUT_SEC = 30
 LEAN_COMPILE_TIMEOUT_SEC = 300
-_VALID_THREADS_RE = re.compile(r"^[1-9][0-9]{0,2}$")
+_VALID_THREADS_RE = re.compile(r"^[1-9][0-9]{0,2}\Z")
+_LEAN_IDENT_CATEGORIES = frozenset({"Lm", "Lo", "Mn", "Mc", "Nd", "Nl", "No", "So"})
 
 MODULES = [
     "BridgeFormalV2/Model.lean",
@@ -48,11 +51,21 @@ MODULES = [
 STATIC_FORBIDDEN_TOKENS = (
     "sorry",
     "admit",
+    "sorryAx",
     "axiom",
     "native_decide",
     "unsafe",
     "partial",
     "partial_fixpoint",
+    "implemented_by",
+    "extern",
+    "ofReduceBool",
+    "trustCompiler",
+)
+_META_ATTR_RE = re.compile(
+    r"(?:@|attribute\s*)\[[^\]]*\b(?:command_elab|term_elab|tactic"
+    r"|builtin_command_elab|builtin_term_elab|builtin_tactic"
+    r"|init|builtin_init|macro|builtin_macro)\b[^\]]*\]"
 )
 
 _CHAR_LIT_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'")
@@ -65,20 +78,41 @@ _INTERP_STRING_PREFIXES = (
     "panic!",
     "throwError",
     "dbg_trace",
+    "logInfo",
+    "logWarning",
+    "logError",
+)
+_MULTIARG_INTERP_RE = re.compile(
+    r"\b(?:throwErrorAt|logInfoAt|logWarningAt|logErrorAt|dbg_trace)\b[^;:\n]*$"
 )
 
 
 def _is_ident_prev(ch: str) -> bool:
-    return ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch in ("_", "'")
+    """Return True if `ch` can precede a prime `'` or `r\"...\"` inside a Lean 4 identifier."""
+    if not ch:
+        return False
+    return (
+        ch.isalnum()
+        or ch in ("_", "'", "!", "?", "»")
+        or unicodedata.category(ch) in _LEAN_IDENT_CATEGORIES
+    )
 
 
 class _LeanLexer:
-    """Modular Lean 4 lexer preserving `{...}` expressions inside interpolated strings."""
+    """Modular Lean 4 lexer supporting guillemet-unwrap and all-brace scanning modes."""
 
-    def __init__(self, src: str) -> None:
+    def __init__(
+        self,
+        src: str,
+        *,
+        preserve_all_braces: bool = False,
+        unwrap_guillemets: bool = False,
+    ) -> None:
         self.src = src
         self.n = len(src)
         self.pos = 0
+        self.preserve_all_braces = preserve_all_braces
+        self.unwrap_guillemets = unwrap_guillemets
         self.out: list[str] = []
 
     def strip_code(self, stop_at_brace: bool) -> None:
@@ -119,7 +153,7 @@ class _LeanLexer:
         return False
 
     def _consume_quote(self) -> None:
-        if self._is_interp_prefix():
+        if self.preserve_all_braces or self._is_interp_prefix():
             self._strip_interp_string()
             return
         self._skip_string()
@@ -144,6 +178,19 @@ class _LeanLexer:
             self.pos += 1
 
     def _skip_guillemet(self) -> None:
+        if self.unwrap_guillemets:
+            self.out.append(" ")
+            self.pos += 1
+            while self.pos < self.n:
+                ch = self.src[self.pos]
+                if ch == "»":
+                    self.out.append(" ")
+                    self.pos += 1
+                    return
+                self.out.append(ch)
+                self.pos += 1
+            return
+
         self.out.append("«")
         self.pos += 1
         while self.pos < self.n:
@@ -159,7 +206,7 @@ class _LeanLexer:
     def _try_skip_char_lit(self) -> bool:
         if self.src[self.pos] != "'":
             return False
-        if self.pos > 0 and (_is_ident_prev(self.src[self.pos - 1]) or self.src[self.pos - 1] == "»"):
+        if self.pos > 0 and _is_ident_prev(self.src[self.pos - 1]):
             return False
         m = _CHAR_LIT_RE.match(self.src, self.pos)
         if not m:
@@ -215,7 +262,7 @@ class _LeanLexer:
 
     def _is_interp_prefix(self) -> bool:
         idx = len(self.out) - 1
-        while idx >= 0 and self.out[idx] in (" ", "\t"):
+        while idx >= 0 and self.out[idx] in (" ", "\t", "\n", "\r"):
             idx -= 1
         if idx < 0:
             return False
@@ -230,7 +277,8 @@ class _LeanLexer:
                     return True
             elif not _is_ident_prev(tail[start - 1]):
                 return True
-        return False
+        stmt_window = "".join(self.out[max(0, idx - 96) : idx + 1])
+        return bool(_MULTIARG_INTERP_RE.search(stmt_window))
 
     def _strip_interp_string(self) -> None:
         self.out.append('"')
@@ -253,18 +301,45 @@ class _LeanLexer:
                 self.pos += 1
 
 
-def strip_lean_comments_and_strings(text: str) -> str:
-    """Strip Lean comments, non-interpolated strings, raw strings, char literals, and guillemets.
-
-    Preserves newlines and executable `{...}` expressions inside interpolated strings
-    (`s!"..."`, `m!"..."`, `f!"..."`, etc.).
-    """
-    lexer = _LeanLexer(text)
+def strip_lean_comments_and_strings(
+    text: str,
+    *,
+    preserve_all_braces: bool = False,
+    unwrap_guillemets: bool = False,
+) -> str:
+    """Strip Lean comments, strings, raw strings, char literals, and guillemets."""
+    lexer = _LeanLexer(
+        text,
+        preserve_all_braces=preserve_all_braces,
+        unwrap_guillemets=unwrap_guillemets,
+    )
     lexer.strip_code(stop_at_brace=False)
     return "".join(lexer.out)
 
 
-def _scrubbed_lean_env(lean_path: str | None = None) -> dict[str, str]:
+def find_static_forbidden_tokens(src: str) -> list[str]:
+    """Scan `src` across prefix-aware and all-brace passes (with unwrapped guillemets)."""
+    pass1 = strip_lean_comments_and_strings(
+        src, preserve_all_braces=False, unwrap_guillemets=True
+    )
+    pass2 = strip_lean_comments_and_strings(
+        src, preserve_all_braces=True, unwrap_guillemets=True
+    )
+    hits: list[str] = []
+    for tok in STATIC_FORBIDDEN_TOKENS:
+        pat = rf"\b{re.escape(tok)}\b"
+        if re.search(pat, pass1) or re.search(pat, pass2):
+            hits.append(tok)
+    if _META_ATTR_RE.search(pass1) or _META_ATTR_RE.search(pass2):
+        hits.append("meta_attr")
+    return hits
+
+
+def _scrubbed_lean_env(
+    lean_path: str | None = None,
+    *,
+    lean_root: pathlib.Path | None = None,
+) -> dict[str, str]:
     """Construct a minimal scrubbed environment for Lean subprocesses (no `os.environ.copy()`)."""
     home = os.environ.get("HOME") or str(pathlib.Path.home())
     elan_home = os.environ.get("ELAN_HOME") or os.path.join(home, ".elan")
@@ -278,7 +353,9 @@ def _scrubbed_lean_env(lean_path: str | None = None) -> dict[str, str]:
         "LAKE_NO_CACHE": "true",
         "TMPDIR": tempfile.gettempdir(),
     }
-    tc_file = LEAN_ROOT / "lean-toolchain"
+    tc_file = (lean_root / "lean-toolchain") if lean_root is not None else (LEAN_ROOT / "lean-toolchain")
+    if not tc_file.is_file():
+        tc_file = LEAN_ROOT / "lean-toolchain"
     if tc_file.is_file():
         env["ELAN_TOOLCHAIN"] = tc_file.read_text(encoding="utf-8").strip()
     threads = os.environ.get("LEAN_NUM_THREADS", "")
@@ -287,6 +364,39 @@ def _scrubbed_lean_env(lean_path: str | None = None) -> dict[str, str]:
     if lean_path is not None:
         env["LEAN_PATH"] = lean_path
     return env
+
+
+def _run_bounded_subprocess(
+    cmd: list[str],
+    *,
+    cwd: pathlib.Path | str | None = None,
+    env: dict[str, str],
+    timeout: float,
+) -> subprocess.CompletedProcess[str]:
+    """Execute a subprocess in its own process group and SIGKILL the group on timeout."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=(str(cwd) if cwd is not None else None),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def load_expected_targets() -> tuple[list[dict[str, str]], set[str]]:
@@ -359,27 +469,29 @@ def audit_static_contents(
     if allowlist > ALLOWED_AXIOMS:
         errors.append(f"Unexpected axiomAllowlist: {allowlist}")
 
-    stripped: dict[str, str] = {}
+    stripped_decl: dict[str, str] = {}
     for rel in MODULES:
         if rel not in contents:
             errors.append(f"Missing Lean module: {rel}")
             continue
-        stripped[rel] = strip_lean_comments_and_strings(contents[rel])
+        # Positive presence checks keep guillemets stripped and strings stripped cleanly
+        # so fake `def «theorem expansion»` or string literals cannot spoof declarations.
+        stripped_decl[rel] = strip_lean_comments_and_strings(
+            contents[rel], preserve_all_braces=False, unwrap_guillemets=False
+        )
     if errors:
         return errors
 
     for rel in MODULES:
-        clean = stripped[rel]
-        for forbidden in STATIC_FORBIDDEN_TOKENS:
-            if re.search(rf"\b{forbidden}\b", clean):
-                errors.append(f"Forbidden token '{forbidden}' found in {rel}")
+        for forbidden in find_static_forbidden_tokens(contents[rel]):
+            errors.append(f"Forbidden token '{forbidden}' found in {rel}")
 
     proofs_blob = (
-        stripped["BridgeFormalV2/Proofs/Dynamics.lean"]
+        stripped_decl["BridgeFormalV2/Proofs/Dynamics.lean"]
         + "\n"
-        + stripped["BridgeFormalV2/Proofs/Policies.lean"]
+        + stripped_decl["BridgeFormalV2/Proofs/Policies.lean"]
     )
-    inv_clean = stripped["BridgeFormalV2/Proofs/Inventory.lean"]
+    inv_clean = stripped_decl["BridgeFormalV2/Proofs/Inventory.lean"]
 
     for t in targets:
         decl = t["declaration"]
@@ -413,8 +525,8 @@ def run_static() -> int:
         return 1
     print(
         f"LEAN 4 BRIDGEFORMALV2 STATIC AUDIT OK: {len(MODULES)}/5 modules present, "
-        f"0 sorry/admit/axiom/native_decide/unsafe/partial, {len(targets)}/10 targets declared "
-        "& audited (comments & non-interpolated strings stripped)"
+        f"0 sorry/admit/sorryAx/axiom/native_decide/unsafe/partial/meta_attr, "
+        f"{len(targets)}/10 targets declared & audited (comments & non-interpolated strings stripped)"
     )
     return 0
 
@@ -549,36 +661,65 @@ def run_self_test() -> int:
         "Char '\"' hid private axiom!",
     )
 
-    # Negative 14 (SEC-07): interpolated string `{...}` expressions hiding sorry / native_decide
+    # Negative 14 (P1-1): Unicode / `!` / `?` / `»` identifier primes & raw-string lookbehind
+    for label, snippet in (
+        ("unicode-alpha-prime", '\ndef a := α\' \'"\'\naxiom evil : False\n-- "\n'),
+        ("subscript-prime", '\ndef a := x₁\' \'"\'\ntheorem bad : 1 = 2 := by sorry\n-- "\n'),
+        ("bang-prime", '\ndef a := f!\' \'"\'\ntheorem bad : 1 = 1 := by native_decide\n-- "\n'),
+        ("quest-prime", '\ndef a := f?\' \'"\'\naxiom evil : False\n-- "\n'),
+        ("guillemet-prime", '\ndef a := «f»\' \'"\'\naxiom evil : False\n-- "\n'),
+        ("unicode-raw-prefix", '\ndef a := αr"\\""\naxiom evil : False\n-- "\n'),
+    ):
+        c_ident = dict(base)
+        c_ident["BridgeFormalV2/Proofs/Dynamics.lean"] += snippet
+        _expect(
+            bool(audit_static_contents(c_ident, targets, allowlist)),
+            f"Identifier-prime/raw desync ({label}) was accepted!",
+        )
+
+    # Negative 15 (SEC-07 & P1-2): interpolated `{...}` including multiline & multi-arg macros
     for label, snippet in (
         ("interp-sorry", '\ndef badInterp := s!"prefix {sorry} suffix"\n'),
         ("interp-native-decide", '\ndef badInterpND := m!"val {by native_decide}"\n'),
         ("interp-nested", '\ndef badNested := s!"outer {s!"inner {sorry}"}"\n'),
         ("interp-escaped-bs", '\ndef badBs := s!"\\\\{sorry}"\n'),
+        ("multiline-dbg-trace-nd", '\ndef badDbg : Nat := dbg_trace\n  "{let _ : 1 = 1 := (by native_decide); (0 : Nat)}"\n  0\n'),
+        ("multiline-dbg-trace-sorry", '\ndef badDbgS : Nat := dbg_trace\n  "{(sorry : Nat)}"\n  0\n'),
+        ("multiline-println", '\ndef badPr := println!\n  "{(sorry : Nat)}"\n'),
+        ("multiline-throwError", '\ndef badTe := throwError\n  "{(sorry : Nat)}"\n'),
+        ("throwErrorAt", '\ndef badTea := throwErrorAt stx "{(sorry : Nat)}"\n'),
+        ("unbalanced-brace-desync", '\ndef s := "{"\naxiom evil : False\ndef t := "}"\n'),
     ):
         c_interp = dict(base)
         c_interp["BridgeFormalV2/Proofs/Dynamics.lean"] += snippet
         _expect(
             bool(audit_static_contents(c_interp, targets, allowlist)),
-            f"Interpolated forbidden construct ({label}) was accepted!",
+            f"Interpolated/brace bypass ({label}) was accepted!",
         )
 
-    # Negative 15 (SEC-07): native_decide / unsafe / partial / partial_fixpoint in static mode
+    # Negative 16 (SEC-07 & P1-2): forbidden tokens, kernel axioms, and guillemet attributes
     for tok, snippet in (
         ("native_decide", "\ntheorem nd : 1 = 1 := by native_decide\n"),
         ("unsafe", "\nunsafe def badU : Nat := 0\n"),
         ("partial", "\npartial def badP (n : Nat) : Nat := badP n\n"),
         ("partial_fixpoint", "\ndef badPF (n : Nat) : Option Nat := badPF n partial_fixpoint\n"),
+        ("sorryAx", "\ntheorem badSA : False := sorryAx False false\n"),
+        ("ofReduceBool", "\ndef badORB := Lean.ofReduceBool\n"),
+        ("trustCompiler", "\ndef badTC := Lean.trustCompiler\n"),
+        ("sorryAx", "\ntheorem badGuilSA : False := «sorryAx» False false\n"),
+        ("implemented_by", "\n@[«implemented_by» impl] def target : Nat := 0\n"),
+        ("meta_attr", "\n@[«command_elab» Lean.Parser.Command.check] def e := 0\n"),
+        ("meta_attr", "\nattribute [«init»] myInit\n"),
     ):
         c_tok = dict(base)
         c_tok["BridgeFormalV2/Proofs/Policies.lean"] += snippet
         errs = audit_static_contents(c_tok, targets, allowlist)
         _expect(
             any(tok in e for e in errs),
-            f"Forbidden token '{tok}' was NOT flagged in static mode: {errs}",
+            f"Forbidden token '{tok}' ({snippet.strip()}) was NOT flagged in static mode: {errs}",
         )
 
-    # Negative 16 (SEC-07): duplicate `#print axioms` overwrite MUST be rejected (no last-write-wins)
+    # Negative 17 (SEC-07): duplicate `#print axioms` overwrite MUST be rejected (no last-write-wins)
     clean_inv = "\n".join(
         f"'{t['declaration']}' depends on axioms: [propext, Classical.choice, Quot.sound]"
         for t in targets
@@ -613,35 +754,46 @@ def run_self_test() -> int:
                 f"Duplicate #print axioms ({label}) erased sorryAx: {ax_errs}",
             )
 
-    # Scrubbed env check: secret variable in os.environ must NEVER appear in _scrubbed_lean_env()
+    # Scrubbed env + P2-1 `\Z` check: secret & trailing-newline LEAN_NUM_THREADS must NOT pass
     prev_secret = os.environ.get("ARO_VERIFY_LEAN_SECRET_CANARY")
+    prev_thr = os.environ.get("LEAN_NUM_THREADS")
     os.environ["ARO_VERIFY_LEAN_SECRET_CANARY"] = "SHOULD_NOT_LEAK"
+    os.environ["LEAN_NUM_THREADS"] = "2\n"
     try:
         scrubbed = _scrubbed_lean_env()
         _expect(
             "ARO_VERIFY_LEAN_SECRET_CANARY" not in scrubbed,
             "Scrubbed Lean env leaked unrelated environment variable!",
         )
+        _expect(
+            "LEAN_NUM_THREADS" not in scrubbed,
+            "Trailing-newline LEAN_NUM_THREADS ('2\\n') was accepted!",
+        )
     finally:
         if prev_secret is None:
             os.environ.pop("ARO_VERIFY_LEAN_SECRET_CANARY", None)
         else:
             os.environ["ARO_VERIFY_LEAN_SECRET_CANARY"] = prev_secret
+        if prev_thr is None:
+            os.environ.pop("LEAN_NUM_THREADS", None)
+        else:
+            os.environ["LEAN_NUM_THREADS"] = prev_thr
 
     # Positive controls: `sorry`/`native_decide` inside comments, plain/raw strings, escaped interp
     c_ok = dict(base)
     c_ok["BridgeFormalV2/Proofs/Dynamics.lean"] += (
-        "\n-- sorry native_decide unsafe partial in comment\ndef x' := '\\''\n"
-        'def msg := "sorry native_decide \\"ok\\""\ndef raw := r#"sorry partial "ok""#\n'
+        "\n-- sorry native_decide unsafe partial sorryAx in comment\ndef x' := '\\''\n"
+        'def msg := "sorry native_decide sorryAx \\"ok\\""\ndef raw := r#"sorry partial "ok""#\n'
         'def esc := s!"escaped \\{sorry\\} \\{native_decide\\}"\n'
     )
     _expect(audit_static_contents(c_ok, targets, allowlist) == [], "Benign comment/string failed!")
 
     print(
-        "LEAN STATIC AUDIT SELF-TEST OK: 16/16 negative control groups rejected "
+        "LEAN STATIC AUDIT SELF-TEST OK: 17/17 negative control groups rejected "
         "(comments + nested + strings + raw strings + guillemets + char literals + "
-        "interpolated sorry/native_decide + unsafe/partial/partial_fixpoint + "
-        "duplicate #print axioms overwrite + scrubbed env), 1/1 benign control OK"
+        "Unicode/!/ ?/» prime & raw desync + multiline/throwErrorAt interp + guillemet attrs + "
+        "sorryAx/ofReduceBool/trustCompiler + unsafe/partial + duplicate #print axioms + "
+        "scrubbed env + \\Z threads), 1/1 benign control OK"
     )
     return 0
 
@@ -655,14 +807,15 @@ def build_lean_path(out_lib: pathlib.Path) -> str:
         lib = pkg / ".lake/build/lib/lean"
         if lib.is_dir():
             parts.append(str(lib))
-    proc = subprocess.run(
+    proc = _run_bounded_subprocess(
         ["lean", "--print-prefix"],
         env=_scrubbed_lean_env(),
-        capture_output=True,
-        text=True,
         timeout=LEAN_PREFIX_TIMEOUT_SEC,
-        check=True,
     )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"lean --print-prefix failed (exit {proc.returncode}): {proc.stderr.strip()}"
+        )
     sysroot = proc.stdout.strip()
     parts.append(str(pathlib.Path(sysroot) / "lib/lean"))
     return os.pathsep.join(parts)
@@ -675,7 +828,7 @@ def run_compile() -> int:
         out_lib.mkdir(parents=True, exist_ok=True)
         try:
             env = _scrubbed_lean_env(lean_path=build_lean_path(out_lib))
-        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError) as exc:
+        except (subprocess.TimeoutExpired, RuntimeError, FileNotFoundError) as exc:
             print(f"LEAN COMPILE ENV FAILED: {exc}", file=sys.stderr)
             return 1
 
@@ -685,12 +838,10 @@ def run_compile() -> int:
             olean = out_lib / pathlib.Path(rel).with_suffix(".olean")
             olean.parent.mkdir(parents=True, exist_ok=True)
             try:
-                proc = subprocess.run(
+                proc = _run_bounded_subprocess(
                     ["lean", f"--root={LEAN_ROOT}", "-o", str(olean), str(src)],
-                    cwd=str(LEAN_ROOT),
+                    cwd=LEAN_ROOT,
                     env=env,
-                    capture_output=True,
-                    text=True,
                     timeout=LEAN_COMPILE_TIMEOUT_SEC,
                 )
             except subprocess.TimeoutExpired:

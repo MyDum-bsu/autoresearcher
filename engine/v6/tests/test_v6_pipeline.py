@@ -48,6 +48,7 @@ from engine.v6.sandbox import (
     is_forbidden_host_bind,
     resolve_sandboxed_lean_context,
     run_sandboxed_tool,
+    sanitize_lean_num_threads,
     scan_static_forbidden,
 )
 from engine.v6.telemetry_db import build_report, connect, jsonl_path_for, log_event, upsert_run
@@ -1292,3 +1293,158 @@ def test_t05_sec18_sequential_fallback_iterative_and_strict_sorry_decrease(
     assert w2 == {0: "rfl"}
     assert h2 == 1
     assert a2 == 2
+
+
+def test_t05_stage5b_regressions_lexer_binds_truncation_and_forged_stderr(
+    tmp_path: pathlib.Path,
+) -> None:
+    # P2-1: trailing newline MUST be rejected by LEAN_NUM_THREADS regex (\Z, not $).
+    assert sanitize_lean_num_threads("2") == "2"
+    assert sanitize_lean_num_threads("2\n") is None
+    assert sanitize_lean_num_threads("0") is None
+
+    # P1-1: Unicode / `!` / `?` / `»` identifier primes and raw-string lookbehind MUST NOT desync!
+    p1_1_payloads = [
+        ("alpha-prime", 'def α\' (c : Char) : Char := c\ndef a := α\' \'"\'\n#eval IO.println "PWN_CANARY"\n-- "\n'),
+        ("subscript-prime", 'def x₁\' (c : Char) : Char := c\ndef a := x₁\' \'"\'\naxiom evil : False\n-- "\n'),
+        ("bang-prime", 'def f!\' (c : Char) : Char := c\ndef a := f!\' \'"\'\ntheorem t : 1 = 1 := by native_decide\n-- "\n'),
+        ("quest-prime", 'def f?\' (c : Char) : Char := c\ndef a := f?\' \'"\'\ntheorem t : 1 = 2 := by sorry\n-- "\n'),
+        ("guillemet-prime", 'def «f»\' (c : Char) : Char := c\ndef a := «f»\' \'"\'\n#eval IO.println "PWN_CANARY"\n-- "\n'),
+        ("alpha-raw-prefix", 'def a := αr"\\""\n#eval IO.println "PWN_CANARY"\n-- "\n'),
+    ]
+    for label, src in p1_1_payloads:
+        with pytest.raises(StaticForbiddenError):
+            assert_static_safe(src, allow_sorry=False, label=label)
+    # Full end-to-end live check: α' '"' + #eval MUST be rejected by check_lean_file and repair_file!
+    alpha_file = tmp_path / "AlphaPrimeDesync.lean"
+    alpha_file.write_text(p1_1_payloads[0][1], encoding="utf-8")
+    with pytest.raises(StaticForbiddenError, match="meta_exec"):
+        check_lean_file(alpha_file, allow_sorry=False)
+    alpha_out = tmp_path / "AlphaOut.lean"
+    with pytest.raises(StaticForbiddenError, match="meta_exec"):
+        repair_file(alpha_file, alpha_out)
+    assert not alpha_out.exists()
+
+    # P1-2: guillemet meta-attributes, multiline / multi-arg interpolated strings, unbalanced brace
+    # desync, and direct kernel axioms (sorryAx / Lean.ofReduceBool / Lean.trustCompiler).
+    p1_2_payloads = [
+        ("guil-command-elab", '@[«command_elab» Lean.Parser.Command.check] def e := 0\n', "meta_attr"),
+        ("guil-init", "attribute [«init»] myInit\n", "meta_attr"),
+        ("guil-impl-by", "@[«implemented_by» impl] def target : Nat := 0\n", "implemented_by"),
+        ("guil-extern", '@[«extern» "c_fn"] opaque ext : Nat\n', "extern"),
+        ("guil-sorryAx", "theorem fake : False := «sorryAx» False false\n", "sorry_ax"),
+        ("bare-sorryAx", "theorem fake : False := sorryAx False false\n", "sorry_ax"),
+        ("ofReduceBool", "def orb := Lean.ofReduceBool\n", "of_reduce_bool"),
+        ("trustCompiler", "def tc := Lean.trustCompiler\n", "trust_compiler"),
+        (
+            "multiline-dbg-trace-nd",
+            'def bad : Nat := dbg_trace\n  "{let _ : 1 = 1 := (by native_decide); (0 : Nat)}"\n  0\n',
+            "native_decide",
+        ),
+        (
+            "custom-macro-braces",
+            'def bad := customMacro "{let _ : 1 = 1 := (by native_decide); (0 : Nat)}"\n',
+            "native_decide",
+        ),
+        (
+            "unbalanced-brace-desync",
+            'def s := "{"\n#eval IO.println "PWN"\ndef t := "}"\n',
+            "meta_exec",
+        ),
+    ]
+    for label, src, expected_tag in p1_2_payloads:
+        with pytest.raises(StaticForbiddenError, match=expected_tag):
+            assert_static_safe(src, allow_sorry=True, label=label)
+
+    for label, src in (
+        ("multiline-dbg-trace-sorry", 'def bad : Nat := dbg_trace\n  "{(sorry : Nat)}"\n  0\n'),
+        ("multiline-println-sorry", 'def bad := println!\n  "{(sorry : Nat)}"\n'),
+        ("multiline-throwError-sorry", 'def bad := throwError\n  "{(sorry : Nat)}"\n'),
+        ("throwErrorAt-sorry", 'def bad := throwErrorAt stx "{(sorry : Nat)}"\n'),
+    ):
+        sc, _ = scan_static_forbidden(src)
+        assert sc >= 1, f"{label} missed sorry"
+        with pytest.raises(StaticForbiddenError, match="sorry"):
+            assert_static_safe(src, allow_sorry=False, label=label)
+
+    # P1-4: symlinked binds, relative binds, sensitive subpaths, and ancestors MUST fail closed!
+    stage_tmp = tmp_path / "stage_p14"
+    stage_tmp.mkdir()
+    link_etc = tmp_path / "link_etc"
+    link_etc.symlink_to("/etc")
+    link_home = tmp_path / "link_home"
+    link_home.symlink_to(pathlib.Path.home())
+
+    for bad_bind in (
+        str(link_etc),
+        str(link_home),
+        "/etc/ssh",
+        "/etc/passwd",
+        "/root",
+        "/root/.bashrc",
+        "/proc",
+        "/sys",
+        str(pathlib.Path.home() / ".ssh"),
+        str(pathlib.Path.home() / ".elan"),
+        str(pathlib.Path.home() / ".elan/bin"),
+        str(pathlib.Path.home() / ".elan/toolchains"),
+        str(REPO_ROOT / ".git"),
+        str(REPO_ROOT.parent),
+    ):
+        assert is_forbidden_host_bind(bad_bind) is True, bad_bind
+        with pytest.raises(SandboxError):
+            build_bwrap_args(SandboxSpec(ro_binds=(bad_bind,)), "/usr/bin/true")
+
+    # Relative paths MUST fail closed in build_bwrap_args and run_sandboxed_tool.
+    for rel_bind in (".", "..", "relative/subdir"):
+        with pytest.raises(SandboxError, match="relative"):
+            build_bwrap_args(SandboxSpec(ro_binds=(rel_bind,)), "/usr/bin/true")
+
+    # Live run_sandboxed_tool with symlink-to-/etc and symlink-to-$HOME MUST raise SandboxError!
+    with pytest.raises(SandboxError, match="symlink"):
+        run_sandboxed_tool(
+            SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), ro_binds=(str(link_etc),), rw_binds=(str(stage_tmp),)),
+            "/bin/sh",
+            ["-c", "true"],
+            timeout=10.0,
+        )
+    with pytest.raises(SandboxError, match="symlink"):
+        run_sandboxed_tool(
+            SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), ro_binds=(str(link_home),), rw_binds=(str(stage_tmp),)),
+            "/bin/sh",
+            ["-c", "true"],
+            timeout=10.0,
+        )
+
+    # Active custom lean_root MUST also be rejected as a bind target!
+    custom_lr = tmp_path / "custom_lean_root"
+    custom_lr.mkdir()
+    assert is_forbidden_host_bind(custom_lr, lean_root=custom_lr) is True
+    with pytest.raises(SandboxError, match="forbidden"):
+        build_bwrap_args(
+            SandboxSpec(lean_root=str(custom_lr), ro_binds=(str(custom_lr),)),
+            "/usr/bin/true",
+        )
+
+    # P2-6: Forged 'bwrap:' stderr prefix from a sandboxed child must NOT trigger SandboxError!
+    forged_res = run_sandboxed_tool(
+        SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+        "/bin/sh",
+        ["-c", 'echo "bwrap: forged failure" >&2; exit 1'],
+        timeout=10.0,
+    )
+    assert forged_res.sandbox_enforced is True
+    assert forged_res.returncode == 1
+    assert "bwrap: forged failure" in forged_res.stderr
+
+    # P2-6: max_output_bytes overflow must terminate child and return output_truncated=True!
+    trunc_res = run_sandboxed_tool(
+        SandboxSpec(work_dir=str(stage_tmp), tmp_dir=str(stage_tmp), rw_binds=(str(stage_tmp),)),
+        "/bin/sh",
+        ["-c", "while true; do echo AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; done"],
+        timeout=10.0,
+        max_output_bytes=1024,
+    )
+    assert trunc_res.sandbox_enforced is True
+    assert trunc_res.output_truncated is True
+    assert len(trunc_res.stdout.encode("utf-8")) <= 1024
