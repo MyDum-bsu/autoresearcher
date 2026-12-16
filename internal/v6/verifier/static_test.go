@@ -228,3 +228,47 @@ def s := "import Fake.String"
 		t.Fatalf("expected cycle error from TopoSortModules")
 	}
 }
+
+func TestParseImportsQualifiedLean435AndTopoOrder(t *testing.T) {
+	src := `
+module
+-- public import Fake.Comment
+public import Solution.Zeta
+private import Solution.PrivMod
+meta import Solution.MetaMod
+public meta import Solution.PubMetaMod
+import all Solution.AllMod
+public import all Solution.PubAllMod
+public meta import all Solution.Deep.Mod
+def s := "public import Fake.String"
+`
+	imps := ParseImports(src)
+	want := []string{
+		"Solution.Zeta",
+		"Solution.PrivMod",
+		"Solution.MetaMod",
+		"Solution.PubMetaMod",
+		"Solution.AllMod",
+		"Solution.PubAllMod",
+		"Solution.Deep.Mod",
+	}
+	if !slices.Equal(imps, want) {
+		t.Fatalf("ParseImports(qualified) = %v, want %v", imps, want)
+	}
+
+	// Dependent module Solution.Alpha lexically precedes its dependency Solution.Zeta;
+	// ParseImports + TopoSortModules MUST still order Solution.Zeta before Solution.Alpha.
+	alphaSrc := "module\npublic import Solution.Zeta\ndef mainVal := 1\n"
+	zetaSrc := "module\npublic def helperVal := 1\n"
+	order, err := TopoSortModules(map[string][]string{
+		"Solution.Alpha": ParseImports(alphaSrc),
+		"Solution.Zeta":  ParseImports(zetaSrc),
+	})
+	if err != nil {
+		t.Fatalf("TopoSortModules(qualified) unexpected err: %v", err)
+	}
+	wantOrder := []string{"Solution.Zeta", "Solution.Alpha"}
+	if !slices.Equal(order, wantOrder) {
+		t.Fatalf("TopoSortModules(qualified) = %v, want %v", order, wantOrder)
+	}
+}

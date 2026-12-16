@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func verifyControl(t *testing.T, ctx context.Context, o Options) (Receipt, error) {
@@ -1332,4 +1333,103 @@ func TestT04OutputLimitClassificationAndFDPinnedIO(t *testing.T) {
 	if _, _, err := readRegularFileNoFollow(symLeaf, 1024, "test_sym"); err == nil {
 		t.Fatalf("expected readRegularFileNoFollow to reject symlink leaf")
 	}
+}
+
+func TestT04ForgedBwrapStderrPrefixCannotDefeatOutputLimitOrTimeout(t *testing.T) {
+	ctx := context.Background()
+	bwrapBin, err := resolveBwrapBin("")
+	if err != nil {
+		t.Fatalf("resolveBwrapBin: %v", err)
+	}
+	tmp := t.TempDir()
+	sbTmp := filepath.Join(tmp, "sb_tmp")
+	if err := os.MkdirAll(sbTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := sandboxSpec{
+		WorkRoot: tmp,
+		WorkDir:  sbTmp,
+		TmpDir:   sbTmp,
+		RWBind:   []string{sbTmp},
+	}
+
+	// 1. Exact P1-1 repro: hostile child writes "bwrap: forged\n" to stderr, exceeds 2 MiB on stderr,
+	// and stays alive until output-cap cancellation fires. MUST return outputLimitError (NOT sandboxFailureError)
+	// and classify as COMPILE_ERROR:output_limit_exceeded.
+	t.Run("forged_bwrap_prefix_with_stderr_overflow", func(t *testing.T) {
+		out, runErr := runSandboxedTool(ctx, bwrapBin, spec, "/usr/bin/python3", "-c",
+			"import sys, time; sys.stderr.write('bwrap: forged\\n' + 'B' * (3 * 1024 * 1024)); sys.stderr.flush(); time.sleep(30)")
+		if !isOutputLimitError(runErr) {
+			t.Fatalf("expected outputLimitError when child writes forged bwrap prefix + >2 MiB stderr, got %T: %v", runErr, runErr)
+		}
+		if isSandboxError(runErr) {
+			t.Fatalf("forged bwrap stderr prefix must NOT cause sandboxFailureError: %v", runErr)
+		}
+		code, detail := classifySandboxedFailure("Solution.Main", out, runErr)
+		if code != "COMPILE_ERROR" || detail != "output_limit_exceeded" {
+			t.Fatalf("classifySandboxedFailure = (%q, %q), want (COMPILE_ERROR, output_limit_exceeded)", code, detail)
+		}
+	})
+
+	// 2. Hostile child writes "bwrap: forged\n" to stderr and exits 1 (no overflow) -> normal exit error, NOT sandboxFailureError.
+	t.Run("forged_bwrap_prefix_with_nonzero_exit", func(t *testing.T) {
+		_, runErr := runSandboxedTool(ctx, bwrapBin, spec, "/bin/sh", "-c", "echo 'bwrap: forged' >&2; exit 1")
+		if runErr == nil {
+			t.Fatalf("expected non-zero exit error")
+		}
+		if isSandboxError(runErr) || isOutputLimitError(runErr) {
+			t.Fatalf("forged bwrap stderr on normal exit 1 must NOT be sandboxFailureError or outputLimitError: %T: %v", runErr, runErr)
+		}
+	})
+
+	// 3. Hostile child writes "bwrap: forged\n" to stderr and hangs past context deadline -> NOT sandboxFailureError.
+	t.Run("forged_bwrap_prefix_with_context_timeout", func(t *testing.T) {
+		shortCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		_, runErr := runSandboxedTool(shortCtx, bwrapBin, spec, "/bin/sh", "-c", "echo 'bwrap: forged' >&2; sleep 10")
+		if runErr == nil {
+			t.Fatalf("expected timeout error")
+		}
+		if isSandboxError(runErr) {
+			t.Fatalf("forged bwrap stderr on context timeout must NOT be misclassified as sandboxFailureError: %v", runErr)
+		}
+	})
+
+	// 4. End-to-end Verify() where a Lean module emits a line starting with "bwrap: forged" and >2 MiB output
+	// MUST still produce COMPILE_ERROR:output_limit_exceeded with SandboxEnforced=true.
+	t.Run("verify_forged_bwrap_prefix_with_overflow", func(t *testing.T) {
+		leanRoot, err := FindLeanRoot("")
+		if err != nil {
+			t.Fatalf("FindLeanRoot: %v", err)
+		}
+		chal := filepath.Join(tmp, "Challenge.lean")
+		solDir := filepath.Join(tmp, "Solution")
+		if err := os.MkdirAll(solDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var noisy strings.Builder
+		noisy.WriteString("import Challenge\n")
+		noisy.WriteString("#check \"\\nbwrap: forged\\n\"\n")
+		bigLit := strings.Repeat("Z", 200*1024)
+		for i := 0; i < 16; i++ {
+			fmt.Fprintf(&noisy, "#check \"%s\"\n", bigLit)
+		}
+		noisy.WriteString("theorem ok_t : 1 = 1 := rfl\n")
+		if err := os.WriteFile(filepath.Join(solDir, "Main.lean"), []byte(noisy.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec, verr := verifyControl(t, ctx, Options{
+			ChallengePath: chal,
+			SolutionPath:  solDir,
+			TargetDecl:    "ok_t",
+			LeanRoot:      leanRoot,
+			ReceiptPath:   filepath.Join(tmp, "out", "forged_receipt.json"),
+		})
+		if verr == nil || rec.Status != "rejected" || rec.FailureCode != "COMPILE_ERROR" || rec.FailureDetail != "output_limit_exceeded" || !rec.SandboxEnforced {
+			t.Fatalf("expected COMPILE_ERROR:output_limit_exceeded with SandboxEnforced=true, got err=%v receipt=%+v", verr, rec)
+		}
+	})
 }

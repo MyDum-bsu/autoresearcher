@@ -9,7 +9,7 @@ import (
 
 var (
 	charLitRe        = regexp.MustCompile(`^'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'`)
-	importLineRe     = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z0-9_.]+)`)
+	importLineRe     = regexp.MustCompile(`(?m)^\s*(?:(?:public|private)\s+)?(?:meta\s+)?import\s+(?:all\s+)?([A-Za-z0-9_.]+)`)
 	wordSorryRe      = regexp.MustCompile(`\b(?:sorry|admit)\b`)
 	wordAxiomRe      = regexp.MustCompile(`\baxiom\b`)
 	wordNativeDecRe  = regexp.MustCompile(`\bnative_decide\b`)

@@ -143,15 +143,6 @@ func isOutputLimitError(err error) bool {
 	return errors.As(err, &oe)
 }
 
-func hasBwrapStderrPrefix(stderr string) bool {
-	for _, line := range strings.Split(stderr, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "bwrap:") {
-			return true
-		}
-	}
-	return false
-}
-
 type bwrapStatusDoc struct {
 	ChildPID *int `json:"child-pid"`
 	ExitCode *int `json:"exit-code"`
@@ -548,13 +539,14 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 		combined += stderrStr
 	}
 
+	hasChildPID, hasExitCode := parseBwrapStatusFD(statusBytes)
+
 	if stdoutBuf.Overflow() || stderrBuf.Overflow() {
-		if !hasBwrapStderrPrefix(stderrStr) {
+		if hasChildPID {
 			return combined, &outputLimitError{cause: waitErr}
 		}
 	}
 
-	hasChildPID, hasExitCode := parseBwrapStatusFD(statusBytes)
 	if waitErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) && ctx.Err() == nil {
@@ -563,13 +555,7 @@ func runSandboxedTool(ctx context.Context, bwrapBin string, spec sandboxSpec, bi
 				cause:  waitErr,
 			}
 		}
-		if hasBwrapStderrPrefix(stderrStr) && !hasExitCode {
-			return combined, &sandboxFailureError{
-				detail: strings.TrimSpace(stderrStr),
-				cause:  waitErr,
-			}
-		}
-		if !hasExitCode && ctx.Err() == nil {
+		if (!hasChildPID || !hasExitCode) && ctx.Err() == nil {
 			detail := strings.TrimSpace(stderrStr)
 			if detail == "" {
 				detail = strings.TrimSpace(combined)
