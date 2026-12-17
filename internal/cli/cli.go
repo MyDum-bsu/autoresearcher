@@ -58,6 +58,8 @@ Subcommands:
   falsify-run    Replay trusted controls and sign a live exact falsification run
   admit          Evaluate intake, novelty and signed falsification for proof admission
   trust-init     Provision external signing keys, policy and Herdr review runners
+  proof-run      Launch a live admitted proof with active wall, wave and stall limits
+  pipeline-check Check research handoffs through stage 1..7 (live or read-only archival)
   verify         Zero-drift Mathlib 4 Lean verifier (Challenge.lean + Solution/ + leanchecker)
   repair         APOLLO cheap-first tactic repair cascade
   compress       grh-lean 3-stage proof compression with zero-drift re-verification
@@ -108,6 +110,8 @@ var subcommands = map[string]commandHandler{
 	"falsify-run":    cmdFalsifyRun,
 	"admit":          cmdAdmit,
 	"trust-init":     cmdTrustInit,
+	"proof-run":      cmdProofRun,
+	"pipeline-check": cmdPipelineCheck,
 	"verify":         cmdVerify,
 	"repair":         cmdRepair,
 	"compress":       cmdCompress,
