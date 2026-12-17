@@ -1,6 +1,6 @@
 # Autoresearcher 0.2 (pre-1.0)
 
-Autoresearcher studies when a guaranteed control problem can be reformulated as adaptive robust optimization **without changing what the controller observes**. The [current version](VERSION) is `0.2.0.dev0`. Older engine numbers identify historical designs and reproduction tools, not product releases.
+Autoresearcher studies when a guaranteed control problem can be reformulated as adaptive robust optimization **without changing what the controller observes**. The [current version](VERSION) is `0.2.0`. Older engine numbers identify historical designs and reproduction tools, not product releases.
 
 The [Go CLI](cmd/autoresearcher/) screens claims for prior work, checks numerical tables, exports offline proof explorers and reports research costs from SQLite. A search result is not proof of novelty. The [scientific charter](CHARTER.md) defines the evidence required for a claim; the [operating contract](AGENTS.md) covers dispatch and review. No local run authorizes publication.
 
