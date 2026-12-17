@@ -1,0 +1,81 @@
+package admission_test
+
+import (
+	"testing"
+
+	a "autoresearcher/internal/admission"
+	"autoresearcher/internal/admission/testdata/runfixture"
+)
+
+func TestExplicitChallengeGoal(t *testing.T) {
+	t.Parallel()
+	const requested = "namespace Challenge\ndef requested_spec : Prop := True\nend Challenge\n"
+	for _, tc := range []struct {
+		decl, source, want string
+	}{
+		{"Challenge.requested_spec", requested, a.Admitted},
+		{"requested_spec", requested, a.Admitted},
+		{"Challenge.typo", requested + "def TargetProp : Prop := True\n", a.Reject},
+		{"requested_spec", requested + "def requested_spec : Prop := True\n", a.Reject},
+	} {
+		r := runfixture.New(t)
+		r.P.TargetDecl, r.P.ChallengeDecl = "TargetProp", tc.decl
+		r.P.CanonicalParams = map[string]any{"challenge_decl": tc.decl}
+		r.P.ChallengeSHA256 = runfixture.Hash([]byte(tc.source))
+		r.Put(t, a.ChallengePath, []byte(tc.source))
+		r.Rebind(t)
+		got := evaluate(t, r, tc.want)
+		if !got.NoveltyClearance || !got.FalsifySignal || got.SpecIntegrity != (tc.want == a.Admitted) {
+			t.Fatalf("wrong declaration binding for %s: %+v", tc.decl, got)
+		}
+	}
+}
+
+func TestLeanGoalScanner(t *testing.T) {
+	t.Parallel()
+	const universe = "def foo.{u} : Prop := True\n"
+	const multi = "namespace A.B\nend B\n" + universe + "end A\n"
+	const scoped = "namespace A\nnoncomputable instance : Inhabited Nat := ⟨0⟩\nend A\n" + runfixture.Challenge
+	const qualified = "namespace Challenge.A\n" + universe + "end Challenge.A\n"
+	const nested = `def decoy : String := s!"{(s!"{1}", "x",
+namespace Example
+theorem square : True := trivial
+end Example
+)}"` + "\n"
+	r := runfixture.New(t)
+	for _, tc := range []struct {
+		name, target, decl, source string
+		valid                      bool
+	}{
+		{"universe", "TargetProp", "foo", universe, true},
+		{"prefix", "TargetProp", "fo", universe, false},
+		{"partial end", "TargetProp", "A.foo", multi, true},
+		{"partial end not root", "TargetProp", "foo", multi, false},
+		{"both segments closed", "TargetProp", "foo", qualified + universe, true},
+		{"qualified explicit no prefix", "TargetProp", "A.foo", qualified, false},
+		{"qualified fallback permits prefix", "A.foo", "", qualified, true},
+		{"qualified exact", "TargetProp", "Challenge.A.foo", qualified, true},
+		{"instance outside target", "TargetProp", "Example.square", scoped, true},
+		{"instance does not open scope", "TargetProp", "A.Example.square", scoped, false},
+		{"section opens scope", "TargetProp", "A.foo", "namespace A\nnoncomputable section S\nend S\n" + universe + "end A\n", true},
+		{"nested interpolation", "TargetProp", "Example.square", nested, false},
+		{"true goal after interpolation", "TargetProp", "Example.square", nested + runfixture.Challenge, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r.P.TargetDecl, r.P.ChallengeDecl = tc.target, tc.decl
+			r.P.CanonicalParams = map[string]any{}
+			if tc.decl != "" {
+				r.P.CanonicalParams["challenge_decl"] = tc.decl
+			}
+			r.P.ChallengeSHA256 = runfixture.Hash([]byte(tc.source))
+			r.Put(t, a.ChallengePath, []byte(tc.source))
+			r.WriteProblem(t)
+			if _, err := a.LoadProblem(r.Dir); err != nil {
+				t.Fatalf("invalid test intake: %v", err)
+			}
+			if _, err := a.ValidateIntake(r.Dir, r.K.Config.PolicyPath); (err == nil) != tc.valid {
+				t.Fatalf("wanted valid=%t, got %v", tc.valid, err)
+			}
+		})
+	}
+}

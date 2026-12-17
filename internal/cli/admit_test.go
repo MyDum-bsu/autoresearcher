@@ -72,6 +72,36 @@ func TestAdmitCommands(t *testing.T) {
 	}
 }
 
+func TestAdmitPolicyErrorPreservesScorecard(t *testing.T) {
+	t.Parallel()
+	r := runfixture.New(t)
+	args := []string{"admit", "--run-dir", r.Dir, "--json"}
+	admissionCommand(t, 0, append(args, "--clearance-policy", r.K.Config.PolicyPath)...)
+	path := r.Path(admission.ScorecardPath)
+	before, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(before, []byte(`"verdict":"ADMIT"`)) {
+		t.Fatal("missing positive control", err)
+	}
+	policies := r.UntrustedPolicies(t)
+	policies["omitted"] = ""
+	for name, policy := range policies {
+		t.Run(name, func(t *testing.T) {
+			cmd := args
+			if policy != "" {
+				cmd = append(cmd, "--clearance-policy", policy)
+			}
+			out, stderr := admissionCommand(t, 2, cmd...)
+			if out != "" || !strings.Contains(stderr, "--clearance-policy") {
+				t.Fatalf("missing policy diagnostic: stdout=%q stderr=%q", out, stderr)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("policy failure overwrote scorecard", err)
+			}
+		})
+	}
+}
+
 func TestAdmissionCLIRejectsOverrides(t *testing.T) {
 	t.Parallel()
 	r := runfixture.New(t)

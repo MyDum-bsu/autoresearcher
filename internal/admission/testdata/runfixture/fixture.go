@@ -14,6 +14,7 @@ import (
 	"autoresearcher/internal/admission"
 	"autoresearcher/internal/novelty"
 	"autoresearcher/internal/novelty/testdata/testkeys"
+	"autoresearcher/internal/v6/tracks"
 )
 
 //go:embed falsify.py
@@ -38,6 +39,31 @@ func (r *Run) Put(t testing.TB, rel string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(r.Path(rel), data, 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// UntrustedPolicies includes valid policy bytes behind a symlink and inside
+// the run. The repository case uses an existing file even on read-only CI.
+func (r *Run) UntrustedPolicies(t testing.TB) map[string]string {
+	t.Helper()
+	repo, err := tracks.FindRepoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(r.K.Config.PolicyPath, link); err != nil {
+		t.Fatal(err)
+	}
+	malformed := filepath.Join(dir, "malformed.json")
+	if err := os.WriteFile(malformed, []byte(`{"invalid":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inside := r.Path("01_intake/policy.json")
+	testkeys.Write(t, inside, r.K.P)
+	return map[string]string{
+		"missing": filepath.Join(dir, "missing.json"), "symlink": link, "malformed": malformed,
+		"in-run": inside, "in-repo": filepath.Join(repo, "pipeline/profiles.json"),
 	}
 }
 

@@ -58,7 +58,7 @@ func cmdAdmit(ctx context.Context, args []string, cfg runConfig) (int, error) {
 	}
 	card, err := admission.Admit(a.runDir, a.policy)
 	if err != nil {
-		return 2, err
+		return 2, fmt.Errorf("admit: %w", err)
 	}
 	report := struct {
 		admission.Scorecard

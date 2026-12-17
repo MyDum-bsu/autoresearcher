@@ -115,11 +115,11 @@ func validBattery(data []byte) bool {
 }
 
 func (c controls) paired(ctx context.Context, args ...string) ([]byte, error) {
-	plain, err := python(ctx, c.repo, false, nil, args...)
+	plain, err := python(ctx, pythonOptions{dir: c.repo}, args...)
 	if err != nil {
 		return nil, err
 	}
-	optimized, err := python(ctx, c.repo, true, nil, args...)
+	optimized, err := python(ctx, pythonOptions{dir: c.repo, optimized: true}, args...)
 	if err != nil {
 		return nil, err
 	}

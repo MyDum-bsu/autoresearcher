@@ -1,7 +1,6 @@
 package admission
 
 import (
-	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -130,15 +129,28 @@ func verifyTrace(data []byte, wantNonce string) (verification, error) {
 	return out, nil
 }
 
+func emptyWitness(w jsontext.Value) bool {
+	if w.Compact() != nil {
+		return true
+	}
+	switch w.Kind() {
+	case '"':
+		return strings.TrimSpace(scalar(w)) == ""
+	case 'n':
+		return true
+	case '{', '[':
+		return len(w) == 2
+	}
+	return false
+}
+
 func refuted(data []byte, wantNonce string) bool {
 	var t trace
-	if novelty.Decode(data, &t) != nil || t.ChallengeNonce != wantNonce || t.Survived || t.CounterexamplesFound < 1 || len(t.Witnesses) == 0 {
+	if novelty.Decode(data, &t) != nil || t.ChallengeNonce != wantNonce || t.Survived {
 		return false
 	}
-	for _, w := range t.Witnesses {
-		if w.Compact() != nil || bytes.Equal(w, []byte("null")) || bytes.Equal(w, []byte("{}")) || bytes.Equal(w, []byte("[]")) || string(w) == `""` {
-			return false
-		}
+	if t.ExactArithmetic != nil && !*t.ExactArithmetic {
+		return false
 	}
-	return true
+	return len(t.Witnesses) > 0 && t.CounterexamplesFound >= len(t.Witnesses) && !slices.ContainsFunc(t.Witnesses, emptyWitness)
 }

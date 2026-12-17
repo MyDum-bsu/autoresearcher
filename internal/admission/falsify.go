@@ -25,21 +25,36 @@ type FalsifyOptions struct {
 	SweepKey   string
 	RepoRoot   string
 	Timeout    time.Duration
+
+	// Per-call test seam for heavyweight replays only. Repository pins and
+	// authorization are always checked; production callers cannot set this.
+	runControls func(context.Context, string) error
+}
+
+type pythonOptions struct {
+	dir       string
+	optimized bool
+	stdin     []byte
+}
+
+type candidateOptions struct {
+	mode, challenge string
+	optimized       bool
 }
 
 // python never searches an author-controlled PATH or forwards the caller's
 // environment, arguments, or child diagnostics. Every process shares one wall
 // deadline; cancellation kills its entire process group, including replay jobs.
-func python(ctx context.Context, dir string, optimized bool, stdin []byte, args ...string) ([]byte, error) {
+func python(ctx context.Context, opts pythonOptions, args ...string) ([]byte, error) {
 	flags := []string{"-B"}
-	if optimized {
+	if opts.optimized {
 		flags = append(flags, "-O")
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/python3", append(flags, args...)...)
 	novelty.ProcessGroup(cmd)
-	cmd.Dir = dir
+	cmd.Dir = opts.dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "PYTHONHASHSEED=0", "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
-	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdin = bytes.NewReader(opts.stdin)
 	var stdout, stderr novelty.LimitedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -53,8 +68,9 @@ func python(ctx context.Context, dir string, optimized bool, stdin []byte, args 
 }
 
 // Run exactly the snapshot that was hashed, not a path reopened by Python.
-func candidate(ctx context.Context, script []byte, optimized bool, mode, challenge string) ([]byte, error) {
-	data, err := python(ctx, "/", optimized, script, "-I", "-S", "-c", launcher, ScriptPath, "--mode", mode, "--challenge-nonce", challenge)
+func candidate(ctx context.Context, script []byte, opts candidateOptions) ([]byte, error) {
+	py := pythonOptions{dir: "/", optimized: opts.optimized, stdin: script}
+	data, err := python(ctx, py, "-I", "-S", "-c", launcher, ScriptPath, "--mode", opts.mode, "--challenge-nonce", opts.challenge)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCanned, err)
 	}
@@ -62,11 +78,26 @@ func candidate(ctx context.Context, script []byte, optimized bool, mode, challen
 }
 
 func verifyCandidate(ctx context.Context, script []byte, optimized bool, challenge string) (verification, error) {
-	data, err := candidate(ctx, script, optimized, "verify", challenge)
+	data, err := candidate(ctx, script, candidateOptions{mode: "verify", challenge: challenge, optimized: optimized})
 	if err != nil {
 		return verification{}, err
 	}
 	return verifyTrace(data, challenge)
+}
+
+func checkRefutation(ctx context.Context, script []byte) error {
+	negative := nonce()
+	for _, optimized := range []bool{false, true} {
+		opts := candidateOptions{mode: "self-test-refute", challenge: negative, optimized: optimized}
+		result, err := candidate(ctx, script, opts)
+		if err != nil {
+			return err
+		}
+		if !refuted(result, negative) {
+			return fmt.Errorf("%w: negative control did not refute (optimized=%t)", ErrCanned, optimized)
+		}
+	}
+	return nil
 }
 
 func checkCandidate(ctx context.Context, script []byte) (Receipt, error) {
@@ -91,13 +122,8 @@ func checkCandidate(ctx context.Context, script []byte) (Receipt, error) {
 	if slices.Equal(plain.grid, probe.grid) {
 		return Receipt{}, fmt.Errorf("%w: static sample grid", ErrCanned)
 	}
-	negative := nonce()
-	result, err := candidate(ctx, script, false, "self-test-refute", negative)
-	if err != nil {
+	if err := checkRefutation(ctx, script); err != nil {
 		return Receipt{}, err
-	}
-	if !refuted(result, negative) {
-		return Receipt{}, fmt.Errorf("%w: negative control did not refute", ErrCanned)
 	}
 	return Receipt{
 		SchemaVersion: ReceiptSchema, ScriptSHA256: sha(script), SamplePointsSHA256: sha(plain.points),
@@ -109,6 +135,28 @@ func checkCandidate(ctx context.Context, script []byte) (Receipt, error) {
 
 func (i intake) authorized(root *os.Root) bool {
 	return i.problem.BudgetCap.Valid(i.problem.Mode) && i.validSpec(root) && i.cleared(root, live)
+}
+
+// Reopen after calibration: no signature after an intake swap, policy
+// rotation, DND update or clearance expiry.
+func (i intake) stillAuthorized(root *os.Root, policyPath string) bool {
+	fresh, err := readIntake(root, policyPath)
+	return err == nil && reflect.DeepEqual(i, fresh) && fresh.authorized(root)
+}
+
+func (opts FalsifyOptions) execute(ctx context.Context, root *os.Root, pinned controls, domain string) (Receipt, error) {
+	script, err := read(root, ScriptPath, maxInput)
+	if err != nil {
+		return Receipt{}, ErrCanned
+	}
+	run := pinned.run
+	if opts.runControls != nil {
+		run = opts.runControls
+	}
+	if err := run(ctx, domain); err != nil {
+		return Receipt{}, err
+	}
+	return checkCandidate(ctx, script)
 }
 
 // FalsifyRun never signs a caller-supplied report. Only live authorization and
@@ -125,33 +173,26 @@ func FalsifyRun(ctx context.Context, opts FalsifyOptions) (Receipt, error) {
 	}
 	defer root.Close()
 	i, err := readIntake(root, opts.PolicyPath)
-	if err != nil || !i.authorized(root) {
-		return Receipt{}, errors.New("valid intake and live novelty clearance required")
-	}
-	controls, err := pinnedControls(opts.RepoRoot)
 	if err != nil {
 		return Receipt{}, err
 	}
-	key, err := sweepKey(opts.SweepKey, controls.repo, root.Name(), i.policy.SweepPub)
+	if !i.authorized(root) {
+		return Receipt{}, errors.New("valid intake and live novelty clearance required")
+	}
+	pinned, err := pinnedControls(opts.RepoRoot)
+	if err != nil {
+		return Receipt{}, err
+	}
+	key, err := sweepKey(opts.SweepKey, pinned.repo, root.Name(), i.policy.SweepPub)
 	if err != nil {
 		return Receipt{}, err
 	}
 	defer clear(key)
-	script, err := read(root, ScriptPath, maxInput)
-	if err != nil {
-		return Receipt{}, ErrCanned
-	}
-	if err := controls.run(ctx, i.problem.DomainProfile); err != nil {
-		return Receipt{}, err
-	}
-	r, err := checkCandidate(ctx, script)
+	r, err := opts.execute(ctx, root, pinned, i.problem.DomainProfile)
 	if err != nil {
 		return Receipt{}, err
 	}
-	// Reopen and compare the inputs after a potentially long calibration.
-	// No receipt after a swap, policy rotation, DND update or clearance expiry.
-	fresh, err := readIntake(root, opts.PolicyPath)
-	if err != nil || !reflect.DeepEqual(i, fresh) || !fresh.authorized(root) {
+	if !i.stillAuthorized(root, opts.PolicyPath) {
 		return Receipt{}, errors.New("falsification inputs changed or expired")
 	}
 	return i.sign(ctx, root, r, key)

@@ -3,6 +3,7 @@ package admission
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -59,17 +60,18 @@ func (c StructuredCriteria) valid(root *os.Root) bool {
 }
 
 func evidence(root *os.Root, ref string) bool {
-	// An earlier scorecard or a later stage must never justify its own admission.
-	stage, _, _ := strings.Cut(ref, "/")
+	// Only earlier artifacts may justify admission, never the scorecard or
+	// problem itself, even if a prior run has already materialized them.
+	stage, _, ok := strings.Cut(ref, "/")
+	if !ok || ref == ScorecardPath || ref == ProblemPath {
+		return false
+	}
 	switch stage {
-	case "04_proof", "05_verify", "06_paper", "07_referee":
-		return false
+	case "01_intake", "02_novelty", "03_falsify":
+		_, err := read(root, ref, 32<<20)
+		return err == nil
 	}
-	if ref == ScorecardPath || ref == ProblemPath || strings.TrimSpace(ref) == "" {
-		return false
-	}
-	_, err := read(root, ref, 32<<20)
-	return err == nil
+	return false
 }
 
 // No clock, absolute paths or launch arguments in the replayable scorecard.
@@ -138,16 +140,24 @@ func outside(dir, path string) bool {
 	return err == nil && !filepath.IsLocal(rel)
 }
 
+func loadExternalPolicy(runRoot, policyPath string) (novelty.Policy, error) {
+	path, err := cleanPath(policyPath)
+	if err != nil || !outside(runRoot, path) {
+		return novelty.Policy{}, errors.New("--clearance-policy must name an external, non-symlinked file")
+	}
+	policy, err := novelty.LoadPolicy(path)
+	if err != nil {
+		return novelty.Policy{}, fmt.Errorf("invalid --clearance-policy: %w", err)
+	}
+	return policy, nil
+}
+
 func readIntake(root *os.Root, policyPath string) (intake, error) {
-	p, err := loadProblem(root)
+	policy, err := loadExternalPolicy(root.Name(), policyPath)
 	if err != nil {
 		return intake{}, err
 	}
-	path, err := cleanPath(policyPath)
-	if err != nil || !outside(root.Name(), path) {
-		return intake{}, errors.New("external clearance policy required")
-	}
-	policy, err := novelty.LoadPolicy(path)
+	p, err := loadProblem(root)
 	if err != nil {
 		return intake{}, err
 	}
@@ -186,29 +196,27 @@ func ValidateIntake(runDir, policyPath string) (Problem, error) {
 	return i.problem, nil
 }
 
-func evaluate(root *os.Root, policyPath string, verify clearanceCheck) Scorecard {
-	i, err := readIntake(root, policyPath)
-	if err != nil {
-		return Scorecard{SchemaVersion: ScorecardSchema, Verdict: Reject, HardFail: true}
-	}
-	p := i.problem
+func evaluate(root *os.Root, p Problem, policy novelty.Policy, verify clearanceCheck) (Scorecard, error) {
 	data, err := novelty.Canonical(p)
 	if err != nil {
-		return Scorecard{SchemaVersion: ScorecardSchema, Verdict: Reject, HardFail: true}
+		return Scorecard{}, err
 	}
+	src, err := read(root, ChallengePath, 32<<20)
+	hasChallenge := err == nil
+	i := intake{p, policy, src}
 	s := Scorecard{
 		SchemaVersion: ScorecardSchema, RunID: p.RunID, ProblemID: p.ProblemID, ProblemSHA256: sha(data),
 		Mode: p.Mode, ProverFamily: p.ProverFamily, StructuredCriteria: p.StructuredCriteria,
-		SpecIntegrity: i.validSpec(root), NoveltyClearance: i.cleared(root, verify),
-		FalsifySignal: validReceipt(root, p, i.policy), CriteriaValid: p.StructuredCriteria.valid(root),
+		SpecIntegrity: hasChallenge && i.validSpec(root), NoveltyClearance: hasChallenge && i.cleared(root, verify),
+		FalsifySignal: validReceipt(root, p, policy), CriteriaValid: p.StructuredCriteria.valid(root),
 		BudgetValid: p.BudgetCap.Valid(p.Mode),
 	}
 	s.decide(p)
-	return s
+	return s, nil
 }
 
 // Evaluate recomputes admission read-only with live clearance. A failed gate
-// returns a REJECT scorecard; an inaccessible run directory returns an error.
+// returns REJECT; an inaccessible run directory or invalid policy is an error.
 func Evaluate(runDir, policyPath string) (Scorecard, error) {
 	return evaluateDir(runDir, policyPath, live)
 }
@@ -225,7 +233,15 @@ func evaluateDir(runDir, policyPath string, verify clearanceCheck) (Scorecard, e
 		return Scorecard{}, err
 	}
 	defer root.Close()
-	return evaluate(root, policyPath, verify), nil
+	policy, err := loadExternalPolicy(root.Name(), policyPath)
+	if err != nil {
+		return Scorecard{}, err
+	}
+	p, err := loadProblem(root)
+	if err != nil {
+		return Scorecard{SchemaVersion: ScorecardSchema, Verdict: Reject, HardFail: true}, nil
+	}
+	return evaluate(root, p, policy, verify)
 }
 
 // Admit is the only scorecard writer and cannot select archival verification.
@@ -235,7 +251,18 @@ func Admit(runDir, policyPath string) (Scorecard, error) {
 		return Scorecard{}, err
 	}
 	defer root.Close()
-	s := evaluate(root, policyPath, live)
+	policy, err := loadExternalPolicy(root.Name(), policyPath)
+	if err != nil {
+		return Scorecard{}, err
+	}
+	p, err := loadProblem(root)
+	if err != nil {
+		return Scorecard{}, fmt.Errorf("invalid %s: %w", ProblemPath, err)
+	}
+	s, err := evaluate(root, p, policy, live)
+	if err != nil {
+		return Scorecard{}, err
+	}
 	return s, publish(root, ScorecardPath, s)
 }
 

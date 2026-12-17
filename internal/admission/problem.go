@@ -89,7 +89,9 @@ func (p Problem) validFamilies(policy novelty.Policy) bool {
 		policy.RedTeamPubs[p.RefereeFamily] != nil && p.RefereeFamily != p.ProverFamily
 }
 
-var leanName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$`)
+const namePattern = `[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*`
+
+var leanName = regexp.MustCompile(`^` + namePattern + `$`)
 
 // ToCandidateManifest constructs exactly the Lean parameters used by
 // verifier.Options.Preflight. Do not copy arbitrary caller-provided parameters.
@@ -144,42 +146,114 @@ func LoadProblem(runDir string) (Problem, error) {
 	return loadProblem(root)
 }
 
-// Match a declared name, not a reference, prefix, comment or quoted example.
-// Like the verifier, permit the implicit outer Challenge namespace.
-var declaration = regexp.MustCompile(`^(?:@\[[^]]+\]\s+)*(?:(?:public|protected|noncomputable)\s+)*(?:theorem|lemma|def|abbrev|opaque)\s+([A-Za-z_][A-Za-z0-9_'.]*)(?:\s|:|\(|\{|\[|$)`)
+// A universe binder (foo.{u}) is not a component of the declaration name.
+var declaration = regexp.MustCompile(`^(?:@\[[^]]+\]\s+)*(?:(?:public|protected|noncomputable)\s+)*(?:theorem|lemma|def|abbrev|opaque)\s+(` + namePattern + `)(?:\.\{|\s|:|\(|\{|\[|$)`)
 
-func declares(src, target string) bool {
-	var scopes []string
-	var namespace string
-	for line := range strings.SplitSeq(verifier.StripLeanCommentsAndStrings(src), "\n") {
-		line = strings.TrimSpace(line)
-		if m := declaration.FindStringSubmatch(line); m != nil {
-			name := namespace + m[1]
-			if name == target || name == "Challenge."+target {
-				return true
-			}
+// The verifier intentionally retains executable interpolation bodies to scan
+// for forbidden terms. They cannot introduce top-level commands. Mask them
+// here, ignoring nested quote delimiters until the matching brace closes.
+func declarationText(src string) string {
+	clean := []byte(verifier.StripLeanCommentsAndStrings(src))
+	quoted, depth := false, 0
+	for i, ch := range clean {
+		if !quoted {
+			quoted = ch == '"'
 			continue
 		}
-		words := strings.Fields(line)
-		if len(words) == 0 {
-			continue
-		}
-		switch words[0] {
-		case "namespace":
-			if len(words) != 2 {
-				return false
+		clean[i] = ' '
+		switch ch {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
 			}
-			scopes = append(scopes, namespace)
-			namespace += words[1] + "."
-		case "section", "noncomputable":
-			scopes = append(scopes, namespace)
-		case "end":
-			if n := len(scopes); n > 0 {
-				namespace, scopes = scopes[n-1], scopes[:n-1]
-			}
+		case '"':
+			quoted = depth != 0
 		}
 	}
-	return false
+	return string(clean)
+}
+
+type leanScope struct {
+	name      string
+	namespace bool
+}
+
+type leanScopes []leanScope
+
+func (s leanScopes) qualify(name string) string {
+	var prefix strings.Builder
+	for _, frame := range s {
+		if frame.namespace {
+			prefix.WriteString(frame.name)
+			prefix.WriteByte('.')
+		}
+	}
+	return prefix.String() + name
+}
+
+// namespace A.B introduces two scopes: end B leaves A, end A.B closes both.
+func (s *leanScopes) close(label string) bool {
+	parts := strings.Split(label, ".")
+	for j := len(parts) - 1; j >= 0; j-- {
+		n := len(*s)
+		if n == 0 || label != "" && (*s)[n-1].name != parts[j] {
+			return false
+		}
+		*s = (*s)[:n-1]
+	}
+	return true
+}
+
+func (s *leanScopes) command(words []string) bool {
+	if words[0] == "noncomputable" {
+		if len(words) < 2 || words[1] != "section" {
+			return true
+		}
+		words = words[1:]
+	}
+	var label string
+	if len(words) > 1 {
+		label = words[1]
+	}
+	switch words[0] {
+	case "namespace":
+		if len(words) != 2 {
+			return false
+		}
+		for _, name := range strings.Split(label, ".") {
+			*s = append(*s, leanScope{name: name, namespace: true})
+		}
+	case "section":
+		*s = append(*s, leanScope{name: label})
+	case "end":
+		return s.close(label)
+	}
+	return true
+}
+
+// Match exactly one goal using auditor.lean's explicit/fallback namespace rules.
+func declares(src string, p Problem) bool {
+	goal := p.ChallengeDecl
+	implicit := !strings.Contains(goal, ".")
+	if goal == "" {
+		goal = p.TargetDecl
+	}
+	var scopes leanScopes
+	matches := 0
+	for line := range strings.SplitSeq(declarationText(src), "\n") {
+		line = strings.TrimSpace(line)
+		if m := declaration.FindStringSubmatch(line); m != nil {
+			name := scopes.qualify(m[1])
+			if name == goal || implicit && name == "Challenge."+goal {
+				matches++
+			}
+		} else if words := strings.Fields(line); len(words) > 0 && !scopes.command(words) {
+			return false
+		}
+	}
+	return matches == 1
 }
 
 func specIntegrity(root *os.Root, p Problem, src []byte) bool {
@@ -190,5 +264,5 @@ func specIntegrity(root *os.Root, p Problem, src []byte) bool {
 		return false
 	}
 	sorry, forbidden := verifier.ScanStaticForbidden(string(src))
-	return sorry == 0 && len(forbidden) == 0 && declares(string(src), p.TargetDecl)
+	return sorry == 0 && len(forbidden) == 0 && declares(string(src), p)
 }

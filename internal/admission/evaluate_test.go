@@ -140,6 +140,7 @@ func TestSpecIntegrityAndLiveDND(t *testing.T) {
 		"forbidden":       runfixture.Challenge + "\n#eval 1",
 		"comment":         "/- /- ignored -/\n" + runfixture.Challenge + "-/\n",
 		"literal":         "def s := \"\n" + runfixture.Challenge + "\"\n",
+		"interpolation":   "def decoy : String := s!\"{\ntheorem Example.square : Prop := True\n}\"\n",
 		"reference":       "#check Example.square\n",
 		"prefix":          "theorem Example.square' : True := trivial\n",
 		"wrong namespace": "namespace Other\ndef square := True\nend Other\n",
@@ -239,7 +240,7 @@ func TestFamiliesAndEvidence(t *testing.T) {
 	t.Parallel()
 	r := runfixture.New(t)
 	base := r.P
-	for _, field := range []string{"prover", "model", "reviewer", "referee", "unknown", "rationale"} {
+	for _, field := range []string{"prover", "model", "reviewer", "referee", "unknown", "rationale", "impact risk", "readiness risk", "fit risk"} {
 		r.P = base
 		switch field {
 		case "prover":
@@ -254,27 +255,60 @@ func TestFamiliesAndEvidence(t *testing.T) {
 			r.P.ReviewerFamily = "other"
 		case "rationale":
 			r.P.StructuredCriteria.PublicationFit.Rationale = " \t "
+		case "impact risk":
+			r.P.StructuredCriteria.ScientificImpact.RiskLevel = "low"
+		case "readiness risk":
+			r.P.StructuredCriteria.MathlibReadiness.RiskLevel = "medium"
+		case "fit risk":
+			r.P.StructuredCriteria.PublicationFit.RiskLevel = "medium"
 		}
 		r.WriteProblem(t)
 		evaluate(t, r, a.Reject)
 	}
 	r.P = base
+	r.P.StructuredCriteria.MathlibReadiness.EvidenceRef = a.ClearancePath
+	r.P.StructuredCriteria.PublicationFit.EvidenceRef = a.ReceiptPath
+	r.WriteProblem(t)
+	card, err := a.Admit(r.Dir, r.K.Config.PolicyPath)
+	if err != nil || !card.Admitted() || a.CheckScorecard(r.Dir, card) != nil {
+		t.Fatal("positive control needs a real scorecard and all three evidence stages", err)
+	}
+	for _, ref := range invalidEvidence(t, r) {
+		r.P.StructuredCriteria.ScientificImpact.EvidenceRef = ref
+		r.WriteProblem(t)
+		got := evaluate(t, r, a.Reject)
+		if got.CriteriaValid || !got.SpecIntegrity || !got.NoveltyClearance || !got.FalsifySignal {
+			t.Fatalf("expected only an evidence failure for %q: %+v", ref, got)
+		}
+	}
+}
+
+func invalidEvidence(t *testing.T, r *runfixture.Run) []string {
+	t.Helper()
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "evidence"), []byte("external"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for name, path := range map[string]string{"escape": outside, "file": filepath.Join(outside, "evidence"), "inside": a.ExtractsPath} {
-		if err := os.Symlink(path, r.Path(name)); err != nil {
+	for name, path := range map[string]string{"escape": outside, "file": filepath.Join(outside, "evidence"), "inside": "source_extracts.md"} {
+		if err := os.Symlink(path, r.Path("01_intake/"+name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, ref := range []string{"escape/evidence", "file", "inside", "../escape", "missing", "01_intake", a.ScorecardPath, "", r.Path(a.ExtractsPath)} {
-		r.P.StructuredCriteria.ScientificImpact.EvidenceRef = ref
-		r.WriteProblem(t)
-		if evaluate(t, r, a.Reject).CriteriaValid {
-			t.Fatalf("accepted evidence: %q", ref)
-		}
+	if err := os.Link(filepath.Join(outside, "evidence"), r.Path("01_intake/hardlink")); err != nil {
+		t.Fatal(err)
 	}
+	r.Put(t, "other.md", []byte("unscoped"))
+	refs := []string{"01_intake/escape/evidence", "01_intake/file", "01_intake/inside", "01_intake/hardlink",
+		"01_intake/../other.md", "01_intake/missing", "01_intake", a.ProblemPath, a.ScorecardPath, "other.md", "", r.Path(a.ExtractsPath)}
+	for _, dir := range []string{"04_proof", "05_verify", "06_paper", "07_referee", "08_posthoc"} {
+		if err := os.Mkdir(r.Path(dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		ref := dir + "/fake.md"
+		r.Put(t, ref, []byte("post-hoc evidence"))
+		refs = append(refs, ref)
+	}
+	return refs
 }
 
 func TestReceiptBinding(t *testing.T) {
@@ -324,10 +358,7 @@ func TestScorecardReplayAndArchival(t *testing.T) {
 	if card, err := a.EvaluateAt(r.Dir, policy, stale); err != nil || card.Verdict != a.Reject {
 		t.Fatal(card, err)
 	}
-	past := time.Now().Add(-3 * time.Hour).UTC().Format(time.RFC3339)
-	r.B.Sweep.CheckedAt, r.B.Vote.CheckedAt = past, past
-	r.K.Sign(&r.B)
-	testkeys.Write(t, r.K.Config.ClearancePath, r.B)
+	expireClearance(t, r)
 	if evaluate(t, r, a.Reject).NoveltyClearance {
 		t.Fatal("expired clearance accepted live")
 	}
@@ -348,6 +379,103 @@ func TestScorecardReplayAndArchival(t *testing.T) {
 	testkeys.Write(t, r.Path(a.ScorecardPath), bad)
 	if a.CheckScorecard(r.Dir, got) == nil {
 		t.Fatal("forged scorecard accepted")
+	}
+}
+
+func TestInvalidPolicyNeverPublishes(t *testing.T) {
+	t.Parallel()
+	r := runfixture.New(t)
+	card, err := a.Admit(r.Dir, r.K.Config.PolicyPath)
+	if err != nil || !card.Admitted() {
+		t.Fatal("no valid scorecard", err)
+	}
+	path := r.Path(a.ScorecardPath)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policies := r.UntrustedPolicies(t)
+	policies["empty"] = ""
+	for name, path := range policies {
+		t.Run(name, func(t *testing.T) {
+			for _, check := range []func(string, string) (a.Scorecard, error){a.Evaluate, a.EvaluateArchival, a.Admit} {
+				got, err := check(r.Dir, path)
+				if err == nil || got != (a.Scorecard{}) || !strings.Contains(err.Error(), "--clearance-policy") {
+					t.Fatalf("policy did not fail before evaluation: %+v %v", got, err)
+				}
+				if name == "in-repo" && !strings.Contains(err.Error(), "outside workspace") {
+					t.Fatal("in-repo policy reached the JSON parser", err)
+				}
+			}
+		})
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || a.CheckScorecard(r.Dir, card) != nil {
+		t.Fatal("policy error wrote or replaced the existing scorecard", err)
+	}
+}
+
+func TestAdmitRequiresProblemAndRealOutputDirectory(t *testing.T) {
+	t.Parallel()
+	r := runfixture.New(t)
+	policy := r.K.Config.PolicyPath
+	unrelated := t.TempDir()
+	if _, err := a.Admit(unrelated, policy); err == nil {
+		t.Fatal("admitted an unrelated directory")
+	}
+	if files, err := os.ReadDir(unrelated); err != nil || len(files) != 0 {
+		t.Fatal("missing problem created files", err)
+	}
+	r.P.ChallengeFile = "01_intake/other.lean"
+	r.Put(t, r.P.ChallengeFile, []byte(runfixture.Challenge))
+	r.WriteProblem(t)
+	if _, err := a.Admit(r.Dir, policy); err == nil {
+		t.Fatal("accepted a substituted challenge path")
+	}
+	if _, err := os.Stat(r.Path(a.ScorecardPath)); !os.IsNotExist(err) {
+		t.Fatal("invalid problem published a scorecard")
+	}
+	r.P.ChallengeFile = a.ChallengePath
+	r.WriteProblem(t)
+	if err := os.Rename(r.Path("03_falsify"), r.Path("saved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("saved", r.Path("03_falsify")); err != nil {
+		t.Fatal(err)
+	}
+	if evaluate(t, r, a.Reject).FalsifySignal {
+		t.Fatal("read receipt via symlinked stage directory")
+	}
+	if _, err := a.Admit(r.Dir, policy); err == nil {
+		t.Fatal("published through a symlinked stage directory")
+	}
+	if _, err := os.Stat(r.Path(a.ScorecardPath)); !os.IsNotExist(err) {
+		t.Fatal("redirected scorecard write")
+	}
+}
+
+func TestMissingChallengeKeepsIndependentGates(t *testing.T) {
+	t.Parallel()
+	r := runfixture.New(t)
+	if err := os.Rename(r.Path(a.ChallengePath), r.Path("01_intake/saved.lean")); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"missing", "symlink"} {
+		if kind == "symlink" {
+			if err := os.Symlink("saved.lean", r.Path(a.ChallengePath)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := a.Admit(r.Dir, r.K.Config.PolicyPath)
+		if err != nil || got.Verdict != a.Reject || !got.HardFail || got.SpecIntegrity || got.NoveltyClearance {
+			t.Fatalf("%s challenge: %+v %v", kind, got, err)
+		}
+		if got.RunID != r.P.RunID || got.ProblemID != r.P.ProblemID || !got.FalsifySignal || !got.CriteriaValid || !got.BudgetValid || got.Sum != 30 {
+			t.Fatalf("%s lost independent evidence: %+v", kind, got)
+		}
+		if err := a.CheckScorecard(r.Dir, got); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

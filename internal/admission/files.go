@@ -92,7 +92,7 @@ func read(root *os.Root, path string, limit int64) ([]byte, error) {
 		return nil, errFile
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !os.SameFile(st, before) {
+	if st, err := f.Stat(); err != nil || !os.SameFile(st, before) || st.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return nil, errFile
 	}
 	return contents(f, limit)

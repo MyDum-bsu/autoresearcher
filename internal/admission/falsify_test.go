@@ -53,7 +53,7 @@ func TestExactRunner(t *testing.T) {
 		t.Fatal("script changed during execution")
 	}
 	// Verify the receipt hashes independently against Python's lossless json.dumps.
-	out, err := candidate(t.Context(), []byte(goodScript), false, "verify", strings.Repeat("9", 64))
+	out, err := candidate(t.Context(), []byte(goodScript), candidateOptions{mode: "verify", challenge: strings.Repeat("9", 64)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestExactRunner(t *testing.T) {
 v=json.load(sys.stdin)
 for item in (v,v["sample_points"]):
     print(hashlib.sha256(json.dumps(item,sort_keys=True,separators=(",",":")).encode()).hexdigest())`
-	want, err := python(t.Context(), "/", false, out, "-I", "-S", "-c", canonical)
+	want, err := python(t.Context(), pythonOptions{dir: "/", stdin: out}, "-I", "-S", "-c", canonical)
 	if err != nil || string(want) != sha(v.stdout)+"\n"+sha(v.points)+"\n" {
 		t.Fatal("lossy integer canonicalization", err)
 	}
@@ -99,6 +99,8 @@ print(json.dumps(dict(challenge_nonce="fixed",survived=ok,counterexamples_found=
 		"not exact":                 {"exact_arithmetic=True", "exact_arithmetic=False"},
 		"unknown field":             {"lhs_num=lhs.numerator", "extra=0,lhs_num=lhs.numerator"},
 		"no negative control":       {`args.mode == "self-test-refute"`, "False"},
+		"assert-only refutation":    {"if residual:", "try:\n        assert not residual\n    except AssertionError:"},
+		"blank witness":             {"witnesses=witnesses", `witnesses=["   "] if witnesses else []`},
 		"no negative witness":       {"witnesses=witnesses", "witnesses=[]"},
 		"no negative count":         {"counterexamples_found=len(witnesses)", "counterexamples_found=0"},
 		"wrong negative nonce":      {"challenge_nonce=args.challenge_nonce", `challenge_nonce="static" if witnesses else args.challenge_nonce`},
@@ -110,8 +112,12 @@ print(json.dumps(dict(challenge_nonce="fixed",survived=ok,counterexamples_found=
 			if script == goodScript {
 				t.Fatal("fixture mutation missing")
 			}
-			if _, err := checkCandidate(t.Context(), []byte(script)); !errors.Is(err, ErrCanned) {
+			_, err := checkCandidate(t.Context(), []byte(script))
+			if !errors.Is(err, ErrCanned) {
 				t.Fatalf("accepted bad signal: %v", err)
+			}
+			if name == "assert-only refutation" && !strings.Contains(err.Error(), "optimized=true") {
+				t.Fatalf("expected only the optimized negative control to fail: %v", err)
 			}
 		})
 	}
@@ -126,6 +132,8 @@ func TestNegativeTraceIsClosed(t *testing.T) {
 		{`"survived":false,`, ""}, {`"survived":false`, `"survived":null`},
 		{`"survived":false`, `"survived":true,"survived":false`},
 		{`{"x":1}`, `{"x":1,"x":2}`}, {`{"x":1}`, `null`}, {`{"x":1}`, `{}`},
+		{`{"x":1}`, `[]`}, {`{"x":1}`, `" \t\u2003"`}, {`{"x":1}`, `{"x":1},{"x":2}`},
+		{`"survived":false`, `"survived":false,"exact_arithmetic":false`},
 		{`"challenge_nonce":"n"`, `"challenge_nonce":"n","other":1`},
 	} {
 		if refuted([]byte(strings.Replace(ok, tc[0], tc[1], 1)), "n") {
@@ -140,15 +148,18 @@ func TestSandboxAndDeadline(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("sentinel"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := fmt.Sprintf(`import os,socket,sys
+	script := fmt.Sprintf(`import os, resource, socket
 if "AR_PRIVATE_SENTINEL" in os.environ or "HOME" in os.environ or "PYTHONPATH" in os.environ:
     raise SystemExit(1)
-for fn in [lambda: open(%q), lambda: open(%q,"w"), lambda: open("/proc/self/cmdline"), lambda: socket.socket()]:
+for fn in [lambda: open(%q), lambda: open(%q,"w"), lambda: open("/proc/self/cmdline"), socket.socket,
+           lambda: resource.prlimit(os.getppid(), resource.RLIMIT_FSIZE, (12345, 12345)),
+           lambda: os.fork(), lambda: os.kill(os.getppid(), 0)]:
     try: fn()
     except PermissionError: continue
     raise SystemExit(2)
 print("confined")`, sentinel, sentinel)
-	out, err := candidate(t.Context(), []byte(script), false, "verify", nonce())
+	opts := candidateOptions{mode: "verify", challenge: nonce()}
+	out, err := candidate(t.Context(), []byte(script), opts)
 	if err != nil || string(out) != "confined\n" {
 		t.Fatal("unsafe Python environment", err)
 	}
@@ -156,11 +167,11 @@ print("confined")`, sentinel, sentinel)
 	defer cancel()
 	start := time.Now()
 	// A surviving child would keep the output pipe open until WaitDelay.
-	_, err = python(ctx, "/", false, nil, "-I", "-S", "-c", `import os,time; os.fork(); time.sleep(15)`)
+	_, err = python(ctx, pythonOptions{dir: "/"}, "-I", "-S", "-c", `import os,time; os.fork(); time.sleep(15)`)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
 		t.Fatalf("process group not stopped promptly: %v", err)
 	}
-	if _, err := candidate(t.Context(), []byte(`print("x" * (3 << 20))`), false, "verify", nonce()); !errors.Is(err, ErrCanned) {
+	if _, err := candidate(t.Context(), []byte(`print("x" * (3 << 20))`), opts); !errors.Is(err, ErrCanned) {
 		t.Fatalf("oversized stdout: %v", err)
 	}
 }
