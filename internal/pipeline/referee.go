@@ -80,13 +80,18 @@ func (r *run) siam(formalSession string) error {
 	return nil
 }
 
-// Restrict whitespace to the current line: neither narrative mentions nor
-// a second (even identical) decision can stand in for one explicit verdict.
-var verdictLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:final|editorial)[ \t]+)?verdict[ \t]*:[ \t]*\*{0,2}(READY_FOR_ARXIV|APPROVED_FOR_ARCHIVE|REVISE|REJECT|HOLD|REWORK|APPROVE|REQUEST_CHANGES)\*{0,2}\.?[ \t\r]*$`)
+// Count verdict lines before interpreting their values: an unknown or empty
+// decision must not disappear next to an otherwise valid approval.
+var verdictLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:final|editorial)[ \t]+)?verdict[ \t]*:(.*)$`)
 
 func singleVerdict(text []byte, want string) bool {
 	matches := verdictLine.FindAllSubmatch(text, 2)
-	return len(matches) == 1 && string(matches[0][1]) == want
+	if len(matches) != 1 {
+		return false
+	}
+	value := strings.TrimSpace(string(matches[0][1]))
+	value = strings.TrimSpace(strings.TrimSuffix(value, "."))
+	return value == want || value == "**"+want+"**"
 }
 
 func (a RefereeAudit) approves(text []byte) bool {

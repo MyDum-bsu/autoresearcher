@@ -156,6 +156,7 @@ func TestTwoIndependentReviews(t *testing.T) {
 func checkVerdictLines(t *testing.T, f *runfixture.Run, r *run, siam RefereeAudit) {
 	t.Helper()
 	for _, text := range []string{"NOT_READY_FOR_ARXIV", "NOT READY_FOR_ARXIV", "Verdict: REJECT ... READY_FOR_ARXIV",
+		"Verdict: MAJOR REVISION\nFinal verdict: READY_FOR_ARXIV",
 		"Verdict: REJECT\nFinal verdict: READY_FOR_ARXIV", "Verdict: READY_FOR_ARXIV\nVerdict: READY_FOR_ARXIV"} {
 		bindReport(t, f, siam, text)
 		if err := r.referee(); err == nil || !strings.Contains(err.Error(), "missing SIAM approval verdict") {

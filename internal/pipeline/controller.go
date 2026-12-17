@@ -281,6 +281,16 @@ func (c *controller) charge(ctx context.Context, completed int) error {
 	return err
 }
 
+func (c *controller) stopCause(ctx context.Context) error {
+	if c.capped() {
+		return ErrGuardStop
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errors.New("worker exited without a verified proof")
+}
+
 // No further model compute is allowed. Re-scan after termination (a stall
 // decision may have raced a final write), then await the matching kernel
 // check or start one last check of the frozen bytes under the same deadline.
@@ -288,10 +298,7 @@ func (c *controller) finishAttempt(ctx context.Context) error {
 	_ = c.worker.stop()
 	frozen, err := scan(c.root)
 	if err != nil || !frozen.ready() {
-		if !c.capped() {
-			return errors.New("worker exited without a complete proof")
-		}
-		return ErrGuardStop
+		return c.stopCause(ctx)
 	}
 	c.update(frozen)
 	if c.checking != nil {
@@ -299,13 +306,13 @@ func (c *controller) finishAttempt(ctx context.Context) error {
 			return nil
 		}
 		if c.attempt == frozen.fingerprint || ctx.Err() != nil {
-			return ErrGuardStop
+			return c.stopCause(ctx)
 		}
 	}
 	c.attempt = ""
 	c.tryVerify(ctx)
 	if !c.await(ctx) {
-		return ErrGuardStop
+		return c.stopCause(ctx)
 	}
 	return nil
 }

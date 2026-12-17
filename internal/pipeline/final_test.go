@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,6 +136,47 @@ func TestRejectedFinalWaveStopsAndReports(t *testing.T) {
 	}
 	dead(t, f)
 	assertAbsent(t, f.Path(auditPath))
+}
+
+// The very first observation sees a finished worker and a statically clean
+// stub, so verification starts in finishAttempt, never in the polling loop.
+func uncappedExit(t *testing.T) (*runfixture.Run, *controller) {
+	t.Helper()
+	f := sample(t)
+	bin := fakeHerdr(t, f.Dir, false)
+	t.Setenv("HC_REPLY", `{"state":"finished"}`)
+	must(t, os.WriteFile(filepath.Join(bin, "proof"), []byte("def stub := 0\n"), 0600))
+	c := testController(t, f)
+	c.limit = 10 * time.Second
+	return f, c
+}
+
+func TestUncappedExitRejectedStub(t *testing.T) {
+	f, c := uncappedExit(t)
+	c.verify = func(context.Context, verifier.Options) (verifier.Receipt, error) {
+		return verifier.Receipt{Status: "rejected", FailureCode: "STATEMENT_DRIFT"}, errors.New("missing target")
+	}
+	meta, err := c.execute(t.Context(), ProofOptions{PollInterval: time.Hour})
+	if err == nil || errors.Is(err, ErrGuardStop) || c.last.FailureCode != "STATEMENT_DRIFT" || meta != (RunMeta{}) {
+		t.Fatal("uncapped rejection misclassified", meta, err)
+	}
+	assertAbsent(t, f.Path(metaPath), f.Path(auditPath), f.Path(barrierPath))
+}
+
+func TestUncappedExitParentCanceledDuringVerification(t *testing.T) {
+	f, c := uncappedExit(t)
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c.verify = func(ctx context.Context, _ verifier.Options) (verifier.Receipt, error) {
+		cancel()
+		<-ctx.Done()
+		return verifier.Receipt{}, ctx.Err()
+	}
+	meta, err := c.execute(parent, ProofOptions{PollInterval: time.Hour})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrGuardStop) || meta != (RunMeta{}) {
+		t.Fatal("uncapped cancellation misclassified", meta, err)
+	}
+	assertAbsent(t, f.Path(metaPath), f.Path(auditPath), f.Path(barrierPath))
 }
 
 func TestLocalExitReapsGroupBeforeVerification(t *testing.T) {
