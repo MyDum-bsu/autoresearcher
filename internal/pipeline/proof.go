@@ -87,7 +87,10 @@ func solutionFiles(root *os.Root) ([]string, error) {
 	}
 	var files []string
 	err := fs.WalkDir(root.FS(), solutionDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
 			return errUnsafe
 		}
 		if !d.IsDir() && strings.HasSuffix(path, ".lean") {
@@ -111,7 +114,30 @@ func (s screen) ready() bool {
 	return s.fingerprint != "" && s.sorry == 0 && len(s.forbidden) == 0
 }
 
+type sourceReader func(*os.Root, string, int64) ([]byte, error)
+
 func scan(root *os.Root) (screen, error) {
+	return scanWith(root, readOnce)
+}
+
+// A rename or deletion invalidates the whole inventory, not just one file.
+// An unsafe alias is a policy violation, never a reason to keep retrying.
+func scanWith(root *os.Root, readSource sourceReader) (screen, error) {
+	var err error
+	for range 3 {
+		var s screen
+		s, err = scanOnce(root, readSource)
+		if err == nil {
+			return s, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errRotated) {
+			break
+		}
+	}
+	return screen{}, err
+}
+
+func scanOnce(root *os.Root, readSource sourceReader) (screen, error) {
 	var result screen
 	files, err := solutionFiles(root)
 	if err != nil || len(files) == 0 {
@@ -120,7 +146,7 @@ func scan(root *os.Root) (screen, error) {
 	h := sha256.New()
 	hasSource := false
 	for _, name := range files {
-		data, err := read(root, name, maxSource)
+		data, err := readSource(root, name, maxSource)
 		if err != nil {
 			return result, err
 		}
@@ -153,7 +179,7 @@ func (r *run) audit() error {
 // verifier.applyAuditOK. It must still be the intake's effective goal.
 func (r *run) bound(rec verifier.Receipt) bool {
 	p := r.problem
-	if rec.Outcome == "archive_replay" || rec.ChallengeSHA256 != p.ChallengeSHA256 || rec.TargetDecl != p.TargetDecl {
+	if rec.Outcome != "" || rec.ChallengeSHA256 != p.ChallengeSHA256 || rec.TargetDecl != p.TargetDecl {
 		return false
 	}
 	if !fs.ValidPath(rec.ChallengePath) || filepath.Base(rec.ChallengePath) != "Challenge.lean" || strings.ContainsAny(rec.ChallengePath, "\\%\x00") {

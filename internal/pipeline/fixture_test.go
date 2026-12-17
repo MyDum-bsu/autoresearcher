@@ -131,7 +131,7 @@ func complete(t testing.TB) *runfixture.Run {
 		ExplorerHTMLSHA256: hash(htmlPath), TableChecks: []TableCheck{{Producer: "grid", MetricsPath: metric, Label: "tab:points"}}}
 	testkeys.Write(t, r.Path(buildPath), build)
 	r.Put(t, defensePath, []byte(strings.Repeat("Защита доказательства. ", 10)))
-	r.Put(t, formalistReport, []byte("Formal review: APPROVE"))
+	r.Put(t, formalistReport, []byte("Formal review\nVerdict: APPROVE\n"))
 	r.Put(t, refereeReport, []byte("Editorial verdict: READY_FOR_ARXIV."))
 	bindings := Bindings{build.PaperTeXSHA256, build.PaperPDFSHA256, hash(claimsPath), hash(auditPath)}
 	formal := Review{bindings, "gpt-6.3-astra-persistent", "first", "APPROVE", hash(formalistReport)}

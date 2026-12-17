@@ -63,8 +63,12 @@ func TestArchiveIsNotAdmission(t *testing.T) {
 	t.Parallel()
 	r := complete(t)
 	before := load(t, r.Path(admission.ScorecardPath))
+	valid := archive(t, r, r.P.TargetDecl)
+	var env novelty.ArchiveEnvelope
+	must(t, novelty.Decode(load(t, valid), &env))
+	pinArchive(t, r, env.Manifest)
 	launch := checkedProof(t, r)
-	must(t, launch.freshForLaunch())
+	must(t, launch.freshClearance())
 	// The receipt timestamp now appears to be inside the expired signed TTL.
 	forged := artifact[verifier.Receipt](t, r, auditPath)
 	old := time.Now().UTC().Add(-48 * time.Hour)
@@ -72,19 +76,16 @@ func TestArchiveIsNotAdmission(t *testing.T) {
 	r.B.Sweep.CheckedAt, r.B.Vote.CheckedAt = old.Format(time.RFC3339), old.Format(time.RFC3339)
 	r.K.Sign(&r.B)
 	testkeys.Write(t, r.Path(admission.ClearancePath), r.B)
-	if launch.freshForLaunch() == nil {
+	if launch.freshClearance() == nil {
 		t.Fatal("clearance expired during setup but launch remained enabled")
 	}
 	original := load(t, r.Path(auditPath))
 	testkeys.Write(t, r.Path(auditPath), forged)
 	runCheck(t, r, 7, 2, "")
-	valid := archive(t, r, r.P.TargetDecl)
 	runCheck(t, r, 5, 0, valid)
 	r.Put(t, auditPath, original)
 	runCheck(t, r, 7, 0, valid)
 	runCheck(t, r, 3, 2, archive(t, r, "other"))
-	var env novelty.ArchiveEnvelope
-	must(t, novelty.Decode(load(t, valid), &env))
 	env.Signature[0] ^= 1
 	testkeys.Write(t, valid, env)
 	runCheck(t, r, 3, 2, valid)
@@ -107,6 +108,27 @@ func TestArchiveIsNotAdmission(t *testing.T) {
 		t.Fatalf("expired proof error = %v", err)
 	}
 	assertAbsent(t, r.Path("started"), r.Path(proofDir))
+}
+
+// Prove that novelty's legacy policy-pinned branch really accepts these bare
+// bytes, so Stage 2's stronger signed-envelope precheck is the rejecting gate.
+func pinArchive(t *testing.T, r *runfixture.Run, manifest novelty.ArchiveManifest) {
+	t.Helper()
+	bare := filepath.Join(t.TempDir(), "bare.json")
+	testkeys.Write(t, bare, manifest)
+	r.K.P.ArchiveManifestSHA256 = digest(load(t, bare))
+	testkeys.Write(t, r.K.Config.PolicyPath, r.K.P)
+	r.B.Sweep.PolicySHA256, r.B.Vote.PolicySHA256 = r.K.P.Digest(), r.K.P.Digest()
+	r.K.Sign(&r.B)
+	testkeys.Write(t, r.Path(admission.ClearancePath), r.B)
+	cfg := novelty.Config{PolicyPath: r.K.Config.PolicyPath, Domain: r.P.DomainProfile, ReplayArchive: true, ArchiveManifest: bare}
+	auth, err := novelty.RequireClearance(t.Context(), novelty.Request{Config: cfg, Track: r.P.Track, Kind: novelty.Lean,
+		Path: r.Path(admission.ChallengePath), TargetDecl: r.P.TargetDecl, VerifyOnly: true})
+	must(t, err)
+	if !auth.Archive() {
+		t.Fatal("policy pin control was not authorized")
+	}
+	runCheck(t, r, 2, 2, bare)
 }
 
 func assertAbsent(t testing.TB, names ...string) {
@@ -196,6 +218,7 @@ func TestRealReceiptContract(t *testing.T) {
 		"rejected":      func(v *verifier.Receipt) { v.Status = "rejected" },
 		"failed":        func(v *verifier.Receipt) { v.FailureCode = "COMPILE_ERROR" },
 		"archival":      func(v *verifier.Receipt) { v.Outcome = "archive_replay" },
+		"other outcome": func(v *verifier.Receipt) { v.Outcome = "self_verified" },
 		"sandbox":       func(v *verifier.Receipt) { v.SandboxEnforced = false },
 		"backend":       func(v *verifier.Receipt) { v.SandboxBackend = "bwrap" },
 		"comparator":    func(v *verifier.Receipt) { v.ComparatorPass = false },

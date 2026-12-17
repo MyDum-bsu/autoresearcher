@@ -57,7 +57,11 @@ func checkDir(root *os.Root, dir string) error {
 		return errUnsafe
 	}
 	for ; dir != "."; dir = filepath.Dir(dir) {
-		if st, err := root.Lstat(dir); err != nil || !st.IsDir() {
+		st, err := root.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
 			return errUnsafe
 		}
 	}
@@ -65,12 +69,16 @@ func checkDir(root *os.Root, dir string) error {
 }
 
 func regular(st os.FileInfo) bool {
-	return st.Mode().IsRegular() && st.Sys().(*syscall.Stat_t).Nlink == 1
+	stat, ok := st.Sys().(*syscall.Stat_t)
+	return st.Mode().IsRegular() && ok && stat != nil && stat.Nlink == 1
 }
 
 func inspect(root *os.Root, name string) (os.FileInfo, error) {
-	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") || checkDir(root, filepath.Dir(name)) != nil {
+	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") {
 		return nil, errUnsafe
+	}
+	if err := checkDir(root, filepath.Dir(name)); err != nil {
+		return nil, err
 	}
 	st, err := root.Lstat(name)
 	if err == nil && !regular(st) {
@@ -93,25 +101,45 @@ func read(root *os.Root, name string, limit int64) ([]byte, error) {
 	return nil, errRotated
 }
 
-func readOnce(root *os.Root, name string, limit int64) ([]byte, error) {
+func openRegular(root *os.Root, name string) (*os.File, error) {
 	before, err := inspect(root, name)
 	if err != nil {
 		return nil, err
-	}
-	if before.Size() > limit {
-		return nil, errUnsafe
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	// An atomic rename can unlink the old inode after open. Never read
+	// that descriptor, but distinguish it from a hard-link substitution.
+	if stat, ok := st.Sys().(*syscall.Stat_t); ok && stat != nil && stat.Nlink == 0 {
+		f.Close()
+		return nil, errRotated
+	}
+	if !regular(st) {
+		f.Close()
+		return nil, errUnsafe
+	}
+	if !os.SameFile(before, st) {
+		f.Close()
+		return nil, errRotated
+	}
+	return f, nil
+}
+
+func readOnce(root *os.Root, name string, limit int64) ([]byte, error) {
+	f, err := openRegular(root, name)
 	if err != nil {
 		return nil, err
 	}
-	if !regular(st) || !os.SameFile(before, st) {
-		return nil, errRotated
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || st.Size() > limit {
+		return nil, errUnsafe
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(b)) > limit {

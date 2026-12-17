@@ -45,8 +45,8 @@ type controller struct {
 	checking <-chan verification
 }
 
-// ProofRun consumes a fresh, live admission. A hardware limit returns the
-// finalized metadata together with ErrGuardStop, never a successful proof.
+// ProofRun consumes a fresh, live admission. Wave limits stop model compute;
+// the kernel may check the frozen last attempt until the wall deadline.
 func ProofRun(ctx context.Context, opts ProofOptions) (RunMeta, error) {
 	return proofRun(ctx, opts, verifier.Verify, time.Minute)
 }
@@ -74,7 +74,7 @@ func proofRun(ctx context.Context, opts ProofOptions, verify verifyFunc, minute 
 	}
 	c := &controller{run: r, verify: verify, opts: r.verifierOptions(opts.LeanRoot), limit: time.Duration(r.problem.BudgetCap.MaxWallMinutes) * minute}
 	if opts.TelemetryDB != "" {
-		c.store, err = openLedger(opts.TelemetryDB)
+		c.store, err = openLedger(root.Name(), opts.TelemetryDB)
 		if err != nil {
 			return RunMeta{}, err
 		}
@@ -85,7 +85,7 @@ func proofRun(ctx context.Context, opts ProofOptions, verify verifyFunc, minute 
 	}
 	// Opening SQLite or scanning an initial proof can outlast the last
 	// seconds of a valid TTL. Recheck the signed bundle at the launch edge.
-	if err := r.freshForLaunch(); err != nil {
+	if err := r.freshClearance(); err != nil {
 		return RunMeta{}, err
 	}
 	return c.execute(ctx, opts)
@@ -104,12 +104,21 @@ func (r *run) liveAdmission(ctx context.Context) error {
 	return r.scorecard(true)
 }
 
-func (r *run) freshForLaunch() error {
+func (r *run) freshClearance() error {
 	b, err := r.boundBundle()
 	if err != nil {
 		return err
 	}
 	return novelty.VerifyClearance(b, r.policy, r.problem.ProverFamily, time.Now())
+}
+
+func (r *run) freshForLaunch() error {
+	for _, name := range []string{wavePath, metaPath, auditPath} {
+		if _, err := inspect(r.root, name); !errors.Is(err, fs.ErrNotExist) {
+			return errors.New("proof run already contains worker output")
+		}
+	}
+	return nil
 }
 
 func (c *controller) prepare() error {
@@ -123,10 +132,8 @@ func (c *controller) prepare() error {
 	}
 	// One controller per run: stale wave records or concurrent launches must
 	// not reset an already consumed budget or inherit someone else's proof.
-	for _, name := range []string{wavePath, metaPath, auditPath} {
-		if _, err := inspect(c.root, name); !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("proof run already contains worker output")
-		}
+	if err := c.freshForLaunch(); err != nil {
+		return err
 	}
 	initial, err := scan(c.root)
 	if err != nil {
@@ -186,69 +193,135 @@ func (c *controller) execute(parent context.Context, opts ProofOptions) (RunMeta
 func (c *controller) monitor(ctx context.Context, poll time.Duration) error {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
-	exit, ended := c.worker.exited, false
 	var result *verification
 	for {
-		if err := c.observe(ctx); err != nil {
+		done, err := c.observe(ctx, result)
+		if done || err != nil {
 			return err
-		}
-		if c.accept(result) {
-			return nil
 		}
 		result = nil
 		c.tryVerify(ctx)
-		if ended && c.checking == nil {
-			return errors.New("worker exited without verified proof or guard stop")
-		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-		case <-exit:
-			exit, ended = nil, true // final observation even on a short-lived worker
+		case <-c.worker.exited: // final observation, even for short-lived workers
 		case v := <-c.checking:
 			c.checking, result = nil, &v
 		}
 	}
 }
 
-func (c *controller) observe(ctx context.Context) error {
+func (c *controller) observe(ctx context.Context, result *verification) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	completed, err := c.worker.completed(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
+	ended := c.worker.ended()
+	if err := c.refresh(completed, ended); err != nil {
+		return false, err
+	}
+	// Decide receipt freshness before charging a simultaneous final wave.
+	// Even a winning wave must be counted and logged exactly once.
+	accepted := c.accept(result)
+	if err := c.charge(ctx, completed); err != nil {
+		return false, err
+	}
+	if accepted {
+		return true, nil
+	}
+	if c.capped() || ended {
+		return true, c.finishAttempt(ctx)
+	}
+	return false, ctx.Err()
+}
+
+func (c *controller) refresh(completed int, ended bool) error {
 	if completed < c.guard.WavesCompleted {
 		return errors.New("worker wave counter regressed")
 	}
-	atLimit := completed >= c.problem.BudgetCap.MaxWaves
-	if atLimit {
-		// The wave limit is already certain. Stop before scanning even a
-		// large solution tree. stop is idempotent and execute checks its error.
-		_ = c.worker.stop()
+	cap := c.problem.BudgetCap
+	atLimit := completed >= cap.MaxWaves
+	if atLimit || ended {
+		_ = c.worker.stop() // idempotent; execute collects the error
 	}
 	current, err := scan(c.root)
 	if err != nil {
-		if !atLimit {
+		remaining := cap.StallWaves - c.guard.ConsecutiveStallWaves
+		if !atLimit && completed-c.guard.WavesCompleted < remaining {
 			return err
 		}
-		// Unsafe output cannot veto independent stop finalization.
-		current = screen{forbidden: []string{"unsafe_solution"}}
+		// Unsafe worker output must not veto a stop or fake progress.
+		current = screen{sorry: c.guard.BestSorryCount, forbidden: []string{"unsafe_solution"}}
 	}
-	c.current = current
-	// The ticker only requests an observation. No new watermark, no charge.
-	for c.guard.WavesCompleted < completed {
-		if err := c.boundary(ctx); err != nil {
-			return err
+	c.update(current)
+	return nil
+}
+
+func (c *controller) update(s screen) {
+	// An observed edit invalidates the attempt, even if the worker later
+	// restores the original bytes before an in-flight verifier returns.
+	if s.fingerprint != c.current.fingerprint {
+		c.attempt = ""
+	}
+	c.current = s
+}
+
+func (c *controller) charge(ctx context.Context, completed int) error {
+	var err error
+	for c.guard.WavesCompleted < completed && !c.capped() {
+		err = errors.Join(err, c.boundary(ctx))
+	}
+	if err != nil && c.capped() {
+		return errors.Join(ErrGuardStop, err)
+	}
+	return err
+}
+
+// No further model compute is allowed. Re-scan after termination (a stall
+// decision may have raced a final write), then await the matching kernel
+// check or start one last check of the frozen bytes under the same deadline.
+func (c *controller) finishAttempt(ctx context.Context) error {
+	_ = c.worker.stop()
+	frozen, err := scan(c.root)
+	if err != nil || !frozen.ready() {
+		if !c.capped() {
+			return errors.New("worker exited without a complete proof")
+		}
+		return ErrGuardStop
+	}
+	c.update(frozen)
+	if c.checking != nil {
+		if c.await(ctx) {
+			return nil
+		}
+		if c.attempt == frozen.fingerprint || ctx.Err() != nil {
+			return ErrGuardStop
 		}
 	}
-	return ctx.Err()
+	c.attempt = ""
+	c.tryVerify(ctx)
+	if !c.await(ctx) {
+		return ErrGuardStop
+	}
+	return nil
+}
+
+func (c *controller) await(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case v := <-c.checking:
+		c.checking = nil
+		return c.accept(&v)
+	}
 }
 
 func (c *controller) tryVerify(ctx context.Context) {
-	if c.checking != nil || !c.current.ready() || c.current.fingerprint == c.attempt {
+	if ctx.Err() != nil || c.checking != nil || !c.current.ready() || c.current.fingerprint == c.attempt {
 		return
 	}
 	c.attempt = c.current.fingerprint

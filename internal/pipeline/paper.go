@@ -102,7 +102,7 @@ func (r *run) checkClaims(claims []Claim, labels map[string]bool) error {
 	seen, target := map[string]bool{}, false
 	for _, c := range claims {
 		id := strings.TrimSpace(c.PaperClaimID)
-		if id == "" || seen[id] || !labels[c.TeXLabel] || !r.decls[c.LeanDecl] || c.AuditReceiptSHA256 != r.bindings.AuditReceiptSHA256 {
+		if id == "" || seen[id] || strings.HasPrefix(c.TeXLabel, "tab:") || !labels[c.TeXLabel] || !r.decls[c.LeanDecl] || c.AuditReceiptSHA256 != r.bindings.AuditReceiptSHA256 {
 			return errors.New("unbound or duplicate paper claim")
 		}
 		seen[id] = true
@@ -117,7 +117,7 @@ func (r *run) checkClaims(claims []Claim, labels map[string]bool) error {
 // Match the bounded table-check grammar. Escaped backslashes are consumed in
 // pairs, so neither \\label nor text after an unescaped percent creates a label.
 var (
-	texCommand = regexp.MustCompile(`\\(?:\\|(?:begin|end)\s*\{\s*table\*?\s*\}|label\b(?:\{([^{}]*)\})?)`)
+	texCommand = regexp.MustCompile(`\\(?:\\|(?:begin|end)\s*\{\s*(?:table|tabular[xy]?|longtable|sidewaystable|wraptable|supertabular|tblr|threeparttable)\*?\s*\}|(?:input|include|table|tabular)\b|label\b(?:\{([^{}]*)\})?)`)
 	tableLabel = regexp.MustCompile(`^tab:[A-Za-z0-9][A-Za-z0-9_:.-]*$`)
 )
 
@@ -140,42 +140,60 @@ type texIndex struct {
 	labels, tables map[string]bool
 }
 
-func (idx texIndex) addLabel(name string, inside bool, previous string) error {
-	if strings.TrimSpace(name) == "" || idx.labels[name] || inside && previous != "" {
+type census struct {
+	texIndex
+	inside bool
+	label  string
+}
+
+func (idx *census) addLabel(name string) error {
+	if strings.TrimSpace(name) == "" || idx.labels[name] || idx.inside && idx.label != "" {
 		return errors.New("invalid or ambiguous paper label or table")
 	}
-	idx.labels[name] = true
+	idx.labels[name], idx.label = true, name
+	return nil
+}
+
+// Only the exact environments understood by tablecheck.Run can be checked.
+// Other matched commands (including external inputs) are never ignored.
+func (idx *census) consume(cmd, label string) error {
+	switch cmd {
+	case `\\`:
+		return nil
+	case `\begin{table}`:
+		if idx.inside {
+			return errors.New("nested paper table")
+		}
+		idx.inside, idx.label = true, ""
+	case `\end{table}`:
+		if !idx.inside || !tableLabel.MatchString(idx.label) {
+			return errors.New("each table requires one tab: label")
+		}
+		idx.inside, idx.tables[idx.label] = false, true
+	case `\begin{tabular}`, `\end{tabular}`:
+		if !idx.inside {
+			return errors.New("tabular outside a checked table")
+		}
+	default:
+		if !strings.HasPrefix(cmd, `\label{`) {
+			return errors.New("unsupported paper table or external inclusion")
+		}
+		return idx.addLabel(label)
+	}
 	return nil
 }
 
 func indexTeX(tex string) (texIndex, error) {
-	idx := texIndex{map[string]bool{}, map[string]bool{}}
-	inside, label := false, ""
+	idx := census{texIndex: texIndex{map[string]bool{}, map[string]bool{}}}
 	for _, token := range texCommand.FindAllStringSubmatch(uncomment(tex), -1) {
-		switch token[0] {
-		case `\\`:
-			continue
-		case `\begin{table}`:
-			if inside {
-				return idx, errors.New("nested paper table")
-			}
-			inside, label = true, ""
-		case `\end{table}`:
-			if !inside || !tableLabel.MatchString(label) {
-				return idx, errors.New("each table requires one tab: label")
-			}
-			inside, idx.tables[label] = false, true
-		default:
-			if err := idx.addLabel(token[1], inside, label); err != nil {
-				return idx, err
-			}
-			label = token[1]
+		if err := idx.consume(token[0], token[1]); err != nil {
+			return texIndex{}, err
 		}
 	}
-	if inside {
-		return idx, errors.New("unterminated paper table")
+	if idx.inside {
+		return texIndex{}, errors.New("unterminated paper table")
 	}
-	return idx, nil
+	return idx.texIndex, nil
 }
 
 func (r *run) tables(checks []TableCheck, tables map[string]bool, tex []byte) error {

@@ -168,6 +168,8 @@ func TestVerifierCannotBlockEnforcement(t *testing.T) {
 			moonshot(t, r)
 			cmd := runaway + "printf %s " + shellArg(solution) + " > " + mainPath + "\n"
 			if limit == "waves" {
+				r.P.BudgetCap.MaxWaves = 1
+				admit(t, r)
 				cmd += "until test -f checking; do sleep 0.01; done\nwave 1\n"
 			}
 			var called atomic.Bool
@@ -274,44 +276,26 @@ func TestWorkerFailuresAndAdmissionFence(t *testing.T) {
 }
 
 func TestHerdrTransport(t *testing.T) {
-	// Exercise the actual launch/monitor/keep/kill argv without contacting Herdr.
-	bin := t.TempDir()
-	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	t.Setenv("HC_TEST", bin)
-	must(t, os.WriteFile(filepath.Join(bin, "hc-space"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HC_TEST/start\"\n"), 0700))
-	must(t, os.WriteFile(filepath.Join(bin, "hc"), []byte(`#!/bin/sh
-printf '%s\n' "$*" >> "$HC_TEST/commands"
-if [ "$1" = get ]; then
-    printf '%s\n' '{"state":"live","turn":1,"status":{"state":"idle"}}'
-fi
-`), 0700))
+	// Exercise launch, standalone delivery, session rotation and cleanup without
+	// contacting real Herdr or a model. The terminal's turn never advances.
 	for _, family := range []string{"google", "openai"} {
-		r := sample(t)
-		if family == "openai" {
-			r.P.ProverFamily, r.P.ProverModel, r.P.ReviewerFamily = family, "gpt-6.3-astra-persistent", "google"
-			r.Rebind(t)
-		}
-		moonshot(t, r)
-		o := proofOptions(r, "")
-		o.LeanRoot = "lean directory"
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-		m, err := ProofRun(ctx, o)
-		cancel()
-		if !errors.Is(err, ErrGuardStop) || m.Status != barrier || m.WavesUsed != 1 {
-			t.Fatal(m, err)
-		}
-		start := strings.Split(strings.TrimSpace(string(load(t, filepath.Join(bin, "start")))), "\n")
-		if len(start) != 8 || start[0] != "Autoresearcher" || start[1] != "--bg" || start[5] != r.Dir || start[6] != r.P.WorkerTemplate() {
-			t.Fatal(start)
-		}
-		for _, arg := range []string{`/goal --wall 1m --waves 3 --no-progress 1 --verify "`, " verify ", "--lean-root", "--clearance-policy", r.P.TargetDecl, "--solution"} {
-			if !strings.Contains(start[7], arg) {
-				t.Fatal(start[7])
+		t.Run(family, func(t *testing.T) {
+			r := sample(t)
+			if family == "openai" {
+				r.P.ProverFamily, r.P.ProverModel, r.P.ReviewerFamily = family, "gpt-6.3-astra-persistent", "google"
+				r.Rebind(t)
 			}
-		}
-		commands := string(load(t, filepath.Join(bin, "commands")))
-		if !strings.HasSuffix(commands, "get --json "+start[3]+"\nkeep --off "+start[3]+"\nkill "+start[3]+"\n") {
-			t.Fatal(commands)
-		}
+			moonshot(t, r)
+			bin := fakeHerdr(t, r.Dir, family == "openai")
+			o := proofOptions(r, "")
+			o.LeanRoot = filepath.Join(t.TempDir(), `Lean "root" ' \ $(printf wrong); end`)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			m, err := ProofRun(ctx, o)
+			if !errors.Is(err, ErrGuardStop) || m.Status != barrier || m.WavesUsed != 1 {
+				t.Fatal(m, err)
+			}
+			checkDelivery(t, r, bin, o.LeanRoot)
+		})
 	}
 }

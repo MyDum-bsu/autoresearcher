@@ -18,15 +18,16 @@ func TestHostKernelProof(t *testing.T) {
 	src := []byte("namespace Challenge\n" + challenge + "end Challenge\n")
 	r.Put(t, r.P.ChallengeFile, src)
 	r.P.ChallengeSHA256 = digest(src)
+	r.P.BudgetCap.MaxWaves = 1
 	r.Rebind(t)
 	admit(t, r)
-	o := proofOptions(r, runaway+"printf %s "+shellArg(solution)+" > "+mainPath+"\nwait")
+	o := proofOptions(r, runaway+"printf %s "+shellArg(solution)+" > "+mainPath+"\nwave 1\nwait")
 	o.PollInterval = 200 * time.Millisecond
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	m, err := ProofRun(ctx, o)
 	must(t, err)
-	if m.Status != proved {
+	if m.Status != proved || m.WavesUsed != 1 {
 		t.Fatal(m)
 	}
 	dead(t, r)

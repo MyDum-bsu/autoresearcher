@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"errors"
 	"regexp"
 	"strings"
@@ -51,14 +52,14 @@ func (r *run) referee() error {
 		return err
 	}
 	text, err := document(r.root, formalistReport, maxDocument)
-	if err != nil || formal.Verdict != "APPROVE" || !r.independent(formal.Review, formal.FormalistFamily, text) {
+	if err != nil || formal.Verdict != "APPROVE" || !singleVerdict(text, formal.Verdict) || !r.independent(formal.Review, formal.FormalistFamily, text) {
 		return errors.New("invalid formalist approval")
 	}
 	if err := r.siam(formal.SessionID); err != nil {
 		return err
 	}
 	defense, err := document(r.root, defensePath, maxDocument)
-	if err != nil || len(defense) < 200 {
+	if err != nil || len(bytes.TrimSpace(defense)) < 200 {
 		return errors.New("missing or short defense")
 	}
 	return nil
@@ -79,10 +80,15 @@ func (r *run) siam(formalSession string) error {
 	return nil
 }
 
+// Restrict whitespace to the current line: neither narrative mentions nor
+// a second (even identical) decision can stand in for one explicit verdict.
+var verdictLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:final|editorial)[ \t]+)?verdict[ \t]*:[ \t]*\*{0,2}(READY_FOR_ARXIV|APPROVED_FOR_ARCHIVE|REVISE|REJECT|HOLD|REWORK|APPROVE|REQUEST_CHANGES)\*{0,2}\.?[ \t\r]*$`)
+
+func singleVerdict(text []byte, want string) bool {
+	matches := verdictLine.FindAllSubmatch(text, 2)
+	return len(matches) == 1 && string(matches[0][1]) == want
+}
+
 func (a RefereeAudit) approves(text []byte) bool {
-	switch a.Verdict {
-	case "READY_FOR_ARXIV", "APPROVED_FOR_ARCHIVE":
-		return regexp.MustCompile(`(^|[^\pL\pN_])` + a.Verdict + `($|[^\pL\pN_])`).Match(text)
-	}
-	return false
+	return (a.Verdict == "READY_FOR_ARXIV" || a.Verdict == "APPROVED_FOR_ARCHIVE") && singleVerdict(text, a.Verdict)
 }

@@ -17,19 +17,14 @@ import (
 
 // SQLite and its JSONL mirror reopen names, so validate the entire output
 // family, including pre-existing sidecars, before opening the store.
-func openLedger(name string) (*telemetry.Store, error) {
+func openLedger(runDir, name string) (*telemetry.Store, error) {
 	abs, err := filepath.Abs(name)
 	if err != nil {
 		return nil, err
 	}
-	for dir := filepath.Dir(abs); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		st, err := os.Lstat(dir)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil || !st.IsDir() {
-			return nil, errUnsafe
-		}
+	rel, err := filepath.Rel(runDir, abs)
+	if err != nil || filepath.IsLocal(rel) {
+		return nil, errors.New("--telemetry-db must be outside the worker run directory")
 	}
 	if err := checkLedgerFiles(abs); err != nil {
 		return nil, err
@@ -38,6 +33,15 @@ func openLedger(name string) (*telemetry.Store, error) {
 }
 
 func checkLedgerFiles(abs string) error {
+	for dir := filepath.Dir(abs); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		st, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !st.IsDir() {
+			return errUnsafe
+		}
+	}
 	base := strings.TrimSuffix(abs, ".db")
 	if filepath.Base(abs) == ".db" {
 		base = abs
@@ -54,30 +58,34 @@ func checkLedgerFiles(abs string) error {
 	return nil
 }
 
-// boundary is the only writer of either counter. A new personal best, not
-// merely a decrease from the previous wave, breaks the stall streak.
+func (c *controller) capped() bool {
+	cap := c.problem.BudgetCap
+	return c.guard.WavesCompleted >= cap.MaxWaves || c.guard.ConsecutiveStallWaves >= cap.StallWaves
+}
+
+// Only a confirmed boundary changes the counters. The first real source
+// establishes a baseline; an empty initial wave, in contrast, is a stall.
 func (c *controller) boundary(ctx context.Context) error {
-	g, cap := &c.guard, c.problem.BudgetCap
-	// An initially empty directory is not a zero-sorry solution. Establish
-	// the first real baseline only at a boundary, without crediting progress.
-	if !c.baseline && c.current.fingerprint != "" {
-		g.BestSorryCount, c.baseline = c.current.sorry, true
-	}
+	g := &c.guard
 	before := g.BestSorryCount
 	g.WavesCompleted++
-	if c.current.fingerprint != "" && c.current.sorry < before {
+	switch {
+	case c.current.fingerprint == "":
+		g.ConsecutiveStallWaves++
+	case !c.baseline:
+		before, c.baseline = c.current.sorry, true
+		g.BestSorryCount, g.ConsecutiveStallWaves = before, 0
+	case c.current.sorry < before:
 		g.BestSorryCount, g.ConsecutiveStallWaves = c.current.sorry, 0
-	} else {
+	default:
 		g.ConsecutiveStallWaves++
 	}
-	var stop error
-	if g.WavesCompleted >= cap.MaxWaves || g.ConsecutiveStallWaves >= cap.StallWaves {
-		// No disk write or telemetry transaction may precede enforcement.
+	if c.capped() {
+		// Kill before any I/O. A clean final snapshot still gets kernel time.
 		_ = c.worker.stop()
-		stop = ErrGuardStop
 	}
 	stateErr := publish(c.root, guardPath, *g)
-	return errors.Join(stop, stateErr, c.logWave(ctx, before))
+	return errors.Join(stateErr, c.logWave(ctx, before))
 }
 
 func (c *controller) logWave(ctx context.Context, before int) error {
@@ -86,6 +94,11 @@ func (c *controller) logWave(ctx context.Context, before int) error {
 	}
 	if err := checkLedgerFiles(c.store.DBPath); err != nil {
 		return err
+	}
+	if c.capped() || c.worker.ended() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
 	}
 	_, err := c.store.LogEvent(ctx, telemetry.Event{
 		Source: "proof_guard", Stage: "04_proof", RunID: c.problem.RunID,
