@@ -425,7 +425,9 @@ func checkPaper(r *os.Root, a *Archive, specs string) error {
 			return errUntrusted
 		}
 		rel := strings.TrimPrefix(parts[1], "*")
-		if !validRelative(rel) || !strings.HasSuffix(rel, ".lean") {
+		// These project-root pins are integrity evidence, not graph inputs.
+		metadata := rel == "lakefile.toml" || rel == "lake-manifest.json" || rel == "lean-toolchain"
+		if !validRelative(rel) || !metadata && !strings.HasSuffix(rel, ".lean") {
 			return errUntrusted
 		}
 		name := path.Join(base, rel)
@@ -444,7 +446,7 @@ func checkPaper(r *os.Root, a *Archive, specs string) error {
 		if d.IsDir() && strings.HasPrefix(d.Name(), ".") {
 			return fs.SkipDir
 		}
-		if !strings.HasSuffix(name, ".lean") {
+		if !strings.HasSuffix(name, ".lean") || name == path.Join(base, "lakefile.lean") {
 			return nil
 		}
 		if d.Name() == "Challenge.lean" {

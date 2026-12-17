@@ -27,6 +27,7 @@ CI_PYTEST_STDLIB_TESTS = \
 	engine/tests/test_memory_graveyard.py \
 	engine/tests/test_memory_proof_library.py \
 	engine/tests/test_memory_semantic_index.py \
+	engine/tests/test_redteam_runner.py \
 	engine/tests/test_v4_memory.py \
 	learn/tests/test_build_pack.py \
 	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_multipart_payload_contains_files_and_paths_in_order \

@@ -57,6 +57,7 @@ Subcommands:
   novelty-doctor Validate registry credentials and probe literature sources
   falsify-run    Replay trusted controls and sign a live exact falsification run
   admit          Evaluate intake, novelty and signed falsification for proof admission
+  trust-init     Provision external signing keys, policy and Herdr review runners
   verify         Zero-drift Mathlib 4 Lean verifier (Challenge.lean + Solution/ + leanchecker)
   repair         APOLLO cheap-first tactic repair cascade
   compress       grh-lean 3-stage proof compression with zero-drift re-verification
@@ -106,6 +107,7 @@ var subcommands = map[string]commandHandler{
 	"novelty-doctor": cmdNoveltyDoctor,
 	"falsify-run":    cmdFalsifyRun,
 	"admit":          cmdAdmit,
+	"trust-init":     cmdTrustInit,
 	"verify":         cmdVerify,
 	"repair":         cmdRepair,
 	"compress":       cmdCompress,

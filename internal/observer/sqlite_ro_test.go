@@ -209,10 +209,10 @@ func TestExclusiveDeleteLockAndRecovery(t *testing.T) {
 	w := testdb.Open(t, filepath.Join(dir, "db"))
 	w.Exec(t, "PRAGMA journal_mode=DELETE;"+legacySchema+legacyTwo)
 	r := reader(t, dir, "db")
-	r.budget = 100 * time.Millisecond
 	if s := r.Tick()[0]; s.Stale || len(s.Rows) != 2 {
 		t.Fatal(s)
 	}
+	r.budget = 100 * time.Millisecond
 	w.Exec(t, "BEGIN EXCLUSIVE; DELETE FROM lemma_events;")
 	start := time.Now()
 	s := r.Tick()[0]

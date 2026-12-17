@@ -122,6 +122,50 @@ func TestCompileErrorBeyondExcerptAndEvidence(t *testing.T) {
 	}
 }
 
+func TestPaper04ProjectPins(t *testing.T) {
+	const base = "2026-two-stage-robust-selection/lean/"
+	dir := privateDir(t)
+	var specs strings.Builder
+	pin := func(rel, data string) {
+		save(t, dir, base+rel, data)
+		specs.WriteString(digest([]byte(data)) + "  " + rel + "\n")
+	}
+	pin("OPR14/Challenge.lean", "def target : Prop := True\n")
+	pin("OPR14/Model.lean", "def model : Nat := 1\n")
+	pin("lakefile.toml", "name = 'OPR14'\n")
+	pin("lakefile.lean", "import Lake\n")
+	pin("lake-manifest.json", `{"packages":[]}`)
+	pin("lean-toolchain", "leanprover/lean4:stable\n")
+	save(t, dir, base+"specs.sha256", specs.String())
+	c, err := OpenCatalog("", dir, "")
+	must(t, err)
+	defer c.Close()
+	if len(c.List()) != 1 {
+		t.Fatal("Paper-04 not discovered")
+	}
+	a := c.List()[0]
+	if a.Status != "hash_checked" || a.Challenges != 1 || len(a.files) != 2 ||
+		a.files[0] != base+"OPR14/Challenge.lean" || a.files[1] != base+"OPR14/Model.lean" {
+		t.Fatalf("unexpected Paper-04 graph: %+v", a)
+	}
+	checkMismatch := func() {
+		t.Helper()
+		must(t, c.Refresh())
+		if a := c.List()[0]; a.Status != "hash_mismatch" || len(a.files) != 0 || a.HasExplorer {
+			t.Fatal("untrusted paper accepted")
+		}
+	}
+	save(t, dir, base+"lakefile.toml", "changed\n")
+	checkMismatch()
+	save(t, dir, base+"lakefile.toml", "name = 'OPR14'\n")
+	valid := specs.String()
+	for _, rel := range []string{"other.json", "OPR14/lakefile.toml", "lakefile.toml.bak"} {
+		save(t, dir, base+rel, "extra")
+		save(t, dir, base+"specs.sha256", valid+digest([]byte("extra"))+"  "+rel+"\n")
+		checkMismatch()
+	}
+}
+
 func TestRootedNonregularSourcesAndChangedSolution(t *testing.T) {
 	c, ar, papers := fixtureCatalog(t)
 	before := c.List()[1]
