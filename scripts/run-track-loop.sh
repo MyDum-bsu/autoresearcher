@@ -17,16 +17,9 @@ shift || true
 STATE_DIR="${AR_V6_STATE_DIR:-$REPO_ROOT/state/loops}"
 mkdir -p "$STATE_DIR"
 
-needs_build=0
-if [ ! -x "$REPO_ROOT/bin/ar-v6" ]; then
-  needs_build=1
-elif [ -n "$(find "$REPO_ROOT/cmd/ar-v6" "$REPO_ROOT/internal/v6" "$REPO_ROOT/go.mod" -type f -newer "$REPO_ROOT/bin/ar-v6" 2>/dev/null | head -n 1)" ]; then
-  needs_build=1
-fi
-if [ "$needs_build" -eq 1 ]; then
-  mkdir -p "$REPO_ROOT/bin"
-  GOPROXY=off GOTOOLCHAIN=local go build -o "$REPO_ROOT/bin/ar-v6" ./cmd/ar-v6
-fi
+mkdir -p "$REPO_ROOT/bin"
+GOPROXY=off GOTOOLCHAIN=local go build -o "$REPO_ROOT/bin/autoresearcher" ./cmd/autoresearcher
+GOPROXY=off GOTOOLCHAIN=local go build -o "$REPO_ROOT/bin/ar-v6" ./cmd/ar-v6
 
 run_single_track() {
   local tid="$1"

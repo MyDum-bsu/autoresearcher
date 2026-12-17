@@ -1,3 +1,5 @@
+//go:build host_lean
+
 package v5
 
 import (

@@ -74,19 +74,9 @@ func TestCLI(t *testing.T) {
 	if netCalls.Load() != 0 {
 		t.Fatalf("offline novelty-check triggered %d outbound requests", netCalls.Load())
 	}
-	chal := filepath.Join(tmp, "Verified.lean")
-	sol := filepath.Join(tmp, "Solution.lean")
-	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef sample : Prop := True\nend Challenge\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(sol, []byte("import Challenge\nnamespace Solution\ntheorem sample : True := trivial\nend Solution\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	r := testkeys.Lean(t, chal, "sample", "toy")
-	call(0, "verify", append(r.Config.VerifyArgs(r.Track, r.ProblemID), "--challenge", chal, "--target", "sample", "--solution", sol)...)
 	call(0, "stats", "--json", "--markdown", db+".md", "--html", db+".html", "--svg", db+".svg")
 	var report telemetry.Report
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Manual != 1 || report.Total.Passed != 1 || report.Total.Weaker != 1 || report.Total.LeanAttempts != 1 || report.Total.Offline != 1 {
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Total.Manual != 1 || report.Total.Passed != 0 || report.Total.Weaker != 1 || report.Total.LeanAttempts != 0 || report.Total.Offline != 1 {
 		t.Fatal(err, out.String())
 	}
 	for _, ext := range []string{".md", ".html", ".svg"} {

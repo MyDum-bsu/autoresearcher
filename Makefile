@@ -1,18 +1,36 @@
-.PHONY: verify verify-all verify-engine verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
+.PHONY: verify verify-all verify-ci verify-ci-cover verify-legacy verify-engine verify-corpus verify-m0 verify-transfer verify-counterexamples verify-falsifiers verify-lean verify-lean-compile verify-claim verify-atlas verify-literature verify-discovery verify-remote verify-run02 verify-guides verify-learn verify-public-hygiene
 
 PYTHON ?= python3
 
 # Keep provider credentials, user tool flags and pytest selectors out of the offline run.
-OFFLINE_PASSTHROUGH = GOCACHE LEAN_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS OMP_NUM_THREADS
+OFFLINE_PASSTHROUGH = GOTMPDIR GOROOT GOMODCACHE GOCACHE GOPATH TMPDIR LEAN_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS OMP_NUM_THREADS
 OFFLINE_ENV = env -i HOME="$$HOME" PATH="$$PATH" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
 	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 \
 	GOPROXY=off GOTOOLCHAIN=local GOSUMDB=off GOTELEMETRY=off GOENV=off GOWORK=off \
+	PYTHONDONTWRITEBYTECODE=1 \
 	ELAN_HOME="$${ELAN_HOME:-$$HOME/.elan}" ELAN_TOOLCHAIN="$$(cat verification/lean/lean-toolchain)" \
 	LAKE_NO_CACHE=true NEXT_TELEMETRY_DISABLED=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
 	$(foreach key,$(OFFLINE_PASSTHROUGH),$(if $($(key)),$(key)="$$$(key)"))
 OFFLINE_GO_ENV = $(OFFLINE_ENV) XDG_CONFIG_HOME="$$config"
 OFFLINE_TEST_ENV = $(OFFLINE_ENV) ARO_LH_REPO="$$ARO_LH_REPO" ARO_STYLE_LINTER="$$ARO_STYLE_LINTER"
 OFFLINE_PYTHON = $(if $(findstring /,$(PYTHON)),$(abspath $(PYTHON)),$(PYTHON))
+
+# Inside rootless sandboxes (/tmp mounted noexec, GOTMPDIR mounted exec), keep Go's build
+# cache and test TMPDIR on GOTMPDIR so `go run` cache hits and `t.TempDir()` helpers execute cleanly.
+# When redirecting from /tmp/gocache, preserve any pre-warmed stdlib cache (from df3 or /tools/gocache).
+RESOLVE_GO_EXEC_ENV = gocache="$${GOCACHE:-$$HOME/.cache/go-build}"; tmpdir="$${TMPDIR:-/tmp}"; if [ -n "$${GOTMPDIR:-}" ]; then tmpdir="$$GOTMPDIR"; case "$$gocache" in ""|/tmp|/tmp/*) prev_gocache="$$gocache"; gocache="$$GOTMPDIR/gocache"; if [ ! -d "$$gocache" ]; then if [ -n "$$prev_gocache" ] && [ -d "$$prev_gocache" ] && [ -n "$$(ls -A "$$prev_gocache" 2>/dev/null)" ]; then cp -r "$$prev_gocache" "$$gocache"; elif [ -d /tools/gocache ]; then cp -r /tools/gocache "$$gocache"; else mkdir -p "$$gocache"; fi; fi ;; esac; mkdir -p "$$gocache"; fi
+
+CI_PYTEST_STDLIB_TESTS = \
+	engine/tests/test_anti_toy_gate.py \
+	engine/tests/test_certificates.py \
+	engine/tests/test_hypothesis_tree.py \
+	engine/tests/test_memory_graveyard.py \
+	engine/tests/test_memory_proof_library.py \
+	engine/tests/test_memory_semantic_index.py \
+	engine/tests/test_v4_memory.py \
+	learn/tests/test_build_pack.py \
+	learn/tests/test_push_and_pull_unit.py \
+	learn/tests/test_lh_v070_integration.py
 
 verify: verify-claim
 
@@ -22,18 +40,143 @@ verify-all: verify-tables verify-corpus verify-m0 verify-transfer verify-counter
 # Go 1.27 reads telemetry mode from its configuration directory. Leave the host setting alone.
 verify-v5:
 	@set -eu; config=$$(mktemp -d); \
-		trap 'unlink "$$config/go/telemetry/mode"; rmdir "$$config/go/telemetry" "$$config/go" "$$config"' EXIT; \
-		$(OFFLINE_GO_ENV) go telemetry off; \
-		$(OFFLINE_GO_ENV) go vet ./...; \
-		$(OFFLINE_GO_ENV) go test -count=1 -timeout=40m ./...
+		trap 'rm -rf "$$config"' EXIT; \
+		$(RESOLVE_GO_EXEC_ENV); \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go vet -tags=host_lean ./...; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go test -tags=host_lean -race -count=1 -timeout=40m ./...
 
 .PHONY: verify-tables
 verify-tables:
-	@set -eu; config=$$(mktemp -d); tmpbin=$$(mktemp -d); \
-		trap 'rm -rf "$$config" "$$tmpbin"' EXIT; \
-		$(OFFLINE_GO_ENV) go telemetry off; \
-		$(OFFLINE_GO_ENV) go build -o "$$tmpbin/autoresearcher" ./cmd/autoresearcher; \
-		$(OFFLINE_GO_ENV) "$$tmpbin/autoresearcher" table-check --producer star-convex --tex internal/tablecheck/testdata/star_convex_p3.tex --label tab:pep
+	@set -eu; config=$$(mktemp -d); \
+		trap 'rm -rf "$$config"' EXIT; \
+		$(RESOLVE_GO_EXEC_ENV); \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go run ./cmd/autoresearcher table-check --producer star-convex --tex internal/tablecheck/testdata/star_convex_p3.tex --label tab:pep
+
+# Self-contained offline L1 gate inside rootless read-only df3-l1-sandbox:local.
+verify-ci:
+	@set -eu; config=$$(mktemp -d); logs=$$(mktemp -d); \
+		trap 'rm -rf "$$config" "$$logs"' EXIT; \
+		$(RESOLVE_GO_EXEC_ENV); \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		( \
+			$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" $(MAKE) --no-print-directory verify-tables && \
+			$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go vet ./... \
+		) >"$$logs/vet_tables.log" 2>&1 & pid_vt=$$!; \
+		( \
+			$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go test -race -count=1 ./... \
+		) >"$$logs/go_test.log" 2>&1 & pid_gt=$$!; \
+		( \
+			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_public_hygiene.py --self-test && \
+			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static --self-test && \
+			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static && \
+			$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS) \
+		) >"$$logs/py_ci.log" 2>&1 & pid_py=$$!; \
+		( \
+			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/baseline -p "test_*.py"' \
+		) >"$$logs/m0_base.log" 2>&1 & pid_m0b=$$!; \
+		( \
+			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_a4_*.py"' \
+		) >"$$logs/m0_a4.log" 2>&1 & pid_m0a=$$!; \
+		( \
+			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_finite_*.py"' \
+		) >"$$logs/m0_fb.log" 2>&1 & pid_m0f=$$!; \
+		status=0; \
+		wait "$$pid_vt" || status=$$?; \
+		wait "$$pid_gt" || status=$$?; \
+		wait "$$pid_py" || status=$$?; \
+		wait "$$pid_m0b" || status=$$?; \
+		wait "$$pid_m0a" || status=$$?; \
+		wait "$$pid_m0f" || status=$$?; \
+		for f in vet_tables.log go_test.log py_ci.log m0_base.log m0_a4.log m0_fb.log; do \
+			cat "$$logs/$$f"; \
+		done; \
+		exit "$$status"
+
+# Coverage-instrumented L1 gate emitting valid LCOV to $$QG_LCOV (default .scratch/quality/coverage.lcov).
+verify-ci-cover:
+	@set -eu; config=$$(mktemp -d); work=$$(mktemp -d); \
+		trap 'rm -rf "$$config" "$$work"' EXIT; \
+		$(RESOLVE_GO_EXEC_ENV); \
+		cover="$$work/go.cover"; \
+		if [ -n "$${QG_LCOV:-}" ]; then \
+			lcov_out="$$QG_LCOV"; lcov_mode="append"; \
+		else \
+			lcov_out=".scratch/quality/coverage.lcov"; lcov_mode="write"; \
+		fi; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go vet ./...; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go test -race -count=1 -covermode=atomic -coverpkg=./cmd/...,./internal/... -coverprofile="$$cover" ./...; \
+		printf '%s\n' \
+			'import pathlib, re, sys' \
+			'cover_path, lcov_path = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])' \
+			'append_mode = sys.argv[3] == "append"' \
+			'mod = ""' \
+			'for line in pathlib.Path("go.mod").read_text(encoding="utf-8").splitlines():' \
+			'    s = line.strip()' \
+			'    if s.startswith("module "):' \
+			'        mod = s.split()[1].strip()' \
+			'        break' \
+			'prefix = (mod + "/") if mod else ""' \
+			'pat = re.compile(r"^(.+):(\d+)\.\d+,(\d+)\.\d+\s+(\d+)\s+(\d+)$$")' \
+			'files = {}' \
+			'for raw in cover_path.read_text(encoding="utf-8").splitlines():' \
+			'    if not raw or raw.startswith("mode:"):' \
+			'        continue' \
+			'    m = pat.match(raw)' \
+			'    if not m:' \
+			'        raise SystemExit(f"invalid coverprofile line: {raw}")' \
+			'    src, s_ln, e_ln, stmts, cnt = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))' \
+			'    if stmts == 0:' \
+			'        continue' \
+			'    rel = src[len(prefix):] if prefix and src.startswith(prefix) else src' \
+			'    if not pathlib.Path(rel).is_file():' \
+			'        continue' \
+			'    hits = files.setdefault(rel, {})' \
+			'    for ln in range(s_ln, e_ln + 1):' \
+			'        hits[ln] = hits.get(ln, 0) + cnt' \
+			'out_lines = []' \
+			'total_da = 0' \
+			'for rel in sorted(files):' \
+			'    hits = files[rel]' \
+			'    if not hits:' \
+			'        continue' \
+			'    out_lines.append("TN:")' \
+			'    out_lines.append(f"SF:{rel}")' \
+			'    lh = 0' \
+			'    for ln in sorted(hits):' \
+			'        c = hits[ln]' \
+			'        if c > 0:' \
+			'            lh += 1' \
+			'        out_lines.append(f"DA:{ln},{c}")' \
+			'        total_da += 1' \
+			'    out_lines.append(f"LF:{len(hits)}")' \
+			'    out_lines.append(f"LH:{lh}")' \
+			'    out_lines.append("end_of_record")' \
+			'if total_da == 0:' \
+			'    raise SystemExit("no LCOV DA records generated from coverprofile")' \
+			'lcov_path.parent.mkdir(parents=True, exist_ok=True)' \
+			'with lcov_path.open("a" if append_mode else "w", encoding="utf-8") as fh:' \
+			'    fh.write("\n".join(out_lines) + "\n")' \
+			'print(f"LCOV OK: {len(files)} files, {total_da} lines -> {lcov_path}")' \
+			| $(OFFLINE_ENV) $(PYTHON) -B - "$$cover" "$$lcov_out" "$$lcov_mode"; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" $(MAKE) --no-print-directory verify-tables; \
+		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_public_hygiene.py --self-test; \
+		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static --self-test; \
+		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static; \
+		$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS); \
+		$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && "$(PYTHON)" -B -m unittest discover -s pilot/baseline -p "test_*.py" && "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_*.py"'
+
+# Isolated legacy v4/v5 verification (host Lean + full Python venv).
+verify-legacy:
+	@set -eu; config=$$(mktemp -d); \
+		trap 'rm -rf "$$config"' EXIT; \
+		$(RESOLVE_GO_EXEC_ENV); \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go vet -tags=host_lean ./internal/v5/...; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go test -tags=host_lean -race -count=1 -timeout=40m ./internal/v5/...; \
+		$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q verification/test_v5_cli.py verification/test_v4_lean_parity.py engine/tests
 
 verify-offline: verify-tables
 	@test -f "$$ARO_LH_REPO/.next/standalone/server.js" && \
@@ -45,8 +188,12 @@ verify-offline: verify-tables
 		root = pathlib.Path(os.environ["ARO_LH_REPO"]); \
 		json.loads((root/"package.json").read_text()).get("version") == "0.7.0" or sys.exit("Expected LearnHarness v0.7.0")'
 	@set -eu; config=$$(mktemp -d); trap 'rm -rf "$$config"' EXIT; \
-		$(OFFLINE_GO_ENV) go telemetry off; \
-		replay=$$($(OFFLINE_GO_ENV) go run ./internal/novelty/testdata/offline "$$config"); \
+		$(RESOLVE_GO_EXEC_ENV); \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
+		mkdir -p bin; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go build -o bin/autoresearcher ./cmd/autoresearcher; \
+		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go build -o bin/ar-v6 ./cmd/ar-v6; \
+		replay=$$($(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go run ./internal/novelty/testdata/offline "$$config"); \
 		$(OFFLINE_TEST_ENV) AR_V6_VERIFY_ARGS="$$replay" $(PYTHON) -B -m pytest --require-complete -q -rs; \
 		$(OFFLINE_TEST_ENV) AR_V6_VERIFY_ARGS="$$replay" $(PYTHON) -B -O -m pytest --require-complete -q -rs
 	@$(OFFLINE_TEST_ENV) $(MAKE_COMMAND) PYTHON="$(OFFLINE_PYTHON)" verify-v5 verify-all verify-lean-compile

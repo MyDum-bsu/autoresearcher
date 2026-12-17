@@ -107,7 +107,7 @@ func TestMakeIsolatedParent(t *testing.T) {
 	}
 	dir := t.TempDir()
 	root := "../.."
-	for _, name := range []string{"go.mod", "Makefile", "cmd/autoresearcher", "internal", "verification/lean/lean-toolchain"} {
+	for _, name := range []string{"go.mod", "go.sum", "Makefile", "cmd/autoresearcher", "internal", "verification/lean/lean-toolchain"} {
 		err := filepath.WalkDir(filepath.Join(root, name), func(path string, entry os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -147,7 +147,13 @@ func TestMakeIsolatedParent(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "make", target)
 		cmd.Dir = dir
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "AR_TABLE_PARENT=1"}
+		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "AR_TABLE_PARENT=1"}
+		for _, k := range []string{"GOTMPDIR", "TMPDIR", "GOROOT", "GOMODCACHE", "GOCACHE", "GOPATH"} {
+			if v := os.Getenv(k); v != "" {
+				env = append(env, k+"="+v)
+			}
+		}
+		cmd.Env = env
 		b, err := cmd.CombinedOutput()
 		if ctx.Err() != nil {
 			t.Fatal(ctx.Err())
