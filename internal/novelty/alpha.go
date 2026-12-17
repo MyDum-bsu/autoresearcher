@@ -67,6 +67,46 @@ func rpcResult(items [][]byte, id int, out any) error {
 	return wireJSON(result, out)
 }
 
+type alphaTool struct {
+	Name   string `json:"name"`
+	Schema struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	} `json:"inputSchema"`
+}
+
+func (t alphaTool) arguments(q string) map[string]any {
+	props := t.Schema.Properties
+	if t.Name == "discover_papers" {
+		if props["keywords"].Type != "array" || props["question"].Type != "string" || props["difficulty"].Type != "number" {
+			return nil
+		}
+		return map[string]any{"keywords": []string{q}, "question": q, "difficulty": 1}
+	}
+	if props["query"].Type != "string" {
+		return nil
+	}
+	return map[string]any{"query": q}
+}
+
+func alphaToolCall(names []string, tools []alphaTool, q string) map[string]any {
+	if len(names) == 0 {
+		names = []string{"discover_papers", "lookup_paper", "full_text_papers_search", "embedding_similarity_search", "search_papers"}
+	}
+	for _, name := range names {
+		for _, tool := range tools {
+			if name == "" || name != tool.Name {
+				continue
+			}
+			if args := tool.arguments(q); args != nil {
+				return map[string]any{"name": name, "arguments": args}
+			}
+		}
+	}
+	return nil
+}
+
 func (a *adapter) alpha(q string) error {
 	headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Content-Type": {"application/json"}}
 	rpc := func(id int, method string, params any, out any) error {
@@ -122,46 +162,21 @@ func (a *adapter) alpha(q string) error {
 		return err
 	}
 	var list struct {
-		Tools []struct {
-			Name   string `json:"name"`
-			Schema struct {
-				Properties map[string]struct {
-					Type string `json:"type"`
-				} `json:"properties"`
-			} `json:"inputSchema"`
-		} `json:"tools"`
+		Tools []alphaTool `json:"tools"`
 	}
 	if err := rpc(2, "tools/list", map[string]any{}, &list); err != nil {
 		return err
 	}
-	names := a.p.AlphaXivToolNames
-	if len(names) == 0 {
-		names = []string{"full_text_papers_search", "embedding_similarity_search", "search_papers"}
-	}
-	selected := ""
-	for _, name := range names {
-		for _, t := range list.Tools {
-			if t.Name == name && t.Schema.Properties["query"].Type == "string" {
-				selected = name
-				break
-			}
-		}
-		if selected != "" {
-			break
-		}
-	}
-	if selected == "" {
+	params := alphaToolCall(a.p.AlphaXivToolNames, list.Tools, q)
+	if params == nil {
 		return errWire
 	}
 	var call struct {
 		IsError    bool           `json:"isError"`
 		Structured jsontext.Value `json:"structuredContent"`
-		Content    []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		Content    []alphaContent `json:"content"`
 	}
-	if err := rpc(3, "tools/call", map[string]any{"name": selected, "arguments": map[string]string{"query": q}}, &call); err != nil {
+	if err := rpc(3, "tools/call", params, &call); err != nil {
 		return err
 	}
 	if call.IsError {
@@ -170,22 +185,69 @@ func (a *adapter) alpha(q string) error {
 	if call.Structured != nil {
 		return a.alphaResults(call.Structured)
 	}
-	found := false
-	for _, item := range call.Content {
-		if item.Type == "text" && strings.HasPrefix(strings.TrimSpace(item.Text), "{") {
-			if a.alphaResults([]byte(item.Text)) != nil {
-				return errWire
+	return a.alphaText(call.Content)
+}
+
+type alphaContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// A single path segment with at least one non-dot character and no "..".
+// Only Markdown may carry tracking parameters, outside the captured URL.
+const alphaLink = `https://(?:www\.alphaxiv\.org|arxiv\.org)/abs/(?:\.?[A-Za-z0-9_-])+\.?`
+
+var (
+	alphaURL   = regexp.MustCompile(`^` + alphaLink + `$`)
+	alphaEntry = regexp.MustCompile(`^\d+\.\s+\[ID=`)
+	alphaHit   = regexp.MustCompile(`^\d+\.\s+\[ID=([A-Za-z0-9._-]+)\]\s+\*\*(.+?)\*\*\s+\((` + alphaLink + `)(?:\?[^\s)]*)?\)`)
+)
+
+func (a *adapter) alphaText(content []alphaContent) error {
+	before := len(a.Evidence)
+	var parsedJSON, noCandidates bool
+	for _, item := range content {
+		if item.Type != "text" {
+			continue
+		}
+		text := strings.TrimSpace(item.Text)
+		if strings.HasPrefix(text, "{") {
+			if err := a.alphaResults([]byte(text)); err != nil {
+				return err
 			}
-			found = true
+			parsedJSON = true
+			continue
+		}
+		if strings.Contains(text, "No candidates found in the alphaXiv index.") {
+			noCandidates = true
+		}
+		if err := a.alphaMarkdown(text); err != nil {
+			return err
 		}
 	}
-	if !found {
+	hits := len(a.Evidence) > before
+	if (noCandidates && hits) || (!hits && !parsedJSON && !noCandidates) {
 		return errWire
 	}
 	return nil
 }
 
-var alphaURL = regexp.MustCompile(`^https://(arxiv\.org|www\.alphaxiv\.org)/abs/[0-9]{4}\.[0-9]{4,5}(v[0-9]+)?$`)
+func (a *adapter) alphaMarkdown(text string) error {
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !alphaEntry.MatchString(line) {
+			continue // headings and publication notes are not results
+		}
+		m := alphaHit.FindStringSubmatch(line)
+		if m == nil || !strings.HasSuffix(m[3], "/"+m[1]) {
+			return errWire
+		}
+		if err := a.add(Related, m[2], m[3]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (a *adapter) alphaResults(raw []byte) error {
 	type paper struct {
