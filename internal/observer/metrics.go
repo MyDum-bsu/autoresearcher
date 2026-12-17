@@ -42,10 +42,12 @@ type Event struct {
 	Target        *string  `json:"target"`
 	Reason        *string  `json:"reason"`
 	Evidence      []string `json:"evidence"`
-	Status        string   `json:"status"`
-	ArchiveID     string   `json:"archive_id,omitempty"`
-	created       time.Time
-	hasSource     bool
+	Status         string   `json:"status"`
+	ArchiveID      string   `json:"archive_id,omitempty"`
+	created        time.Time
+	hasSource      bool
+	prepared       bool
+	sourceVerified bool
 }
 
 func (e Event) sourceTracked() bool {
@@ -53,6 +55,9 @@ func (e Event) sourceTracked() bool {
 }
 
 func (e Event) verifiedBySource() bool {
+	if e.prepared {
+		return e.sourceVerified
+	}
 	return !e.sourceTracked() || value(e.Source) == "verifier"
 }
 
@@ -74,6 +79,15 @@ func (e *Event) prepare() {
 			compileError = true
 		}
 	}
+	// Evaluate source attestation on the RAW value BEFORE clean() strips control
+	// characters, so crafted strings like "veri\rfier" can never pass as "verifier".
+	rawSource := ""
+	if e.Source != nil {
+		rawSource = *e.Source
+	}
+	e.sourceVerified = !e.sourceTracked() || rawSource == "verifier"
+	e.prepared = true
+
 	e.created, _ = time.Parse(time.RFC3339Nano, e.CreatedAt)
 	e.Track = clean(e.Track, 256)
 	e.CreatedAt = clean(e.CreatedAt, 64)
@@ -97,16 +111,19 @@ func (e *Event) prepare() {
 	case compileError:
 		e.Status = "compile_error"
 	case e.Table == "lemma_events" && value(e.Comparator):
-		if e.verifiedBySource() {
+		// Never copy raw e.Source into e.Status (e.g. source='verified' must not
+		// collide with candidate_events 'verified' status).
+		switch {
+		case e.sourceVerified:
 			e.Status = "legacy_comparator"
-		} else if src := strings.TrimSpace(value(e.Source)); src != "" {
-			e.Status = src
-		} else {
-			e.Status = "observed"
+		case rawSource == "archive_replay":
+			e.Status = "archive_replay"
+		default:
+			e.Status = "unattested_comparator"
 		}
 	case e.Table == "lemma_events":
 		e.Status = "observed"
-	case value(e.Outcome) == "verified":
+	case e.Table == "candidate_events" && value(e.Outcome) == "verified":
 		e.Status = "incomplete_evidence"
 		if digestPattern.MatchString(value(e.ChallengeSHA)) && strings.TrimSpace(value(e.Target)) != "" && strings.TrimSpace(e.Track) != "" && (e.SorryAfter == nil || *e.SorryAfter == 0) {
 			e.Status = "verified"
@@ -134,6 +151,8 @@ type Metrics struct {
 
 type targetKey struct{ track, sha, target string }
 
+type untrackedArchiveKey struct{ sha, target string }
+
 const recentLimit = 150
 
 func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, []Event) {
@@ -143,6 +162,8 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 	var measuredHits bool
 	var latencies []float64
 	targets := map[targetKey]bool{}
+	verifiedByCandidate := map[untrackedArchiveKey]bool{}
+	untrackedTargets := map[untrackedArchiveKey]bool{}
 	active := map[[3]string]bool{}
 	// An unqualified old name is only usable when its verified receipt is
 	// unambiguous (and matches the event track when archive track metadata exists).
@@ -184,6 +205,37 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 		}
 		return a
 	}
+	// Pre-scan which distinct tracks claim each un-tracked archive (a.Track == "")
+	// via eligible lemma_events so multiple tracks can never inflate or misattribute
+	// a single real verifier.Receipt that carries no track field.
+	untrackedClaimers := map[untrackedArchiveKey]map[string]bool{}
+	for _, r := range readings {
+		for _, e := range r.Rows {
+			stage := value(e.Stage)
+			if stage == "loop_dry_run" || value(e.Outcome) == "loop_dry_run" {
+				continue
+			}
+			if e.Table == "candidate_events" && e.Status == "verified" {
+				verifiedByCandidate[untrackedArchiveKey{value(e.ChallengeSHA), value(e.Target)}] = true
+				continue
+			}
+			if e.Table != "lemma_events" || e.Status != "legacy_comparator" || !e.verifiedBySource() ||
+				strings.TrimSpace(e.Track) == "" || (e.SorryAfter != nil && *e.SorryAfter != 0) {
+				continue
+			}
+			name := value(e.LemmaName)
+			if name == "" {
+				name = value(e.ProblemID)
+			}
+			if a := matchArchive(e.Track, name); a.ID != "" && a.Track == "" {
+				uk := untrackedArchiveKey{a.SHA, a.Title}
+				if untrackedClaimers[uk] == nil {
+					untrackedClaimers[uk] = map[string]bool{}
+				}
+				untrackedClaimers[uk][e.Track] = true
+			}
+		}
+	}
 	for _, r := range readings {
 		visible := 0
 		for _, e := range r.Rows {
@@ -206,6 +258,9 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 			case "compile_error":
 				m.Errors++
 			case "legacy_comparator":
+				if e.Table != "lemma_events" {
+					break
+				}
 				m.Legacy++
 				if !e.verifiedBySource() {
 					break
@@ -215,10 +270,23 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 					name = value(e.ProblemID)
 				}
 				if a := matchArchive(e.Track, name); a.ID != "" && strings.TrimSpace(e.Track) != "" && (e.SorryAfter == nil || *e.SorryAfter == 0) {
-					e.ArchiveID = a.ID
-					targets[targetKey{e.Track, a.SHA, a.Title}] = true
+					if a.Track != "" {
+						e.ArchiveID = a.ID
+						targets[targetKey{e.Track, a.SHA, a.Title}] = true
+					} else {
+						uk := untrackedArchiveKey{a.SHA, a.Title}
+						if len(untrackedClaimers[uk]) == 1 {
+							e.ArchiveID = a.ID
+						}
+						if !verifiedByCandidate[uk] {
+							untrackedTargets[uk] = true
+						}
+					}
 				}
 			case "verified":
+				if e.Table != "candidate_events" {
+					break
+				}
 				k := targetKey{e.Track, value(e.ChallengeSHA), value(e.Target)}
 				targets[k] = true
 				if a := matchArchive(e.Track, k.target); a.ID != "" && a.SHA == k.sha {
@@ -254,7 +322,7 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 		slices.Sort(latencies)
 		m.Median = new(latencies[(n-1)/2]/2 + latencies[n/2]/2)
 	}
-	m.Verified = len(targets)
+	m.Verified = len(targets) + len(untrackedTargets)
 	m.Active = len(active)
 	slices.SortStableFunc(events, func(a, b Event) int { return b.created.Compare(a.created) })
 	return m, events[:min(len(events), recentLimit)]

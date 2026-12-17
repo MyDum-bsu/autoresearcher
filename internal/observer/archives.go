@@ -273,6 +273,27 @@ func (c *Catalog) Graph(id string) ([]explorer.Node, error) {
 	return explorer.ParseLeanSourceGraph(sourceFS{c.roots[a.Source], a.hashes}, a.files)
 }
 
+var trackSegment = regexp.MustCompile(`^track[0-9]+(?:[-_][a-z0-9_-]+)?$`)
+
+// inferArchiveTrack returns the unique track directory segment under out/ when
+// an audit-receipt.json omits a track field, or "" if absent or ambiguous.
+func inferArchiveTrack(receiptPath string) string {
+	dir := path.Dir(receiptPath)
+	found := ""
+	for _, seg := range strings.Split(dir, "/") {
+		if seg == "" || seg == "out" {
+			continue
+		}
+		if trackSegment.MatchString(seg) {
+			if found != "" && found != seg {
+				return ""
+			}
+			found = seg
+		}
+	}
+	return found
+}
+
 func discoverAR(r *os.Root) ([]Archive, error) {
 	var list []Archive
 	if _, err := r.Lstat("out"); errors.Is(err, fs.ErrNotExist) {
@@ -297,8 +318,12 @@ func discoverAR(r *os.Root) ([]Archive, error) {
 			Track string `json:"track"`
 		}
 		_ = json.Unmarshal(data, &meta)
+		track := clean(meta.Track, 256)
+		if track == "" {
+			track = inferArchiveTrack(name)
+		}
 		challenge := path.Join(dir, "Challenge.lean")
-		a := Archive{Title: p.Name, Source: "ar", Status: "verified", ProofDecl: p.Nodes[p.Target].Name, Track: clean(meta.Track, 256), SHA: p.ChallengeSHA,
+		a := Archive{Title: p.Name, Source: "ar", Status: "verified", ProofDecl: p.Nodes[p.Target].Name, Track: track, SHA: p.ChallengeSHA,
 			Challenges: 1, HTML: path.Join(path.Dir(name), "explorer.html"), files: []string{challenge}, hashes: map[string]string{challenge: p.ChallengeSHA}}
 		for _, file := range p.Files {
 			src := path.Join(dir, file.Path)

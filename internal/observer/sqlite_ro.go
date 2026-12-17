@@ -56,11 +56,12 @@ func (c *connection) close() {
 // Readers has a single owner, the sampling goroutine. The inode (not a path
 // alias) owns the connection and its private PRAGMA data_version counter.
 type Readers struct {
-	root   *dbRoot
-	names  []string
-	open   map[string]*connection
-	last   map[string]Reading
-	budget time.Duration
+	root                 *dbRoot
+	names                []string
+	open                 map[string]*connection
+	last                 map[string]Reading
+	budget               time.Duration
+	beforePersistentOpen func(name string) // test hook for WAL TOCTOU recheck coverage
 }
 
 func (r *Readers) readBudget() time.Duration {
@@ -252,16 +253,39 @@ func (r *Readers) readClosedWAL(name string, preIDs fileSet, preHdr [100]byte) (
 	return reading, false, nil
 }
 
-func (r *Readers) readPersistent(name string, ids fileSet, live map[string]*connection) (Reading, error) {
+var (
+	errRead      = errors.New("SQLite snapshot unavailable")
+	errClosedWAL = errors.New("closed WAL requires ephemeral immutable read")
+)
+
+func (r *Readers) readPersistent(name string, ids fileSet, live map[string]*connection, requireLiveWAL bool) (Reading, error) {
 	c := r.open[ids.gen]
 	if c == nil || !c.ids.sameHandles(ids) || c.name != name || c.db == nil {
 		if c != nil {
 			c.close()
+			delete(r.open, ids.gen)
+		}
+		if r.beforePersistentOpen != nil {
+			r.beforePersistentOpen(name)
 		}
 		var err error
 		ids, err = r.root.check(name, true)
 		if err != nil {
 			return Reading{}, err
+		}
+		if requireLiveWAL && (ids.wal == "" || ids.shm == "") {
+			// Sidecars vanished between classification and open; never open
+			// persistent mode=ro or SQLite would recreate -wal/-shm.
+			return Reading{}, errClosedWAL
+		}
+		if ids.wal == "" && ids.shm == "" && !ids.journal {
+			walHdr, _, hdrOK, hdrErr := inspectSQLiteHeader(r.root.root, name)
+			if hdrErr != nil {
+				return Reading{}, hdrErr
+			}
+			if hdrOK && walHdr {
+				return Reading{}, errClosedWAL
+			}
 		}
 		db, err := openReaderWithOptions(context.Background(), filepath.Join(r.root.dir, name), r.readBudget(), false)
 		if err != nil {
@@ -290,6 +314,40 @@ func (r *Readers) readPersistent(name string, ids fileSet, live map[string]*conn
 	return reading, err
 }
 
+func (r *Readers) tryReadClosedWAL(name string, live map[string]*connection, allowLiveRetry bool) (Reading, fileSet, error) {
+	preIDs, err := r.root.check(name, true)
+	if err != nil {
+		return Reading{}, preIDs, err
+	}
+	if preIDs.wal != "" || preIDs.shm != "" || preIDs.journal {
+		if allowLiveRetry && preIDs.wal != "" && preIDs.shm != "" {
+			reading, pErr := r.readPersistent(name, preIDs, live, true)
+			return reading, preIDs, pErr
+		}
+		return Reading{}, preIDs, errRead
+	}
+	walHdr, preHdr, hdrOK, err := inspectSQLiteHeader(r.root.root, name)
+	if err != nil {
+		return Reading{}, preIDs, err
+	}
+	if !hdrOK || !walHdr {
+		return Reading{}, preIDs, errRead
+	}
+	if old := r.open[preIDs.gen]; old != nil {
+		old.close()
+		delete(r.open, preIDs.gen)
+	}
+	reading, racedLive, err := r.readClosedWAL(name, preIDs, preHdr)
+	if err != nil && racedLive && allowLiveRetry {
+		retryIDs, retryErr := r.root.check(name, false)
+		if retryErr == nil && retryIDs.wal != "" && retryIDs.shm != "" {
+			reading, err = r.readPersistent(name, retryIDs, live, true)
+			return reading, retryIDs, err
+		}
+	}
+	return reading, preIDs, err
+}
+
 func (r *Readers) tickOne(name string, seenGen map[string]bool, live map[string]*connection) (Reading, bool) {
 	ids, err := r.root.check(name, false)
 	if ids.gen != "" {
@@ -301,34 +359,30 @@ func (r *Readers) tickOne(name string, seenGen map[string]bool, live map[string]
 	var reading Reading
 	if err == nil {
 		useClosedWAL := false
-		var preIDs fileSet
-		var preHdr [100]byte
 		if ids.wal == "" && ids.shm == "" && !ids.journal {
+			var preIDs fileSet
 			preIDs, err = r.root.check(name, true)
-			if err == nil && preIDs.wal == "" && preIDs.shm == "" && !preIDs.journal {
-				var walHdr, hdrOK bool
-				walHdr, preHdr, hdrOK, err = inspectSQLiteHeader(r.root.root, name)
-				if err == nil && hdrOK && walHdr {
-					useClosedWAL = true
+			if err == nil {
+				ids = preIDs
+				if preIDs.wal == "" && preIDs.shm == "" && !preIDs.journal {
+					var walHdr, hdrOK bool
+					walHdr, _, hdrOK, err = inspectSQLiteHeader(r.root.root, name)
+					if err == nil && hdrOK && walHdr {
+						useClosedWAL = true
+					}
 				}
 			}
 		}
 		if err == nil && useClosedWAL {
-			// Release any old persistent handle (e.g. after DELETE -> closed WAL transition).
-			if old := r.open[preIDs.gen]; old != nil {
-				old.close()
-				delete(r.open, preIDs.gen)
-			}
-			var racedLive bool
-			reading, racedLive, err = r.readClosedWAL(name, preIDs, preHdr)
-			if err != nil && racedLive {
-				if retryIDs, retryErr := r.root.check(name, false); retryErr == nil {
-					ids = retryIDs
-					reading, err = r.readPersistent(name, ids, live)
-				}
-			}
+			reading, ids, err = r.tryReadClosedWAL(name, live, true)
 		} else if err == nil {
-			reading, err = r.readPersistent(name, ids, live)
+			requireLiveWAL := ids.wal != "" || ids.shm != ""
+			reading, err = r.readPersistent(name, ids, live, requireLiveWAL)
+			if errors.Is(err, errClosedWAL) {
+				// Sidecars vanished (or DB switched to closed WAL) before open:
+				// reclassify cleanly to the ephemeral immutable path without creating files.
+				reading, ids, err = r.tryReadClosedWAL(name, live, false)
+			}
 		}
 	}
 	if err != nil {
@@ -371,8 +425,6 @@ func (r *Readers) Tick() []Reading {
 	r.open = live
 	return list
 }
-
-var errRead = errors.New("SQLite snapshot unavailable")
 
 var adapters = []struct {
 	table  string

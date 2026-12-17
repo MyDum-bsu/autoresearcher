@@ -960,3 +960,284 @@ func TestOversizedCellRejectedInSQLite(t *testing.T) {
 		}
 	})
 }
+
+func TestWALTOCTOUVanishedSidecarsRecheck(t *testing.T) {
+	t.Run("direct-readPersistent-rejects-vanished-sidecars", func(t *testing.T) {
+		dir := checkpointedWAL(t)
+		r := reader(t, dir, "db")
+		realIDs, err := r.root.check("db", true)
+		must(t, err)
+
+		// Simulate tickOne observing a live WAL pair right before the writer closed.
+		staleLive := realIDs
+		staleLive.wal = "1:99991"
+		staleLive.shm = "1:99992"
+		live := map[string]*connection{}
+		if _, err := r.readPersistent("db", staleLive, live, true); !errors.Is(err, errClosedWAL) {
+			t.Fatalf("expected errClosedWAL when live sidecars vanished, got %v", err)
+		}
+		if len(live) != 0 || len(r.open) != 0 {
+			t.Fatalf("persistent handle opened despite vanished sidecars: live=%d open=%d", len(live), len(r.open))
+		}
+		// Defense in depth: even requireLiveWAL=false refuses plain mode=ro on closed WAL.
+		if _, err := r.readPersistent("db", realIDs, live, false); !errors.Is(err, errClosedWAL) {
+			t.Fatalf("expected errClosedWAL on WAL-header DB with absent sidecars, got %v", err)
+		}
+		for _, suffix := range []string{"db-wal", "db-shm"} {
+			if _, err := os.Lstat(filepath.Join(dir, suffix)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("readPersistent created %s", suffix)
+			}
+		}
+	})
+
+	t.Run("tickOne-reclassifies-on-vanished-sidecars-without-creating-files", func(t *testing.T) {
+		dir := privateDir(t)
+		dbPath := filepath.Join(dir, "db")
+		w := testdb.Open(t, dbPath)
+		w.Exec(t, "PRAGMA journal_mode=WAL;"+candidateSchema+candidateGate)
+
+		r := reader(t, dir, "db")
+		hookFired := false
+		r.beforePersistentOpen = func(string) {
+			hookFired = true
+			// Writer closes and checkpoints cleanly right before readPersistent opens.
+			w.Close()
+		}
+		s := r.Tick()[0]
+		if !hookFired {
+			t.Fatal("beforePersistentOpen hook did not fire")
+		}
+		if s.Stale || len(s.Rows) != 1 || len(r.open) != 0 {
+			t.Fatalf("reclassification after vanished sidecars failed: stale=%v rows=%d open=%d", s.Stale, len(s.Rows), len(r.open))
+		}
+		for _, suffix := range []string{"db-wal", "db-shm"} {
+			if _, err := os.Lstat(filepath.Join(dir, suffix)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("TOCTOU recheck created %s", suffix)
+			}
+		}
+	})
+}
+
+func TestForgedSourceVerifiedAndControlCharRejected(t *testing.T) {
+	t.Run("source-verified-without-archive", func(t *testing.T) {
+		dir := privateDir(t)
+		dbPath := filepath.Join(dir, "telemetry.db")
+		store, err := telemetry.Open(dbPath)
+		must(t, err)
+		defer store.Close()
+
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-forged",
+			Track:          "track1",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         "verified",
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+
+		r := reader(t, dir, "telemetry.db")
+		m, events := summarize(r.Tick(), nil, time.Now().UTC())
+		if m.Verified != 0 || m.Legacy != 0 {
+			t.Fatalf("source='verified' inflated metrics with zero archives: %+v", m)
+		}
+		if len(events) != 1 || events[0].Status != "unattested_comparator" || events[0].ArchiveID != "" {
+			t.Fatalf("expected unattested_comparator status, got %+v", events)
+		}
+	})
+
+	t.Run("control-char-source-and-archive-replay-with-real-archive", func(t *testing.T) {
+		dir := privateDir(t)
+		ar := privateDir(t)
+		fixtureAR(t, ar)
+		cat, err := OpenCatalog(ar, "", "")
+		must(t, err)
+		defer cat.Close()
+
+		dbPath := filepath.Join(dir, "telemetry.db")
+		store, err := telemetry.Open(dbPath)
+		must(t, err)
+		defer store.Close()
+
+		for _, rawSrc := range []string{"veri\rfier", "veri\x00fier", "\x1b[31mverifier\x1b[0m", "verified", "archive_replay"} {
+			_, err = store.LogEvent(t.Context(), telemetry.Event{
+				RunID:          "run-ctrl",
+				Track:          "track1",
+				Stage:          "verify",
+				LemmaName:      "v6_pos_target",
+				Source:         rawSrc,
+				ComparatorPass: true,
+				SorryAfter:     0,
+			})
+			must(t, err)
+		}
+
+		r := reader(t, dir, "telemetry.db")
+		m, events := summarize(r.Tick(), cat.List(), time.Now().UTC())
+		if m.Verified != 0 || m.Legacy != 0 {
+			t.Fatalf("crafted control-char or untrusted source credited verified archive: %+v", m)
+		}
+		var replayCount, unattestedCount int
+		for _, e := range events {
+			if e.ArchiveID != "" || e.Status == "verified" || e.Status == "legacy_comparator" {
+				t.Fatalf("untrusted source escaped gating: %+v", e)
+			}
+			switch e.Status {
+			case "archive_replay":
+				replayCount++
+			case "unattested_comparator":
+				unattestedCount++
+			default:
+				t.Fatalf("unexpected untrusted comparator status %q", e.Status)
+			}
+		}
+		if replayCount != 1 || unattestedCount != 4 {
+			t.Fatalf("unexpected status breakdown: archive_replay=%d unattested_comparator=%d", replayCount, unattestedCount)
+		}
+	})
+}
+
+func TestRealVerifierReceiptWithoutTrackZeroCrossTrackInflation(t *testing.T) {
+	t.Run("untracked-receipt-single-attribution-and-no-cross-track-inflation", func(t *testing.T) {
+		dir := privateDir(t)
+		ar := privateDir(t)
+		// Real verifier.Receipt JSON has NO "track" field and lives under out/a/b/.
+		fixtureAR(t, ar)
+		cat, err := OpenCatalog(ar, "", "")
+		must(t, err)
+		defer cat.Close()
+		if len(cat.List()) != 1 || cat.List()[0].Track != "" {
+			t.Fatalf("expected single untracked real receipt archive, got %+v", cat.List())
+		}
+
+		dbPath := filepath.Join(dir, "telemetry.db")
+		store, err := telemetry.Open(dbPath)
+		must(t, err)
+		defer store.Close()
+
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-1",
+			Track:          "track1",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         "verifier",
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+
+		r := reader(t, dir, "telemetry.db")
+		m, events := summarize(r.Tick(), cat.List(), time.Now().UTC())
+		if m.Verified != 1 || len(events) != 1 || events[0].ArchiveID != cat.List()[0].ID {
+			t.Fatalf("single-track real receipt attribution failed: m=%+v events=%+v", m, events)
+		}
+
+		// Adding a second distinct track claiming the same untracked receipt MUST NOT
+		// inflate kernel_verified_targets to 2 or misattribute ArchiveID across tracks.
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-2",
+			Track:          "track2",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         "verifier",
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+
+		m, events = summarize(r.Tick(), cat.List(), time.Now().UTC())
+		if m.Verified != 1 {
+			t.Fatalf("cross-track double counting on untracked receipt: got Verified=%d, want 1", m.Verified)
+		}
+		for _, e := range events {
+			if e.ArchiveID != "" {
+				t.Fatalf("ambiguous untracked receipt misattributed to track %q: %+v", e.Track, e)
+			}
+		}
+	})
+
+	t.Run("path-inferred-track-from-real-receipt-enforced-strictly", func(t *testing.T) {
+		dir := privateDir(t)
+		ar := privateDir(t)
+		challenge := "namespace Challenge\ndef v6_pos_target : Prop := True\nend Challenge\n"
+		solution := "namespace Solution.Main\nlemma helper : True := by trivial\ntheorem v6_pos_target : Challenge.v6_pos_target := by exact helper\nend Solution.Main\n"
+		save(t, ar, "controls/demo/Challenge.lean", challenge)
+		save(t, ar, "controls/demo/Solution/Main.lean", solution)
+		rec := verifier.Receipt{
+			SchemaVersion:     "ar-v6.audit.v1",
+			Status:            "verified",
+			TargetDecl:        "v6_pos_target",
+			ChallengePath:     "controls/demo/Challenge.lean",
+			ChallengeSHA256:   digest([]byte(challenge)),
+			LeanVersion:       "Lean 4",
+			ResolvedGoalDecl:  "Challenge.v6_pos_target",
+			ResolvedProofDecl: "Solution.Main.v6_pos_target",
+			Axioms:            []string{},
+			ComparatorPass:    true,
+			LeancheckerPass:   true,
+			SandboxEnforced:   true,
+			SandboxBackend:    "bwrap-unshare-net",
+			SolutionFiles:     []verifier.FileDigest{{Path: "Solution/Main.lean", SHA256: digest([]byte(solution)), LOC: 4}},
+		}
+		b, err := json.Marshal(rec)
+		must(t, err)
+		if strings.Contains(string(b), `"track"`) {
+			t.Fatal("verifier.Receipt unexpectedly contains track field")
+		}
+		save(t, ar, "out/track1/demo/audit-receipt.json", string(b))
+
+		cat, err := OpenCatalog(ar, "", "")
+		must(t, err)
+		defer cat.Close()
+		if len(cat.List()) != 1 || cat.List()[0].Track != "track1" {
+			t.Fatalf("expected inferred Track='track1' from out/track1/demo/, got %+v", cat.List())
+		}
+
+		dbPath := filepath.Join(dir, "telemetry.db")
+		store, err := telemetry.Open(dbPath)
+		must(t, err)
+		defer store.Close()
+
+		// Wrong track must NOT match or increment Verified.
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-wrong",
+			Track:          "track2",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         "verifier",
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+		r := reader(t, dir, "telemetry.db")
+		m, events := summarize(r.Tick(), cat.List(), time.Now().UTC())
+		if m.Verified != 0 || events[0].ArchiveID != "" {
+			t.Fatalf("wrong track matched path-inferred track1 archive: m=%+v events=%+v", m, events)
+		}
+
+		// Matching track1 MUST match once.
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-right",
+			Track:          "track1",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         "verifier",
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+		m, events = summarize(r.Tick(), cat.List(), time.Now().UTC())
+		if m.Verified != 1 {
+			t.Fatalf("expected Verified=1 for matching track1, got %+v", m)
+		}
+		for _, e := range events {
+			if e.Track == "track2" && e.ArchiveID != "" {
+				t.Fatalf("track2 row misattributed to track1 archive: %+v", e)
+			}
+			if e.Track == "track1" && e.ArchiveID != cat.List()[0].ID {
+				t.Fatalf("track1 row not linked to track1 archive: %+v", e)
+			}
+		}
+	})
+}
