@@ -220,6 +220,7 @@ func TestExclusiveDeleteLockAndRecovery(t *testing.T) {
 		t.Fatalf("exclusive lock: stale=%v elapsed=%v rows=%d", s.Stale, elapsed, len(s.Rows))
 	}
 	w.Exec(t, "COMMIT;")
+	r.budget = defaultReadBudget
 	if s = r.Tick()[0]; s.Stale || len(s.Rows) != 0 {
 		t.Fatal("did not recover after unlock")
 	}
