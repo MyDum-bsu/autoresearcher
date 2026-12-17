@@ -24,7 +24,7 @@ func TestCompatShimLineCountAndDeprecation(t *testing.T) {
 	if code := run(t.Context(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exited %d: %s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "autoresearcher 0.1.0.dev0") {
+	if !strings.Contains(out.String(), "autoresearcher 0.1.0") {
 		t.Fatalf("unexpected version stdout: %q", out.String())
 	}
 	errLines := strings.Split(strings.TrimSpace(errBuf.String()), "\n")
