@@ -148,18 +148,38 @@ func TestPaper04ProjectPins(t *testing.T) {
 		a.files[0] != base+"OPR14/Challenge.lean" || a.files[1] != base+"OPR14/Model.lean" {
 		t.Fatalf("unexpected Paper-04 graph: %+v", a)
 	}
+	nodes, err := c.Graph(a.ID)
+	must(t, err)
+	if len(nodes) != 2 || nodes[0].Name != "target" || nodes[1].Name != "model" ||
+		nodes[0].File != a.files[0] || nodes[1].File != a.files[1] {
+		t.Fatalf("unexpected Paper-04 declarations: %+v", nodes)
+	}
 	checkMismatch := func() {
 		t.Helper()
 		must(t, c.Refresh())
 		if a := c.List()[0]; a.Status != "hash_mismatch" || len(a.files) != 0 || a.HasExplorer {
 			t.Fatal("untrusted paper accepted")
 		}
+		if _, err := c.Graph(a.ID); err == nil {
+			t.Fatal("untrusted paper graph available")
+		}
 	}
-	save(t, dir, base+"lakefile.toml", "changed\n")
+	save(t, dir, base+"lakefile.lean", "changed\n")
+	checkMismatch()
+	save(t, dir, base+"lakefile.lean", "import Lake\n")
+	toml := save(t, dir, base+"lakefile.toml", "changed\n")
 	checkMismatch()
 	save(t, dir, base+"lakefile.toml", "name = 'OPR14'\n")
+	must(t, os.Rename(toml, toml+".real"))
+	must(t, os.Symlink("lakefile.toml.real", toml)) // even identical bytes are not a pinned regular file
+	checkMismatch()
+	must(t, os.Rename(toml+".real", toml))
+	must(t, c.Refresh())
+	if c.List()[0].Status != "hash_checked" {
+		t.Fatal("restored project pins invalid")
+	}
 	valid := specs.String()
-	for _, rel := range []string{"other.json", "OPR14/lakefile.toml", "lakefile.toml.bak"} {
+	for _, rel := range []string{"other.json", "OPR14/lakefile.toml", "lakefile.toml.bak", "../lakefile.toml"} {
 		save(t, dir, base+rel, "extra")
 		save(t, dir, base+"specs.sha256", valid+digest([]byte("extra"))+"  "+rel+"\n")
 		checkMismatch()

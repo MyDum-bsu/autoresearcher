@@ -20,7 +20,10 @@ import (
 	"autoresearcher/internal/v6/tracks"
 )
 
-const policyFile = "clearance-policy.json"
+const (
+	policyFile = "clearance-policy.json"
+	runnerFile = "ar-redteam-runner.py"
+)
 
 const neonReadOnly = `---
 name: pi-neon-ro
@@ -37,8 +40,9 @@ var reviewRoutes = [...]struct{ family, template, model string }{
 }
 
 type trustConfig struct {
-	dir, templates, space, hc, bwrap, script string
-	force                                    bool
+	dir, templates, space, hc, bwrap string
+	script                           []byte
+	force                            bool
 }
 
 func cmdTrustInit(_ context.Context, args []string, cfg runConfig) (int, error) {
@@ -79,9 +83,8 @@ func (c *trustConfig) resolve() error {
 	if err != nil {
 		return err
 	}
-	c.script = filepath.Join(repo, "scripts", "ar-redteam-runner.py")
-	if st, err := os.Lstat(c.script); err != nil || !st.Mode().IsRegular() {
-		return errors.New("missing repository review runner")
+	if c.script, err = readRunner(repo); err != nil {
+		return err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -91,33 +94,46 @@ func (c *trustConfig) resolve() error {
 		c.templates = filepath.Join(home, ".config", "herdr-core", "templates")
 	}
 	for _, path := range []*string{&c.dir, &c.templates} {
-		*path, err = filepath.Abs(*path)
-		if err != nil {
+		if *path, err = resolveExternalDir(repo, *path); err != nil {
 			return err
-		}
-		rel, err := filepath.Rel(repo, *path)
-		if err != nil || filepath.IsLocal(rel) {
-			return errors.New("trust directories must be outside the workspace")
 		}
 	}
 	for name, bin := range map[string]*string{"hc-space": &c.space, "hc": &c.hc, "bwrap": &c.bwrap} {
-		if *bin == "" {
-			*bin, err = exec.LookPath(name)
-			if err != nil {
-				*bin = filepath.Join(home, ".local", "bin", name)
-			}
-		}
-		if _, err := exec.LookPath(*bin); err != nil || !filepath.IsAbs(*bin) {
-			return fmt.Errorf("absolute executable --%s-bin required", name)
+		if *bin, err = resolveBinary(home, name, *bin); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// Check the existing prefix before creating anything: a symlink followed by a
-// missing suffix must not make MkdirAll create a trust tree in the checkout.
-func trustDirectory(path string, private bool) (*os.Root, error) {
-	prefix := path
+func readRunner(repo string) ([]byte, error) {
+	path := filepath.Join(repo, "scripts", runnerFile)
+	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+		return nil, errors.New("unsafe or missing repository review runner")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("invalid repository review runner")
+	}
+	return readBounded(f, 1<<20)
+}
+
+func resolveExternalDir(repo, path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(repo, abs)
+	if err != nil || filepath.IsLocal(rel) {
+		return "", errors.New("trust directories must be outside the workspace")
+	}
+	// Resolve the existing prefix before making any changes. A symlink with
+	// a missing suffix must not let MkdirAll create a tree in the checkout.
+	prefix := abs
 	for {
 		if _, err := os.Lstat(prefix); !errors.Is(err, os.ErrNotExist) {
 			break
@@ -125,8 +141,27 @@ func trustDirectory(path string, private bool) (*os.Root, error) {
 		prefix = filepath.Dir(prefix)
 	}
 	if real, err := filepath.EvalSymlinks(prefix); err != nil || real != prefix {
-		return nil, errors.New("unsafe trust directory path")
+		return "", errors.New("unsafe trust directory path")
 	}
+	return abs, nil
+}
+
+func resolveBinary(home, name, bin string) (string, error) {
+	if bin == "" {
+		var err error
+		bin, err = exec.LookPath(name)
+		if err != nil {
+			bin = filepath.Join(home, ".local", "bin", name)
+		}
+	}
+	st, err := os.Stat(bin)
+	if _, lookupErr := exec.LookPath(bin); err != nil || !st.Mode().IsRegular() || lookupErr != nil || !filepath.IsAbs(bin) {
+		return "", fmt.Errorf("absolute executable --%s-bin required", name)
+	}
+	return bin, nil
+}
+
+func trustDirectory(path string, private bool) (*os.Root, error) {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return nil, err
 	}
@@ -134,14 +169,41 @@ func trustDirectory(path string, private bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, err := d.Stat(".")
+	lst, err := os.Lstat(path)
 	real, resolveErr := filepath.EvalSymlinks(path)
-	if err != nil || resolveErr != nil || real != path || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) ||
-		private && st.Mode() != os.ModeDir|0700 {
+	if err != nil || resolveErr != nil || real != path || !safeTrustDirectory(d, lst, private) {
 		d.Close()
-		return nil, errors.New("unsafe trust directory (expected owner and mode 0700)")
+		return nil, errors.New("unsafe trust directory identity or permissions")
 	}
 	return d, nil
+}
+
+func safeTrustDirectory(d *os.Root, lst os.FileInfo, private bool) bool {
+	st, err := d.Stat(".")
+	if err != nil || !os.SameFile(st, lst) || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return false
+	}
+	if private {
+		return st.Mode() == os.ModeDir|0700
+	}
+	return st.Mode().Perm()&0002 == 0
+}
+
+// Child creation, opening and identity checks stay relative to the locked fd.
+func trustChild(d *os.Root, name string) (*os.Root, error) {
+	if err := d.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	child, err := d.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	lst, err := d.Lstat(name)
+	if err != nil || !safeTrustDirectory(child, lst, true) {
+		child.Close()
+		return nil, errors.New("unsafe trust subdirectory")
+	}
+	return child, nil
 }
 
 func (c trustConfig) install() error {
@@ -158,12 +220,12 @@ func (c trustConfig) install() error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("cannot lock trust root")
 	}
-	keys, err := trustDirectory(filepath.Join(c.dir, "keys"), true)
+	keys, err := trustChild(d, "keys")
 	if err != nil {
 		return err
 	}
 	defer keys.Close()
-	runners, err := trustDirectory(filepath.Join(c.dir, "runners"), true)
+	runners, err := trustChild(d, "runners")
 	if err != nil {
 		return err
 	}
@@ -179,14 +241,23 @@ func (c trustConfig) install() error {
 	if err := installFile(templates, "pi-neon-ro.md", []byte(neonReadOnly), 0600); err != nil {
 		return err
 	}
+	return c.installRunners(runners)
+}
+
+func (c trustConfig) installRunners(runners *os.Root) error {
+	// The checkout is an installation input, never a runtime import path.
+	if err := installFile(runners, runnerFile, c.script, 0600); err != nil {
+		return err
+	}
+	script := filepath.Join(runners.Name(), runnerFile)
 	for _, route := range reviewRoutes {
-		args := []string{c.script, "--trust-dir", c.dir, "--templates-dir", c.templates,
+		args := []string{script, "--trust-dir", c.dir, "--templates-dir", c.templates,
 			"--hc-space-bin", c.space, "--hc-bin", c.hc, "--bwrap-bin", c.bwrap,
 			"--family", route.family, "--template", route.template, "--model", route.model}
 		for i, arg := range args {
 			args[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
 		}
-		shim := "#!/bin/sh\nexec python3 -B " + strings.Join(args, " ") + "\n"
+		shim := "#!/bin/sh\nexec python3 -I -B " + strings.Join(args, " ") + "\n"
 		if err := installFile(runners, "redteam-"+route.family, []byte(shim), 0700); err != nil {
 			return err
 		}
@@ -234,10 +305,9 @@ func installPolicy(d, keys *os.Root, force bool) error {
 	for _, route := range reviewRoutes {
 		roles = append(roles, "redteam-"+route.family)
 	}
-	path := filepath.Join(d.Name(), policyFile)
 	if !force {
 		if _, err := d.Lstat(policyFile); !errors.Is(err, os.ErrNotExist) {
-			return checkExistingKeys(path, keys, roles)
+			return checkExistingKeys(d, keys, roles)
 		}
 		for _, role := range roles {
 			if _, err := keys.Lstat(role + ".ed25519"); !errors.Is(err, os.ErrNotExist) {
@@ -245,6 +315,10 @@ func installPolicy(d, keys *os.Root, force bool) error {
 			}
 		}
 	}
+	return generatePolicy(d, keys, roles)
+}
+
+func generatePolicy(d, keys *os.Root, roles []string) error {
 	pubs := make(map[string][]byte)
 	for _, role := range roles {
 		pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -263,17 +337,20 @@ func installPolicy(d, keys *os.Root, force bool) error {
 	if err := installFile(d, policyFile, data, 0600); err != nil {
 		return err
 	}
-	return checkExistingKeys(path, keys, roles)
+	return checkExistingKeys(d, keys, roles)
 }
 
-func checkExistingKeys(path string, keys *os.Root, roles []string) error {
+func checkExistingKeys(d, keys *os.Root, roles []string) error {
 	invalid := errors.New("invalid or incomplete trust material; use --force to rotate")
-	st, err := os.Lstat(path)
-	if err != nil || st.Mode() != 0600 {
+	raw, err := readPrivateAt(d, policyFile, 1<<20)
+	var pinned novelty.Policy
+	if err != nil || novelty.Decode(raw, &pinned) != nil {
 		return invalid
 	}
-	policy, err := novelty.LoadPolicy(path) // includes independent Ed25519 key checks
-	if err != nil {
+	// LoadPolicy checks externality and independent Ed25519 keys. Its path
+	// lookup must validate the very same policy as the locked directory fd.
+	policy, err := novelty.LoadPolicy(filepath.Join(d.Name(), policyFile))
+	if err != nil || policy.Digest() != pinned.Digest() {
 		return invalid
 	}
 	pubs := make(map[string][]byte)
@@ -289,19 +366,31 @@ func checkExistingKeys(path string, keys *os.Root, roles []string) error {
 	return nil
 }
 
-func trustedPublicKey(keys *os.Root, name string) ([]byte, error) {
-	f, err := keys.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+func readBounded(f *os.File, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(raw) == 0 || int64(len(raw)) > limit {
+		return nil, errors.New("empty, oversized or unreadable trust file")
+	}
+	return raw, nil
+}
+
+func readPrivateAt(d *os.Root, name string, limit int64) ([]byte, error) {
+	f, err := d.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.Mode() != 0600 || st.Sys().(*syscall.Stat_t).Nlink != 1 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return nil, errors.New("unsafe signing key")
+		return nil, errors.New("unsafe trust file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, 513))
-	if err != nil || len(raw) > 512 {
-		return nil, errors.New("unreadable signing key")
+	return readBounded(f, limit)
+}
+
+func trustedPublicKey(keys *os.Root, name string) ([]byte, error) {
+	raw, err := readPrivateAt(keys, name, 512)
+	if err != nil {
+		return nil, err
 	}
 	key, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(raw)))
 	if err != nil || len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key[:ed25519.SeedSize])) {
