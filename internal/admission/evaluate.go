@@ -1,0 +1,257 @@
+package admission
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"time"
+
+	"autoresearcher/internal/novelty"
+)
+
+const (
+	ScorecardSchema  = "ar.admission.v1"
+	Admitted         = "ADMIT"
+	AdmittedMoonshot = "ADMIT_BOUNDED_MOONSHOT"
+	Hold             = "HOLD"
+	Reject           = "REJECT"
+)
+
+type Criterion struct {
+	Score       int    `json:"score"`
+	Rationale   string `json:"rationale"`
+	EvidenceRef string `json:"evidence_ref"`
+	RiskLevel   string `json:"risk_level,omitzero"`
+}
+
+type StructuredCriteria struct {
+	ScientificImpact Criterion `json:"scientific_impact"`
+	MathlibReadiness Criterion `json:"mathlib_readiness"`
+	PublicationFit   Criterion `json:"publication_fit"`
+	ScoopSafety      Criterion `json:"scoop_safety"`
+}
+
+func (c Criterion) validRisk() bool {
+	switch c.RiskLevel {
+	case "low":
+		return c.Score >= 8 && c.Score <= 10
+	case "medium":
+		return c.Score >= 5 && c.Score <= 7
+	case "high":
+		return c.Score >= 0 && c.Score <= 4
+	}
+	return false
+}
+
+func (c StructuredCriteria) valid(root *os.Root) bool {
+	if !c.ScoopSafety.validRisk() || c.ScientificImpact.RiskLevel != "" || c.MathlibReadiness.RiskLevel != "" || c.PublicationFit.RiskLevel != "" {
+		return false
+	}
+	for _, v := range []Criterion{c.ScientificImpact, c.MathlibReadiness, c.PublicationFit, c.ScoopSafety} {
+		if v.Score < 0 || v.Score > 10 || strings.TrimSpace(v.Rationale) == "" || !evidence(root, v.EvidenceRef) {
+			return false
+		}
+	}
+	return true
+}
+
+func evidence(root *os.Root, ref string) bool {
+	// An earlier scorecard or a later stage must never justify its own admission.
+	stage, _, _ := strings.Cut(ref, "/")
+	switch stage {
+	case "04_proof", "05_verify", "06_paper", "07_referee":
+		return false
+	}
+	if ref == ScorecardPath || ref == ProblemPath || strings.TrimSpace(ref) == "" {
+		return false
+	}
+	_, err := read(root, ref, 32<<20)
+	return err == nil
+}
+
+// No clock, absolute paths or launch arguments in the replayable scorecard.
+type Scorecard struct {
+	SchemaVersion      string             `json:"schema_version"`
+	RunID              string             `json:"run_id"`
+	ProblemID          string             `json:"problem_id"`
+	ProblemSHA256      string             `json:"problem_sha256"`
+	Mode               string             `json:"mode"`
+	ProverFamily       string             `json:"prover_family"`
+	NoveltyClearance   bool               `json:"novelty_clearance"`
+	SpecIntegrity      bool               `json:"spec_integrity"`
+	FalsifySignal      bool               `json:"falsify_signal"`
+	StructuredCriteria StructuredCriteria `json:"structured_criteria"`
+	CriteriaValid      bool               `json:"criteria_valid"`
+	BudgetValid        bool               `json:"budget_valid"`
+	Sum                int                `json:"sum"`
+	HardFail           bool               `json:"hard_fail"`
+	Verdict            string             `json:"verdict"`
+	WorkerTemplate     string             `json:"worker_template"`
+}
+
+func (s Scorecard) Admitted() bool {
+	return s.Verdict == Admitted || s.Verdict == AdmittedMoonshot
+}
+
+func (s *Scorecard) decide(p Problem) {
+	c := s.StructuredCriteria
+	impact, readiness := c.ScientificImpact.Score, c.MathlibReadiness.Score
+	fit, safety := c.PublicationFit.Score, c.ScoopSafety.Score
+	if s.CriteriaValid {
+		s.Sum = impact + readiness + fit + safety
+	}
+	s.HardFail = !s.NoveltyClearance || !s.SpecIntegrity || !s.FalsifySignal || !s.CriteriaValid
+	switch {
+	case s.HardFail:
+		s.Verdict = Reject
+	case !s.BudgetValid:
+		s.Verdict = Hold
+	case s.Mode == Standard && min(impact, readiness, fit, safety) >= 6 && s.Sum >= 30:
+		s.Verdict = Admitted
+	case s.Mode == Moonshot && impact >= 8:
+		s.Verdict = AdmittedMoonshot
+	default:
+		s.Verdict = Hold
+	}
+	if s.Admitted() {
+		s.WorkerTemplate = p.WorkerTemplate()
+	}
+}
+
+type clearanceCheck func(novelty.ClearanceBundle, novelty.Policy, string) error
+
+func live(b novelty.ClearanceBundle, policy novelty.Policy, family string) error {
+	return novelty.VerifyClearance(b, policy, family, time.Now())
+}
+
+type intake struct {
+	problem Problem
+	policy  novelty.Policy
+	source  []byte
+}
+
+func outside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && !filepath.IsLocal(rel)
+}
+
+func readIntake(root *os.Root, policyPath string) (intake, error) {
+	p, err := loadProblem(root)
+	if err != nil {
+		return intake{}, err
+	}
+	path, err := cleanPath(policyPath)
+	if err != nil || !outside(root.Name(), path) {
+		return intake{}, errors.New("external clearance policy required")
+	}
+	policy, err := novelty.LoadPolicy(path)
+	if err != nil {
+		return intake{}, err
+	}
+	src, err := read(root, ChallengePath, 32<<20)
+	return intake{p, policy, src}, err
+}
+
+func (i intake) validSpec(root *os.Root) bool {
+	return i.problem.validFamilies(i.policy) && specIntegrity(root, i.problem, i.source)
+}
+
+func (i intake) cleared(root *os.Root, verify clearanceCheck) bool {
+	var b novelty.ClearanceBundle
+	if decode(root, ClearancePath, 32<<20, &b) != nil {
+		return false
+	}
+	m, err := i.problem.ToCandidateManifest()
+	if err != nil || !reflect.DeepEqual(m, b.Manifest) || verify(b, i.policy, i.problem.ProverFamily) != nil {
+		return false
+	}
+	v, err := novelty.Layer1Challenge(m, "", i.source)
+	return err == nil && v.Verdict == novelty.Pass
+}
+
+// ValidateIntake checks Stage 1 without reading any novelty or proof artifacts.
+func ValidateIntake(runDir, policyPath string) (Problem, error) {
+	root, err := openDir(runDir)
+	if err != nil {
+		return Problem{}, err
+	}
+	defer root.Close()
+	i, err := readIntake(root, policyPath)
+	if err != nil || !i.validSpec(root) || !i.problem.BudgetCap.Valid(i.problem.Mode) {
+		return Problem{}, errors.New("invalid intake")
+	}
+	return i.problem, nil
+}
+
+func evaluate(root *os.Root, policyPath string, verify clearanceCheck) Scorecard {
+	i, err := readIntake(root, policyPath)
+	if err != nil {
+		return Scorecard{SchemaVersion: ScorecardSchema, Verdict: Reject, HardFail: true}
+	}
+	p := i.problem
+	data, err := novelty.Canonical(p)
+	if err != nil {
+		return Scorecard{SchemaVersion: ScorecardSchema, Verdict: Reject, HardFail: true}
+	}
+	s := Scorecard{
+		SchemaVersion: ScorecardSchema, RunID: p.RunID, ProblemID: p.ProblemID, ProblemSHA256: sha(data),
+		Mode: p.Mode, ProverFamily: p.ProverFamily, StructuredCriteria: p.StructuredCriteria,
+		SpecIntegrity: i.validSpec(root), NoveltyClearance: i.cleared(root, verify),
+		FalsifySignal: validReceipt(root, p, i.policy), CriteriaValid: p.StructuredCriteria.valid(root),
+		BudgetValid: p.BudgetCap.Valid(p.Mode),
+	}
+	s.decide(p)
+	return s
+}
+
+// Evaluate recomputes admission read-only with live clearance. A failed gate
+// returns a REJECT scorecard; an inaccessible run directory returns an error.
+func Evaluate(runDir, policyPath string) (Scorecard, error) {
+	return evaluateDir(runDir, policyPath, live)
+}
+
+// EvaluateArchival is exclusively for historical pipeline-check AFTER verifying
+// owner-signed ArchiveManifest v3 membership. It never writes or launches work.
+func EvaluateArchival(runDir, policyPath string) (Scorecard, error) {
+	return evaluateDir(runDir, policyPath, novelty.VerifyClearanceArchival)
+}
+
+func evaluateDir(runDir, policyPath string, verify clearanceCheck) (Scorecard, error) {
+	root, err := openDir(runDir)
+	if err != nil {
+		return Scorecard{}, err
+	}
+	defer root.Close()
+	return evaluate(root, policyPath, verify), nil
+}
+
+// Admit is the only scorecard writer and cannot select archival verification.
+func Admit(runDir, policyPath string) (Scorecard, error) {
+	root, err := openDir(runDir)
+	if err != nil {
+		return Scorecard{}, err
+	}
+	defer root.Close()
+	s := evaluate(root, policyPath, live)
+	return s, publish(root, ScorecardPath, s)
+}
+
+// CheckScorecard compares the closed, canonical on-disk document to a freshly
+// evaluated result. A scorecard supplied by a run is never an authority.
+func CheckScorecard(runDir string, expected Scorecard) error {
+	root, err := openDir(runDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	data, err := read(root, ScorecardPath, maxInput)
+	var got Scorecard
+	want, encErr := novelty.Canonical(expected)
+	if err != nil || encErr != nil || novelty.Decode(data, &got) != nil || got.SchemaVersion != ScorecardSchema || !bytes.Equal(data, want) {
+		return errors.New("invalid or stale admission scorecard")
+	}
+	return nil
+}

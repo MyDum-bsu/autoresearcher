@@ -55,6 +55,8 @@ Subcommands:
   version        Print release version and VCS revision
   novelty-check  Screen a candidate claim against DND and literature registries
   novelty-doctor Validate registry credentials and probe literature sources
+  falsify-run    Replay trusted controls and sign a live exact falsification run
+  admit          Evaluate intake, novelty and signed falsification for proof admission
   verify         Zero-drift Mathlib 4 Lean verifier (Challenge.lean + Solution/ + leanchecker)
   repair         APOLLO cheap-first tactic repair cascade
   compress       grh-lean 3-stage proof compression with zero-drift re-verification
@@ -102,6 +104,8 @@ var subcommands = map[string]commandHandler{
 	"version":        func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
 	"novelty-check":  cmdNoveltyCheck,
 	"novelty-doctor": cmdNoveltyDoctor,
+	"falsify-run":    cmdFalsifyRun,
+	"admit":          cmdAdmit,
 	"verify":         cmdVerify,
 	"repair":         cmdRepair,
 	"compress":       cmdCompress,
