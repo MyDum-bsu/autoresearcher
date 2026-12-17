@@ -54,7 +54,7 @@ func canaries(domain string, p Policy) []canary {
 	profiles := []CandidateManifest{
 		{DomainProfile: "optimization", ExecutionKind: Lean, ParentWorkDOIs: []string{"10.1007/s10107-003-0454-y"}, PublicSearchTerms: []string{"adaptive robust optimization"}},
 		{DomainProfile: "bsu-control", ExecutionKind: Lean, PublicSearchTerms: []string{"Dmitruk guaranteed control", "Дмитрук гарантированное управление"}},
-		{DomainProfile: "conjectures-graphs", ExecutionKind: Lean, PublicBenchmark: true, ProblemID: "erdos-36", LeanTypeQuery: "Nat -> Nat", PublicSearchTerms: []string{"minimum overlap problem"}},
+		{DomainProfile: "conjectures-graphs", ExecutionKind: Lean, PublicBenchmark: true, ProblemID: "erdos-36", LeanTypeQuery: "(?a -> ?b) -> List ?a -> List ?b", PublicSearchTerms: []string{"minimum overlap problem"}},
 		{DomainProfile: "general-math", ExecutionKind: Lean, PublicSearchTerms: []string{"minimum overlap problem"}},
 	}
 	var probes []canary
@@ -89,7 +89,7 @@ func authMode(name string) string {
 func doctorSource(r SourceResult, latency int64) DoctorSource {
 	row := DoctorSource{Source: r.Name, AuthMode: authMode(r.Name), HTTPStatus: r.HTTPStatus, LatencyMS: latency, Reason: r.Reason, CoverageKind: "failed"}
 	switch {
-	case r.Name == "zbmath_open" && r.HTTPStatus == http.StatusNotFound:
+	case covered(r) && r.Name == "zbmath_open" && r.HTTPStatus == http.StatusNotFound:
 		// A valid empty search can clear a sweep, but not a known-hit probe.
 		row.Reason = "known-hit zbMATH canary not found"
 	case covered(r) && r.HTTPStatus == http.StatusOK:
@@ -110,7 +110,8 @@ func (s *Sweeper) probe(ctx context.Context, probes []canary, p Policy, keys cre
 		wg.Go(func() {
 			start := time.Now()
 			results[i].Name = probe.name
-			a := adapter{ctx: ctx, s: s, m: probe.manifest, p: p, keys: keys, SourceResult: &results[i]}
+			// Health probes validate the first page; their results are never signed.
+			a := adapter{ctx: ctx, s: s, m: probe.manifest, p: p, keys: keys, SourceResult: &results[i], doctorProbe: true}
 			a.execute(probe.manifest.PublicSearchTerms)
 			latencies[i] = time.Since(start).Milliseconds()
 		})
@@ -151,7 +152,7 @@ func (s *Sweeper) Doctor(ctx context.Context, policyPath, domain string) DoctorR
 			r.Reason = "missing registry credentials"
 		}
 	}
-	if err != nil || s.CredentialsEnv == "" {
+	if err != nil {
 		r.Reason = "missing or invalid --credentials-env or key file"
 	}
 	if s.Offline || r.Reason != "" {

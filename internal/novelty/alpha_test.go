@@ -62,7 +62,7 @@ func alphaServer(t *testing.T, tools, wantParams, text string) *adapter {
 				t.Error("unexpected tools/call payload or protocol headers")
 			}
 			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			fmt.Fprintf(w, "event: message\r\ndata: "+`{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":%s}]}}`+"\r\n\r\n", encoded)
+			fmt.Fprintf(w, "event: message\r\ndata: "+`{"jsonrpc":"2.0","id":3,"result":{"structuredContent":null,"content":[{"type":"text","text":%s}]}}`+"\r\n\r\n", encoded)
 		default:
 			t.Error("unexpected MCP method")
 			w.WriteHeader(400)
@@ -131,6 +131,14 @@ func TestAlphaToolSchemaAndPolicy(t *testing.T) {
 	var tools []alphaTool
 	if wireJSON([]byte(`[{"name":"lookup_paper","inputSchema":{"properties":{"query":{"type":"array"}}}}]`), &tools) != nil || alphaToolCall(nil, tools, alphaQuery) != nil {
 		t.Fatal("wrong lookup query type accepted")
+	}
+}
+
+func TestAlphaEmptyJSONCannotHideError(t *testing.T) {
+	a := &adapter{SourceResult: &SourceResult{}}
+	items := []alphaContent{{Type: "text", Text: `{"papers":[]}`}, {Type: "text", Text: "Index temporarily unavailable"}}
+	if err := a.alphaText(items); err != errWire {
+		t.Fatal("trailing provider error was masked by empty results")
 	}
 }
 

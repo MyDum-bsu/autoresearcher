@@ -7,13 +7,16 @@ import (
 	"errors"
 	"html"
 	"io"
+	"mime"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func xmlDoc(b []byte, v any) error {
@@ -136,8 +139,12 @@ func (a *adapter) crossref(q string) error {
 		return errWire
 	}
 	for _, item := range m.Items {
-		if !doiRef.MatchString(item.DOI) || len(item.Title) == 0 || a.add(Related, item.Title[0], "https://doi.org/"+item.DOI) != nil {
-			return errWire
+		title := "Crossref work " + item.DOI
+		if len(item.Title) != 0 && strings.TrimSpace(item.Title[0]) != "" {
+			title = item.Title[0]
+		}
+		if err := a.add(Related, title, doiURL(item.DOI)); err != nil {
+			return err
 		}
 	}
 	a.recordCounts(*m.Total, len(m.Items))
@@ -160,12 +167,23 @@ func (a *adapter) semanticScholar(q string) error {
 	if err := a.getJSON("https://api.semanticscholar.org/graph/v1/paper/search", params, &response); err != nil {
 		return err
 	}
-	if response.Total == nil || response.Data == nil || len(response.Data) != min(*response.Total, 25) {
+	// S2 estimates the total and can omit data entirely for a zero-hit query.
+	n := len(response.Data)
+	if response.Total == nil || *response.Total < 0 || n > min(*response.Total, 25) || (*response.Total > 0 && n == 0) {
 		return errWire
 	}
 	for _, paper := range response.Data {
-		if strings.TrimSpace(paper.ID) == "" || a.add(Related, paper.Title, paper.URL) != nil {
+		if strings.TrimSpace(paper.ID) == "" {
 			return errWire
+		}
+		if paper.URL == "" {
+			paper.URL = "https://www.semanticscholar.org/paper/" + url.PathEscape(paper.ID)
+		}
+		if strings.TrimSpace(paper.Title) == "" {
+			paper.Title = "Semantic Scholar paper " + paper.ID
+		}
+		if err := a.add(Related, paper.Title, paper.URL); err != nil {
+			return err
 		}
 	}
 	a.recordCounts(*response.Total, len(response.Data))
@@ -193,7 +211,7 @@ func (a *adapter) wordpress(q string) error {
 			return errWire
 		}
 	}
-	if pages > 1 {
+	if pages > 1 && !a.doctorProbe {
 		return errCap
 	}
 	return nil
@@ -258,6 +276,9 @@ func (a *adapter) openReview(q string) error {
 		}
 		if len(p.Notes) == 0 {
 			return errCap
+		}
+		if a.doctorProbe {
+			return nil
 		}
 	}
 	return errCap
@@ -330,7 +351,7 @@ func (a *adapter) mathOverflowAPI(q string) error {
 			return errWire
 		}
 	}
-	if *p.More {
+	if *p.More && (!a.doctorProbe || len(p.Items) == 0) {
 		return errCap
 	}
 	return nil
@@ -411,22 +432,77 @@ func (a *adapter) loogle() error {
 	return nil
 }
 
+var mathnetSearch = regexp.MustCompile(`(?is)<form\b[^>]*(?:search|>.*?search)`)
+var mathnetChallenge = regexp.MustCompile(`(?i)captcha|cloudflare|access denied|verify you are human|just a moment|challenge-platform`)
 var paperLink = regexp.MustCompile(`<a href="(/php/archive\.phtml\?wshow=paper[^"]+|/eng/[a-z0-9_]+/[0-9]+)">([^<]+)</a>`)
 
+// Math-Net's search form uses Windows-1251. The table starts at 0x80;
+// 0x98 is undefined and must never be silently substituted in a search.
+var cp1251High = []rune("ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\uFFFD™љ›њќћџ" +
+	"\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї" +
+	"АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя")
+
+func encodeCP1251(text string) (string, error) {
+	var encoded strings.Builder
+	for _, r := range text {
+		if r < utf8.RuneSelf {
+			encoded.WriteByte(byte(r))
+			continue
+		}
+		i := slices.Index(cp1251High, r)
+		if i < 0 || r == utf8.RuneError {
+			return "", errWire
+		}
+		encoded.WriteByte(0x80 + byte(i))
+	}
+	return encoded.String(), nil
+}
+
+func mathnetHTML(raw []byte, contentType string) (string, error) {
+	if utf8.Valid(raw) {
+		return string(raw), nil
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	charset := strings.ToLower(params["charset"])
+	if err != nil || (charset != "" && charset != "windows-1251" && charset != "cp1251") {
+		return "", errWire
+	}
+	var decoded strings.Builder
+	for _, b := range raw {
+		if b < utf8.RuneSelf {
+			decoded.WriteByte(b)
+		} else if b == 0x98 {
+			return "", errWire
+		} else {
+			decoded.WriteRune(cp1251High[b-0x80])
+		}
+	}
+	return decoded.String(), nil
+}
+
 func (a *adapter) mathnet(q string) error {
+	search, err := encodeCP1251(q)
+	if err != nil {
+		return err
+	}
 	headers := http.Header{
 		"User-Agent": {"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"},
 		"Accept":     {"text/html,application/xhtml+xml"},
 	}
-	b, err := a.request("https://www.mathnet.ru/php/search.phtml", url.Values{"jrnid": {""}, "wshow": {"search"}, "option_lang": {"eng"}, "search": {q}}, nil, headers)
+	raw, err := a.request("https://www.mathnet.ru/php/search.phtml", url.Values{"jrnid": {""}, "wshow": {"search"}, "option_lang": {"eng"}, "search": {search}}, nil, headers)
 	if err != nil {
 		return err
 	}
-	if a.media != "text/html" || !regexp.MustCompile(`(?is)<form\b[^>]*>.*?search`).Match(b) && !regexp.MustCompile(`(?i)<form\b[^>]*search`).Match(b) || regexp.MustCompile(`(?i)captcha|cloudflare|access denied|verify you are human|just a moment|challenge-platform`).Match(b) {
+	page, err := mathnetHTML(raw, a.header.Get("Content-Type"))
+	if err != nil || a.media != "text/html" || !mathnetSearch.MatchString(page) || mathnetChallenge.MatchString(page) {
 		return errWire
 	}
-	for _, match := range paperLink.FindAllStringSubmatch(string(b), -1) {
-		a.Evidence = append(a.Evidence, Evidence{Related, html.UnescapeString(match[2]), "https://www.mathnet.ru" + html.UnescapeString(match[1])})
+	for _, match := range paperLink.FindAllStringSubmatch(page, -1) {
+		// The archive endpoint identifies papers by query, not by path.
+		link := "https://www.mathnet.ru" + html.UnescapeString(match[1])
+		if err := a.addLink(Related, html.UnescapeString(match[2]), link, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }

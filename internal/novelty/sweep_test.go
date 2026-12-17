@@ -164,7 +164,7 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 				t.Error("cursor/select", q)
 			}
 		case "loogle_mathlib4":
-			if q := r.URL.Query().Get("q"); q != "Nat → Nat" && q != "Nat -> Nat" {
+			if q := r.URL.Query().Get("q"); q != "Nat → Nat" && q != "(?a -> ?b) -> List ?a -> List ?b" {
 				t.Error("Loogle query")
 			}
 		}
@@ -184,7 +184,7 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 	key := writeTest(t, "credential", "fixture-secret", 0600)
 	oaKey := writeTest(t, "openalex-key", "oa-fixture-key", 0600)
 	chal := writeTest(t, "Challenge.lean", sampleChallenge, 0600)
-	return &Sweeper{Transport: reroute{u}, ChallengePath: chal, GitHubTokenFile: key, AlphaTokenFile: key, OpenAlexKeyFile: oaKey}
+	return &Sweeper{Transport: reroute{u}, ChallengePath: chal, GitHubTokenFile: key, AlphaTokenFile: key, OpenAlexKeyFile: oaKey, openAlexPace: time.Millisecond}
 }
 
 const sampleChallenge = "namespace Challenge\ndef target : Prop := True\nend Challenge\n"
@@ -231,6 +231,7 @@ func TestGitHubClassifierAndPartialTimeout(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"closed-unmerged", "merged", "removed-sorry", "multiple", "bare-number", "open"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, raw string) bool {
 				if name == "github_issues" {
 					if mode != "closed-unmerged" {
@@ -279,6 +280,7 @@ func TestGitHubClassifierAndPartialTimeout(t *testing.T) {
 }
 
 func TestGitHubSorryBoundary(t *testing.T) {
+	t.Parallel()
 	s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, raw string) bool {
 		if name != "github_code" {
 			return false
@@ -299,6 +301,7 @@ func TestCursorAndCompleteness(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ name, body string }{{"openalex_last", `{"meta":{"count":2,"next_cursor":"second=="},"results":[{"id":"W11","title":"last"}]}`}, {"openalex_last", `{"meta":{"count":2,"next_cursor":null},"results":[]}`}, {"openalex_works", `{"meta":{"count":0},"results":[],"results":[]}`}, {"openalex_works", `{"meta":{"count":0},"results":[]} {}`}, {"arxiv_api", "truncated"}, {"arxiv_api", "trailing"}, {"zbmath_open", `{"status":{"status_code":200},"result":[{"identifier":"","title":"empty"}]}`}, {"openreview_v2", `{"count":1,"notes":[]}`}, {"openreview_v2", "overflow"}} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, raw string) bool {
 				if name != test.name {
 					return false
@@ -319,18 +322,19 @@ func TestCursorAndCompleteness(t *testing.T) {
 			m := sample()
 			m.DomainProfile = "optimization"
 			m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
-			r := s.Sweep(t.Context(), m, Policy{})
 			name := test.name
 			if name == "openalex_last" {
 				name = "openalex_citations"
 			}
-			if r.State != Incomplete || source(t, r, name).EffectiveStatus != "failed" {
-				t.Fatal(r)
+			got, state := exerciseWire(t, s, m, name)
+			if state != Incomplete || got.EffectiveStatus != "failed" {
+				t.Fatal(state, got)
 			}
 		})
 	}
 }
 func TestRSS429(t *testing.T) {
+	t.Parallel()
 	for _, stale := range []bool{true, false} {
 		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, raw string) bool {
 			if name == "arxiv_api" {
@@ -350,6 +354,7 @@ func TestRSS429(t *testing.T) {
 	}
 }
 func TestErdosSubsetAndCache(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"- number: 1\n  status: &a {state: proved}", "- number: 1\n  status: *a", "- number: 1\n  status:\n   state: solved", "- number: 1\n  status:\n    state: solved\n    state: open"} {
 		if _, err := parseErdos([]byte(bad)); err == nil {
 			t.Fatal(bad)
@@ -385,9 +390,9 @@ func TestAlphaStateMachine(t *testing.T) {
 			fmt.Fprintf(w, "event: message\ndata: %s\n\n", tc.body)
 			return true
 		})
-		r := s.Sweep(t.Context(), sample(), Policy{RequireAlphaXiv: true})
-		if r.State != tc.want {
-			t.Fatal(tc, r)
+		got, state := exerciseWire(t, s, sample(), "alphaxiv_mcp")
+		if state != tc.want {
+			t.Fatal(tc, state, got)
 		}
 	}
 }
@@ -479,6 +484,7 @@ print(json.dumps(dict(served_model='model',verdict='NO_PRIOR_ART_FOUND',summary=
 	}
 }
 func TestOfflineNoOutboundOrRunner(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	s := mock(t, func(string, http.ResponseWriter, *http.Request, string) bool { calls.Add(1); return false })
 	s.Offline = true
@@ -499,6 +505,7 @@ func TestOfflineNoOutboundOrRunner(t *testing.T) {
 }
 
 func TestAllowPrivateChallengeForwarding(t *testing.T) {
+	t.Parallel()
 	p, c, owner := signing(t)
 	p.AllowPrivate = true
 	s := mock(t, nil)
@@ -545,6 +552,7 @@ print(json.dumps(dict(served_model='model', verdict='NO_PRIOR_ART_FOUND', summar
 }
 
 func TestPrivateChallengeBindingRunSweep(t *testing.T) {
+	t.Parallel()
 	p, c, owner := signing(t)
 	p.AllowPrivate = false
 	var calls atomic.Int32
@@ -646,6 +654,7 @@ print(json.dumps(dict(served_model='model', verdict='NO_PRIOR_ART_FOUND', summar
 }
 
 func TestChallengeLeanLayer1DND(t *testing.T) {
+	t.Parallel()
 	blockedCases := []struct {
 		name string
 		lean string

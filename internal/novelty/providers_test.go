@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 type providerRT func(*http.Request) (*http.Response, error)
@@ -72,6 +74,58 @@ func TestCrossrefAndSemanticScholar(t *testing.T) {
 	}
 }
 
+func TestCrossrefComponentsAndLegacyDOI(t *testing.T) {
+	const sici = "10.1002/(SICI)1099-0844(199912)17:4<290::AID-CBF849>3.0.CO;2-[A]+B#part?x"
+	body := `{"status":"ok","message":{"total-results":3,"items":[{"DOI":"10.1234/component"},{"DOI":"10.1234/dataset","title":[" \t "]},{"DOI":"` + sici + `","title":["SICI paper"]}]}}`
+	a := newProviderAdapter("crossref_works", 200, "application/json", body, nil)
+	if err := a.crossref("topic"); err != nil || len(a.Evidence) != 3 || *a.ReportedCount != 3 || *a.CollectedCount != 3 {
+		t.Fatal("valid Crossref page rejected", err)
+	}
+	for i, id := range []string{"10.1234/component", "10.1234/dataset", sici} {
+		got := a.Evidence[i]
+		want := "Crossref work " + id
+		if i == 2 {
+			want = "SICI paper"
+		}
+		u, err := url.Parse(got.URL)
+		if err != nil || got.Title != want || u.Scheme != "https" || u.Host != "doi.org" || u.Path != "/"+id || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(got.URL, "#?<>") {
+			t.Error("lost DOI path or title", got)
+		}
+	}
+	for _, bad := range []string{"10.123/a", "10.1234/", "10.1234/../suffix", "10.1234/a b", "10.1234/a\u00a0b", "10.1234/a\x00b", "10.1234/a\x7fb"} {
+		if doiURL(bad) != "" {
+			t.Errorf("invalid DOI accepted: %q", bad)
+		}
+	}
+}
+
+func TestSemanticScholarApproximateCounts(t *testing.T) {
+	check := func(body string, wantErr error) *adapter {
+		t.Helper()
+		a := newProviderAdapter("semantic_scholar", 200, "application/json", body, nil)
+		a.s2Key = "s2-fixture-value"
+		if err := a.semanticScholar("topic"); err != wantErr {
+			t.Fatalf("S2 response: got %v, want %v", err, wantErr)
+		}
+		return a
+	}
+	empty := check(`{"total":0}`, nil)
+	if *empty.ReportedCount != 0 || *empty.CollectedCount != 0 || len(empty.Evidence) != 0 {
+		t.Fatal("missing data on a zero-hit response was miscounted")
+	}
+	var papers []string
+	for i := range 24 {
+		papers = append(papers, fmt.Sprintf(`{"paperId":"paper#%d","title":"  "}`, i))
+	}
+	a := check(`{"total":50,"data":[`+strings.Join(papers, ",")+`]}`, nil)
+	if *a.ReportedCount != 50 || *a.CollectedCount != 24 || len(a.Evidence) != 24 || a.Evidence[0] != (Evidence{Related, "Semantic Scholar paper paper#0", "https://www.semanticscholar.org/paper/paper%230"}) {
+		t.Fatal("inaccurate S2 counts or fallback metadata")
+	}
+	for _, bad := range []string{`{}`, `{"total":-1}`, `{"total":1}`, `{"total":1,"data":[]}`, `{"total":0,"data":[{"paperId":"a"}]}`, `{"total":1,"data":[{"paperId":""}]}`, `{"total":26,"data":[` + strings.Repeat(`{"paperId":"a"},`, 25) + `{"paperId":"b"}]}`} {
+		check(bad, errWire)
+	}
+}
+
 func TestNewProvidersFailClosed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -115,6 +169,60 @@ func TestNewProvidersFailClosed(t *testing.T) {
 		}
 		if raw, err := Canonical(got); err != nil || strings.Contains(string(raw), "s2-fixture-value") {
 			t.Error("unserializable or unredacted report")
+		}
+	}
+}
+
+func TestMathNetWindows1251RoundTrip(t *testing.T) {
+	const encodedTitle = "\xd2\xe5\xee\xf0\xe8\xff \xf3\xef\xf0\xe0\xe2\xeb\xe5\xed\xe8\xff"
+	const title = "Теория управления"
+	const page = `<form action="search.phtml"></form><a href="/php/archive.phtml?wshow=paper&amp;id=123">` + encodedTitle + `</a>`
+	a := newProviderAdapter("mathnet_ru", 200, "text/html; charset=Windows-1251", page, nil)
+	rt := a.s.Transport
+	a.s.Transport = providerRT(func(r *http.Request) (*http.Response, error) {
+		if !strings.Contains(r.URL.RawQuery, "search=%D3%EF%F0%E0%E2%EB%E5%ED%E8%E5") {
+			t.Error("Math-Net search did not send percent-encoded CP1251")
+		}
+		return rt.RoundTrip(r)
+	})
+	if err := a.mathnet("Управление"); err != nil || len(a.Evidence) != 1 || a.Evidence[0].Title != title || a.Evidence[0].URL != "https://www.mathnet.ru/php/archive.phtml?wshow=paper&id=123" {
+		t.Fatal("bad Math-Net response decoding", err, a.Evidence)
+	}
+	if b, err := Canonical(a.SourceResult); err != nil || !utf8.Valid(b) || !strings.Contains(string(b), title) {
+		t.Fatal("invalid canonical UTF-8 evidence", err)
+	}
+	for _, media := range []string{"text/html; charset=UTF-8", "text/html", "text/html; charset=Windows-1251"} {
+		if decoded, err := mathnetHTML([]byte(title), media); err != nil || decoded != title {
+			t.Fatal("UTF-8 response double-decoded")
+		}
+	}
+	if _, err := mathnetHTML([]byte{0x98}, "text/html; charset=CP1251"); err == nil {
+		t.Fatal("undefined CP1251 byte accepted")
+	}
+	if encoded, err := encodeCP1251("Ёж и ёлка"); err != nil || encoded != "\xa8\xe6 \xe8 \xb8\xeb\xea\xe0" {
+		t.Fatal("CP1251 extension characters encoded incorrectly")
+	}
+	if _, err := encodeCP1251("∑"); err == nil {
+		t.Fatal("unrepresentable query silently substituted")
+	}
+}
+
+func TestMathNetDecodedSecretsClearAllEvidence(t *testing.T) {
+	s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", fixtureEnv, 0600)}
+	keys, err := s.loadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range []string{
+		`<a href="/eng/test/124">s2-fixture-&#118;alue</a>`,
+		`<a href="/php/archive.phtml?wshow=paper&amp;id=s2-fixture-%76alue">unsafe link</a>`,
+	} {
+		page := `<form>search</form><a href="/eng/test/123">safe result</a>` + hit
+		a := newProviderAdapter("mathnet_ru", 200, "text/html", page, nil)
+		a.keys = keys
+		a.execute([]string{"topic"})
+		if a.EffectiveStatus != "failed" || a.Reason != errWire.Error() || a.Evidence == nil || len(a.Evidence) != 0 {
+			t.Error("decoded credential not rejected or partial evidence retained")
 		}
 	}
 }

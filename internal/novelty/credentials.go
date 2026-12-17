@@ -1,9 +1,11 @@
 package novelty
 
 import (
+	json "encoding/json/v2"
 	"errors"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -18,6 +20,7 @@ const (
 )
 
 var credentialNames = [...]string{openAlexEnv, githubEnv, s2Env, alphaEnv}
+var percentByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 var errCredentials = errors.New("invalid registry credentials; use external owner-only 0600 files")
 
 // One immutable snapshot per sweep. Keep even overridden values in the
@@ -32,21 +35,79 @@ func (c *credentials) set(name, value string) error {
 		strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errCredentials
 	}
+	quoted, err := json.Marshal(value)
+	if err != nil {
+		return errCredentials
+	}
 	c.values[name] = value
-	c.redact = append(c.redact, value)
-	if encoded := url.QueryEscape(value); encoded != value {
-		c.redact = append(c.redact, encoded)
+	for _, form := range []string{value, string(quoted[1 : len(quoted)-1]), url.QueryEscape(value), url.PathEscape(value)} {
+		// Lowercase the percent triplets only: the credential itself is case-sensitive.
+		for _, variant := range []string{form, percentByte.ReplaceAllStringFunc(form, strings.ToLower)} {
+			if !slices.Contains(c.redact, variant) {
+				c.redact = append(c.redact, variant)
+			}
+		}
 	}
 	return nil
 }
 
-func (c credentials) contains(text string) bool {
+func (c credentials) matches(text string) bool {
 	for _, secret := range c.redact {
 		if strings.Contains(text, secret) {
 			return true
 		}
 	}
 	return false
+}
+
+func (c credentials) contains(text string) bool {
+	if c.matches(text) {
+		return true
+	}
+	// Prose may contain literal percent signs. URL fields additionally require
+	// successful decoding, even when another component is malformed.
+	if len(c.redact) != 0 && strings.Contains(text, "%") {
+		plain, err := url.PathUnescape(text)
+		if err != nil {
+			// A literal '%' elsewhere in prose must not conceal a valid escape.
+			plain = percentByte.ReplaceAllStringFunc(text, func(triplet string) string {
+				decoded, err := url.PathUnescape(triplet)
+				if err != nil {
+					return triplet
+				}
+				return decoded
+			})
+		}
+		return c.matches(plain)
+	}
+	return false
+}
+
+func (c credentials) unsafeURL(link string) bool {
+	plain, err := url.PathUnescape(link)
+	return err != nil || c.contains(link) || c.contains(plain)
+}
+
+func (c credentials) containsSearch(m CandidateManifest) bool {
+	return c.contains(m.LeanTypeQuery) || slices.ContainsFunc(m.PublicSearchTerms, c.contains) ||
+		slices.ContainsFunc(m.ParentWorkDOIs, c.contains) || slices.ContainsFunc(m.ExplicitGitHubRepos, c.contains)
+}
+
+func (c credentials) containsManifest(m CandidateManifest) bool {
+	// Inspect raw strings as well as the signed encoding (including nested
+	// canonical parameters). JSON escaping can obscure an otherwise exact match.
+	fields := []string{m.SchemaVersion, m.ProblemID, m.Title, m.Statement, m.DomainProfile, m.Track,
+		m.ExecutionKind, m.TargetDecl, m.ChallengeSHA256, m.EvaluatorID, m.EvaluatorSHA256}
+	if slices.ContainsFunc(fields, c.contains) || c.containsSearch(m) {
+		return true
+	}
+	for _, bound := range m.Bounds {
+		if c.contains(bound.Direction) || c.contains(bound.Value) {
+			return true
+		}
+	}
+	raw, err := Canonical(m)
+	return err != nil || c.contains(string(raw))
 }
 
 func (c *credentials) parse(raw []byte) error {

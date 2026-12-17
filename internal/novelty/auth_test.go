@@ -57,6 +57,7 @@ func TestFrozenV010(t *testing.T) {
 }
 
 func TestAuthenticatedClearance(t *testing.T) {
+	t.Parallel()
 	k, r, b := control(t)
 	now := time.Now().UTC()
 	if err := n.VerifyClearance(b, k.P, "google", now); err != nil {
@@ -94,7 +95,7 @@ func TestAuthenticatedClearance(t *testing.T) {
 			case "vote before sweep":
 				b.Vote.CheckedAt = now.Add(-time.Minute).Format(time.RFC3339)
 			case "vote future":
-				b.Vote.CheckedAt = now.Add(10 * time.Minute).Format(time.RFC3339)
+				b.Vote.CheckedAt = now.Add(301 * time.Second).Format(time.RFC3339)
 			case "profile downgrade":
 				b.Manifest.DomainProfile = "general-math"
 				resign = false
@@ -145,6 +146,11 @@ func TestAuthenticatedClearance(t *testing.T) {
 			if err := n.VerifyClearance(b, k.P, prover, now); err == nil {
 				t.Fatal("accepted", name)
 			}
+			if name == "vote future" {
+				// Archival verification uses its own wall clock.
+				b.Vote.CheckedAt = time.Now().UTC().Add(305 * time.Second).Format(time.RFC3339)
+				k.Sign(&b)
+			}
 			if name != "expired" && n.VerifyClearanceArchival(b, k.P, prover) == nil {
 				t.Fatal("archival verification accepted", name)
 			}
@@ -156,6 +162,7 @@ func TestAuthenticatedClearance(t *testing.T) {
 	}
 }
 func TestArchivalSkipsOnlyExpiry(t *testing.T) {
+	t.Parallel()
 	k, r, b := control(t)
 	then := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
 	b.Sweep.CheckedAt = then.Format(time.RFC3339)
@@ -181,9 +188,18 @@ func TestArchivalSkipsOnlyExpiry(t *testing.T) {
 		}
 		sig[0] ^= 1
 	}
+	expires := then.Add(time.Hour)
+	for _, late := range []time.Duration{0, time.Second} {
+		b.Vote.CheckedAt = expires.Add(late).Format(time.RFC3339)
+		k.Sign(&b)
+		if n.VerifyClearanceArchival(b, k.P, "google") == nil || n.VerifyClearance(b, k.P, "google", expires.Add(-time.Second)) == nil {
+			t.Fatal("accepted a vote at or after sweep expiry")
+		}
+	}
 }
 
 func TestPolicyMatrixAndSignedFamily(t *testing.T) {
+	t.Parallel()
 	k, r, old := control(t)
 	k.P.RequireAlphaXiv, k.P.RequireSemanticScholar = true, true
 	k.P.RequireOpenAlexKey, k.P.RequireCrossref = true, true
@@ -212,7 +228,7 @@ func TestPolicyMatrixAndSignedFamily(t *testing.T) {
 	b.Vote.Family, b.Vote.ServedModel = "anthropic", "reserved"
 	k.Sign(&b)
 	reject(b)
-	for _, bad := range [][]string{{"unknown"}, {"openai", "openai"}} {
+	for _, bad := range [][]string{{}, {"unknown"}, {"openai", "openai"}} {
 		p.AllowedRedTeamFamilies = bad
 		testkeys.Write(t, r.Config.PolicyPath, p)
 		if _, err := n.LoadPolicy(r.Config.PolicyPath); err == nil {

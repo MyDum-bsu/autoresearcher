@@ -52,7 +52,7 @@ func TestCanaryMatrixExactSourceSet(t *testing.T) {
 				t.Error("wrong bilingual canary")
 			}
 		case "conjectures-graphs":
-			if !m.PublicBenchmark || m.ProblemID != "erdos-36" || m.LeanTypeQuery != "Nat -> Nat" || !slices.Equal(m.PublicSearchTerms, []string{"minimum overlap problem"}) {
+			if !m.PublicBenchmark || m.ProblemID != "erdos-36" || m.LeanTypeQuery != "(?a -> ?b) -> List ?a -> List ?b" || !validType(m.LeanTypeQuery) || !slices.Equal(m.PublicSearchTerms, []string{"minimum overlap problem"}) {
 				t.Error("wrong graph canary")
 			}
 		}
@@ -100,8 +100,12 @@ func TestDoctorReadyAndValidatedFallbacks(t *testing.T) {
 		q := r.URL.Query()
 		switch name {
 		case "mathnet_ru":
+			term, err := mathnetHTML([]byte(q.Get("search")), "text/html; charset=Windows-1251")
+			if err != nil {
+				t.Error("bad Math-Net encoding")
+			}
 			mu.Lock()
-			mathnet = append(mathnet, q.Get("search"))
+			mathnet = append(mathnet, term)
 			mu.Unlock()
 		case "openalex_resolve":
 			if r.URL.Path != "/works/https://doi.org/10.1007/s10107-003-0454-y" {
@@ -112,7 +116,7 @@ func TestDoctorReadyAndValidatedFallbacks(t *testing.T) {
 				t.Error("wrong OpenAlex canary")
 			}
 		case "loogle_mathlib4":
-			if q.Get("q") != "Nat -> Nat" {
+			if q.Get("q") != "(?a -> ?b) -> List ?a -> List ?b" {
 				t.Error("wrong Loogle canary")
 			}
 		case "mathoverflow_api", "zenodo_api":
@@ -152,6 +156,114 @@ func TestDoctorReadyAndValidatedFallbacks(t *testing.T) {
 	terms := []string{"Dmitruk guaranteed control", "Дмитрук гарантированное управление"}
 	if !slices.Equal(mathnet, slices.Concat(terms, terms)) || atom.Load() != 2 {
 		t.Fatal("canaries missing or repeated")
+	}
+}
+
+func TestDoctorFirstPageCannotClearSweep(t *testing.T) {
+	t.Parallel()
+	p := productionPolicy(t)
+	var works, cites, zbmath, reviews atomic.Int32
+	s := doctorMock(t, func(name string, w http.ResponseWriter, r *http.Request, raw string) bool {
+		switch name {
+		case "optimization_online":
+			w.Header().Set("X-WP-TotalPages", "4")
+			fmt.Fprint(w, raw)
+		case "openalex_works":
+			works.Add(1)
+			fmt.Fprint(w, makeOpenAlexPage(10000, 1, 100, "more"))
+		case "openalex_citations", "openalex_last":
+			cites.Add(1)
+			// A full sweep must follow and reject the looping cursor.
+			fmt.Fprint(w, makeOpenAlexPage(1894, 1, 100, "second=="))
+		case "zbmath_open":
+			zbmath.Add(1)
+			var entries []string
+			for i := range 20 {
+				entries = append(entries, fmt.Sprintf(`{"id":%d,"title":"paper"}`, i+1))
+			}
+			fmt.Fprintf(w, `{"status":{"status_code":200},"result":[%s]}`, strings.Join(entries, ","))
+		case "github_issues":
+			fmt.Fprint(w, `{"total_count":50,"incomplete_results":false,"items":[{"html_url":"https://github.com/org/repo/issues/1","title":"hit"}]}`)
+		case "mathoverflow_api":
+			fmt.Fprint(w, `{"items":[{"title":"hit","link":"https://mathoverflow.net/questions/1"}],"has_more":true,"quota_remaining":15}`)
+		case "openreview_v2":
+			off := int(reviews.Add(1)-1) * 25
+			openReviewPage(t, w, r, off, 101)
+		default:
+			return false
+		}
+		return true
+	})
+	r := s.Doctor(t.Context(), policyFile(t, p), "all")
+	if r.Verdict != "READY" || len(r.Sources) != 19 || works.Load() != 1 || cites.Load() != 1 || zbmath.Load() != 1 || reviews.Load() != 1 {
+		t.Fatalf("not a single-page health check: works=%d cites=%d zb=%d reviews=%d, report=%+v", works.Load(), cites.Load(), zbmath.Load(), reviews.Load(), r)
+	}
+	for _, row := range r.Sources {
+		if !row.OK || row.CoverageKind != "direct_200" {
+			t.Error("unexpected health row", row)
+		}
+	}
+	reviews.Store(0)
+	m := sample()
+	m.DomainProfile = "optimization"
+	m.ParentWorkDOIs = []string{"10.1007/s10107-003-0454-y"}
+	rep := s.Sweep(t.Context(), m, p)
+	if rep.State != Incomplete || works.Load() != 2 || cites.Load() != 3 || zbmath.Load() != 6 || reviews.Load() != 4 {
+		t.Fatalf("sweep did not enforce pagination: %s, works=%d cites=%d zb=%d reviews=%d", rep.State, works.Load(), cites.Load(), zbmath.Load(), reviews.Load())
+	}
+	for _, name := range []string{"optimization_online", "zbmath_open", "openalex_works", "openalex_citations", "openreview_v2", "github_issues"} {
+		got := source(t, rep, name)
+		if covered(got) || !(got.Reason == errCap.Error() || strings.HasPrefix(got.Reason, "openalex_pagination_cap")) {
+			t.Errorf("%s: expected pagination failure, got %s", name, got.Reason)
+		}
+	}
+}
+
+func TestDoctorFirstPageStillValidatesWire(t *testing.T) {
+	s := doctorMock(t, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+		switch name {
+		case "zbmath_open":
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"error":"unrecognized"}`)
+		case "openalex_works":
+			fmt.Fprint(w, `{"meta":{"count":10000,"next_cursor":"more"},"results":[{"id":"bad"}]}`)
+		case "openalex_arxiv":
+			fmt.Fprint(w, `{"meta":{"count":10000},"results":[{"id":"W1"}]}`)
+		case "openalex_citations":
+			fmt.Fprint(w, `{"meta":{"count":1894,"next_cursor":"more"},"results":[]}`)
+		case "optimization_online":
+			w.Header().Set("X-WP-TotalPages", "4")
+			fmt.Fprint(w, `[{"id":1,"date":"today","link":"https://example.org/x","title":{"rendered":"s2-fixture-\u0076alue"}}]`)
+		default:
+			return false
+		}
+		return true
+	})
+	want := map[string]error{"zbmath_open": errWire, "openalex_works": errOpenAlexBadID, "openalex_arxiv": errOpenAlexInvalidJSON, "openalex_citations": errOpenAlexEmptyPage, "optimization_online": errWire}
+	r := s.Doctor(t.Context(), policyFile(t, productionPolicy(t)), "all")
+	for _, row := range r.Sources {
+		if err := want[row.Source]; err != nil {
+			if row.OK || row.CoverageKind != "failed" || row.Reason != err.Error() {
+				t.Error("first-page validation bypassed", row)
+			}
+			delete(want, row.Source)
+		}
+	}
+	if len(want) != 0 || r.Verdict != "DEGRADED" {
+		t.Error("missing failures", want, r.Verdict)
+	}
+}
+
+func TestDoctorFourSingleFiles(t *testing.T) {
+	s := doctorMock(t, nil)
+	s.CredentialsEnv = ""
+	s.AlphaTokenFile = writeTest(t, "alpha", "fixture-secret", 0600)
+	s.GitHubTokenFile = writeTest(t, "github", "github-fixture-value", 0600)
+	s.OpenAlexKeyFile = writeTest(t, "openalex", "oa-fixture-key", 0600)
+	s.S2KeyFile = writeTest(t, "s2", "s2-fixture-value", 0600)
+	r := s.Doctor(t.Context(), policyFile(t, productionPolicy(t)), "all")
+	if r.Verdict != "READY" || r.ExitCode() != 0 {
+		t.Fatal(r)
 	}
 }
 

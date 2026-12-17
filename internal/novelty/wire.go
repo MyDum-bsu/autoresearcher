@@ -28,6 +28,7 @@ type adapter struct {
 	m           CandidateManifest
 	p           Policy
 	keys        credentials
+	doctorProbe bool // only Doctor may stop after a validated first page
 	token       string
 	openAlexKey string
 	s2Key       string
@@ -77,6 +78,9 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	if err != nil {
 		if res != nil {
 			a.HTTPStatus = res.StatusCode
+			if res.Body != nil {
+				res.Body.Close()
+			}
 		}
 		// net/http wraps transport errors with the request URL, which can
 		// contain the OpenAlex key. Never propagate that error or URL.
@@ -133,25 +137,54 @@ func (a *adapter) getJSON(endpoint string, q url.Values, v any) error {
 	}
 	return wireJSON(raw, v)
 }
-func (a *adapter) add(class, title, link string) error {
-	title = strings.TrimSpace(title)
+func (a *adapter) cleanURL(link string, keepQuery bool) (string, error) {
 	u, err := url.Parse(link)
 	if err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return "", errWire
+	}
+	// Unescape components independently: a bad query must not mask a secret
+	// in a valid path, even when the query would otherwise be stripped.
+	path, err := url.PathUnescape(u.EscapedPath())
+	if err != nil {
+		return "", errWire
+	}
+	query, err := url.QueryUnescape(u.RawQuery)
+	if err != nil {
+		return "", errWire
+	}
+	for _, part := range []string{link, u.Host, u.Path, u.RawPath, u.RawQuery, u.Fragment, path, query} {
+		if a.hasSecret(part) {
+			return "", errWire
+		}
+	}
+	if !keepQuery {
+		u.RawQuery, u.ForceQuery = "", false
+	}
+	u.Scheme, u.RawPath, u.Fragment, u.RawFragment = "https", "", "", ""
+	clean := u.String()
+	if a.hasSecret(clean) {
+		return "", errWire
+	}
+	return clean, nil
+}
+
+func (a *adapter) add(class, title, link string) error {
+	return a.addLink(class, title, link, false)
+}
+
+func (a *adapter) addLink(class, title, link string, keepQuery bool) error {
+	title = strings.TrimSpace(title)
+	clean, err := a.cleanURL(link, keepQuery)
+	if err != nil || title == "" || a.hasSecret(title) {
+		a.Evidence = []Evidence{}
 		return errWire
 	}
-	decoded, _ := url.PathUnescape(link)
-	if title == "" || a.hasSecret(title) || a.hasSecret(link) || a.hasSecret(decoded) {
-		return errWire
-	}
-	u.RawQuery = ""
-	u.Fragment = ""
-	u.Scheme = "https"
-	a.Evidence = append(a.Evidence, Evidence{class, title, u.String()})
+	a.Evidence = append(a.Evidence, Evidence{class, title, clean})
 	return nil
 }
 func (a *adapter) run(terms []string) error {
 	q := strings.Join(terms, " ")
-	if a.keys.contains(q) || a.keys.contains(a.m.LeanTypeQuery) || a.keys.contains(strings.Join(a.m.ParentWorkDOIs, " ")) || a.keys.contains(strings.Join(a.m.ExplicitGitHubRepos, " ")) {
+	if a.keys.contains(q) || a.keys.containsSearch(a.m) {
 		return errWire
 	}
 	a.Query = q
@@ -237,17 +270,21 @@ func phrase(q string) string {
 }
 
 var arxivRef = regexp.MustCompile(`(?i)^arxiv:([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?$`)
-var doiRef = regexp.MustCompile(`(?i)^10\.[0-9]{4,9}/[a-z0-9._;()/:-]+$`)
+var doiRef = regexp.MustCompile(`^10\.[0-9]{4,9}/[^\s\p{Z}\p{Cc}]+$`)
+
+func doiURL(id string) string {
+	if !doiRef.MatchString(id) || strings.Contains(id, "..") {
+		return ""
+	}
+	prefix, suffix, _ := strings.Cut(id, "/")
+	return "https://doi.org/" + prefix + "/" + url.PathEscape(suffix)
+}
 
 func doi(s string) string {
 	if m := arxivRef.FindStringSubmatch(s); m != nil {
 		s = "10.48550/arxiv." + m[1]
 	}
-	s = strings.TrimPrefix(s, "https://doi.org/")
-	if !doiRef.MatchString(s) {
-		return ""
-	}
-	return "https://doi.org/" + s
+	return doiURL(strings.TrimPrefix(s, "https://doi.org/"))
 }
 
 const (
@@ -287,13 +324,21 @@ type worksPage struct {
 // Serialize request starts across all OpenAlex adapters and pages, including
 // DOI resolution. Waiting for a slot consumes the same source deadline as I/O.
 func (s *Sweeper) paceOpenAlex(ctx context.Context) error {
+	pace := s.openAlexPace
+	if pace <= 0 {
+		pace = 150 * time.Millisecond
+	}
 	for {
 		s.openAlexMu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.openAlexMu.Unlock()
+			return err
+		}
 		wait := time.Until(s.nextOpenAlex)
 		if wait <= 0 {
-			s.nextOpenAlex = time.Now().Add(150 * time.Millisecond)
+			s.nextOpenAlex = time.Now().Add(pace)
 			s.openAlexMu.Unlock()
-			return ctx.Err()
+			return nil
 		}
 		s.openAlexMu.Unlock()
 		select {
@@ -353,6 +398,9 @@ func (a *adapter) page(q url.Values) (worksPage, error) {
 	if p.Meta.Count == nil || *p.Meta.Count < 0 || p.Results == nil {
 		return p, errOpenAlexInvalidJSON
 	}
+	if a.doctorProbe && len(p.Results) > *p.Meta.Count {
+		return p, errOpenAlexCountMismatch
+	}
 	return p, nil
 }
 
@@ -397,7 +445,7 @@ func (a *adapter) paper(w work) error {
 }
 
 func (a *adapter) collectWorks(p worksPage, reported int, seen map[string]bool) error {
-	if reported > openAlexWorksMaxCount {
+	if !a.doctorProbe && reported > openAlexWorksMaxCount {
 		return openAlexOverflow(reported, openAlexWorksMaxCount)
 	}
 	if len(p.Results) > openAlexWorksPerPage {
@@ -469,6 +517,9 @@ func (a *adapter) worksCursor(q string) error {
 			}
 			return nil
 		}
+		if a.doctorProbe {
+			return nil
+		}
 		if !hasNext || (pageNum > 0 && len(p.Results) == 0) {
 			return checkWorksDrift(reported, len(seen))
 		}
@@ -518,6 +569,9 @@ func (a *adapter) worksOffset(q string) error {
 			}
 			return nil
 		}
+		if a.doctorProbe {
+			return nil
+		}
 		if len(p.Results) < openAlexWorksPerPage {
 			return checkWorksDrift(reported, len(seen))
 		}
@@ -559,7 +613,7 @@ func (a *adapter) citations() error {
 }
 
 func (a *adapter) collectCitations(page worksPage, seen, all map[string]bool) error {
-	if *page.Meta.Count > openAlexCitationsMax {
+	if !a.doctorProbe && *page.Meta.Count > openAlexCitationsMax {
 		return openAlexOverflow(*page.Meta.Count, openAlexCitationsMax)
 	}
 	for _, w := range page.Results {
@@ -622,6 +676,9 @@ func (a *adapter) citationsCursor(workID string, all map[string]bool, pages *int
 			}
 			break
 		}
+		if a.doctorProbe {
+			return nil
+		}
 		if !hasNext || (parentPage > 0 && len(page.Results) == 0) {
 			break
 		}
@@ -677,6 +734,9 @@ func (a *adapter) citationsOffset(workID string, all map[string]bool, pages *int
 				return errOpenAlexEmptyPage
 			}
 			break
+		}
+		if a.doctorProbe {
+			return nil
 		}
 		if len(page.Results) < openAlexWorksPerPage || parentPage*openAlexWorksPerPage >= count {
 			break
@@ -745,7 +805,7 @@ func (a *adapter) zbmath(q string) error {
 				return err
 			}
 		}
-		if len(results) < 20 {
+		if a.doctorProbe || len(results) < 20 {
 			return nil
 		}
 	}

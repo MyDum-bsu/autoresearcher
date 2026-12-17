@@ -130,6 +130,7 @@ type Sweeper struct {
 	ChallengePath                                   string
 	Transport                                       http.RoundTripper
 	timeout                                         time.Duration
+	openAlexPace                                    time.Duration // tests only; zero uses production pacing
 	openAlexMu                                      sync.Mutex
 	nextOpenAlex                                    time.Time
 	mu                                              sync.Mutex
@@ -173,6 +174,9 @@ func (s *Sweeper) sweep(ctx context.Context, m CandidateManifest, p Policy) (Rep
 	defer cancel()
 	invalid := m.validateSearch()
 	keys, keyErr := s.loadCredentials()
+	if keys.containsSearch(m) {
+		keyErr = errWire // block every source before starting any HTTP request
+	}
 	var wg sync.WaitGroup
 	for i, name := range names {
 		rs[i] = SourceResult{Name: name, EffectiveStatus: "failed", Evidence: []Evidence{}}
@@ -222,10 +226,13 @@ func (a *adapter) execute(terms []string) {
 	err := a.run(terms)
 	// Some formats (HTML, JSON escapes) can reconstruct a credential only
 	// after decoding. Do not keep even partial evidence in that case.
-	if a.keys.contains(a.Query) || slices.ContainsFunc(a.Evidence, func(e Evidence) bool {
-		return a.keys.contains(e.Title) || a.keys.contains(e.URL)
+	if a.hasSecret(a.Query) || slices.ContainsFunc(a.Evidence, func(e Evidence) bool {
+		return a.hasSecret(e.Title) || a.keys.unsafeURL(e.URL)
 	}) {
-		a.Query, a.Evidence, err = "", nil, errWire
+		a.Query, err = "", errWire
+	}
+	if err == errWire {
+		a.Evidence = []Evidence{}
 	}
 	switch {
 	case err != nil:

@@ -245,12 +245,15 @@ type Policy struct {
 func (p Policy) Digest() string                    { return digest(policyDomain, p) }
 func (p Policy) ModelToFamily(model string) string { return p.ModelFamilyMap[model] }
 func (p Policy) allowsRedTeam(family string) bool {
-	return len(p.AllowedRedTeamFamilies) == 0 || slices.Contains(p.AllowedRedTeamFamilies, family)
+	return p.AllowedRedTeamFamilies == nil || slices.Contains(p.AllowedRedTeamFamilies, family)
 }
 func (p Policy) validate() error {
 	keys := p.RedTeamPubs
 	if p.SchemaVersion != 2 || len(keys) != 3 || p.Skew != 300 || p.MaxTTLHours < 1 || p.MaxTTLHours > 24 || p.ArchiveManifestSHA256 != "" && !hashPattern.MatchString(p.ArchiveManifestSHA256) || p.Digest() == "" {
 		return errors.New("invalid policy")
+	}
+	if p.AllowedRedTeamFamilies != nil && len(p.AllowedRedTeamFamilies) == 0 {
+		return errors.New("empty red-team family allowlist")
 	}
 	for i, family := range p.AllowedRedTeamFamilies {
 		if keys[family] == nil || slices.Contains(p.AllowedRedTeamFamilies[:i], family) {
@@ -356,17 +359,37 @@ func authentic(key []byte, domain string, value any, sig []byte) bool {
 	raw, err := Canonical(value)
 	return err == nil && len(key) == 32 && ed25519.Verify(key, append([]byte(domain), raw...), sig)
 }
+
+type clearanceClock struct {
+	now      time.Time
+	archival bool
+}
+
+// Only present-day freshness is optional. The signed vote must have been
+// possible during the signed sweep's lifetime even for an archival replay.
+func (clock clearanceClock) valid(s SweepReceipt, v RedTeamVote, p Policy) bool {
+	st, se := time.Parse(time.RFC3339, s.CheckedAt)
+	vt, ve := time.Parse(time.RFC3339, v.CheckedAt)
+	if se != nil || ve != nil || !strings.HasSuffix(s.CheckedAt, "Z") || !strings.HasSuffix(v.CheckedAt, "Z") ||
+		s.TTLHours < 1 || s.TTLHours > p.MaxTTLHours {
+		return false
+	}
+	expires := st.Add(time.Duration(s.TTLHours) * time.Hour)
+	return !vt.Before(st) && vt.Before(expires) && !vt.After(clock.now.Add(time.Duration(p.Skew)*time.Second)) &&
+		(clock.archival || clock.now.Before(expires))
+}
+
 func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) error {
-	return verifyClearance(b, p, prover, now, false)
+	return verifyClearance(b, p, prover, clearanceClock{now: now})
 }
 
 // VerifyClearanceArchival is for read-only replay AFTER the caller has verified
 // owner-signed ArchiveManifest v3 membership. It never authorizes new work.
 func VerifyClearanceArchival(b ClearanceBundle, p Policy, proverFamily string) error {
-	return verifyClearance(b, p, proverFamily, time.Now(), true)
+	return verifyClearance(b, p, proverFamily, clearanceClock{now: time.Now(), archival: true})
 }
 
-func verifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time, archival bool) error {
+func verifyClearance(b ClearanceBundle, p Policy, prover string, clock clearanceClock) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -386,11 +409,7 @@ func verifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time, 
 	if s.SchemaVersion != 2 || v.SchemaVersion != 2 || s.PolicySHA256 != p.Digest() || v.PolicySHA256 != p.Digest() || s.ManifestSHA256 != b.Manifest.Digest() || v.ManifestSHA256 != s.ManifestSHA256 || v.SweepSHA256 != digest("", s) || v.EvidenceSHA256 != s.EvidenceSHA256 || s.EvidenceSHA256 != digest("", s.Sources) || !hashPattern.MatchString(v.RequestSHA256) || !hashPattern.MatchString(v.ResponseSHA256) {
 		return errors.New("clearance digest mismatch")
 	}
-	st, se := time.Parse(time.RFC3339, s.CheckedAt)
-	vt, ve := time.Parse(time.RFC3339, v.CheckedAt)
-	if se != nil || ve != nil || !strings.HasSuffix(s.CheckedAt, "Z") || !strings.HasSuffix(v.CheckedAt, "Z") ||
-		s.TTLHours < 1 || s.TTLHours > p.MaxTTLHours || vt.Before(st) || vt.After(now.Add(time.Duration(p.Skew)*time.Second)) ||
-		(!archival && !now.Before(st.Add(time.Duration(s.TTLHours)*time.Hour))) {
+	if !clock.valid(s, v, p) {
 		return errors.New("expired or invalid chronology")
 	}
 	if s.Layer1Verdict != Pass || v.Verdict != "NO_PRIOR_ART_FOUND" || len(v.KilledByURLs) != 0 || !complete(s.Layer2State) {

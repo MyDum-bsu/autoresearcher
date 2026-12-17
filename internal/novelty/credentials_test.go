@@ -52,7 +52,7 @@ func TestCredentialSourcesAndPrecedence(t *testing.T) {
 	for name, flag := range map[string]*string{openAlexEnv: &s.OpenAlexKeyFile, githubEnv: &s.GitHubTokenFile, s2Env: &s.S2KeyFile, alphaEnv: &s.AlphaTokenFile} {
 		*flag = writeTest(t, "override", "single-value==\n", 0600)
 		got, err := s.loadCredentials()
-		if err != nil || got.values[name] != "single-value==" || !got.contains(c.values[name]) || !got.contains("single-value==") {
+		if err != nil || got.values[name] != "single-value==" || !got.contains(c.values[name]) || !got.contains("single-value==") || !got.contains("single-value%3D%3D") {
 			t.Fatal("override or redaction failed:", name, err)
 		}
 		if err := os.Chmod(*flag, 0644); err != nil {
@@ -62,6 +62,57 @@ func TestCredentialSourcesAndPrecedence(t *testing.T) {
 			t.Fatal("unsafe override downgraded to dotenv", name)
 		}
 		*flag = ""
+	}
+}
+
+func TestCredentialEncodedVariants(t *testing.T) {
+	s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", "OPENALEX_API_KEY=abc/def==\nGITHUB_READONLY_TOKEN=raw\\backslash\n", 0600)}
+	c, err := s.loadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variant := range []string{"abc/def==", "abc%2Fdef==", "abc%2fdef==", "abc%2Fdef%3D%3D", "abc%2fdef%3d%3d", "abc%2fdef%3D%3d", "50% complete: abc%2Fd%65f%3d=", `raw\\backslash`} {
+		if !c.contains(variant) {
+			t.Fatal("encoded credential not recognized")
+		}
+	}
+}
+
+func TestPublicCredentialBlocksAllRequests(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"terms", "benchmark terms", "type", "parent", "repo"} {
+		t.Run(field, func(t *testing.T) {
+			var calls atomic.Int32
+			s := withEnv(t, fixtureEnv, func(string, http.ResponseWriter, *http.Request, string) bool { calls.Add(1); return false })
+			m := sample()
+			switch field {
+			case "terms", "benchmark terms":
+				m.PublicSearchTerms = []string{"topic", "s2-fixture-value"}
+				if field == "benchmark terms" {
+					m.PublicBenchmark, m.ProblemID = true, "erdos-1"
+				}
+			case "type":
+				// Use a syntactically valid Lean name to exercise redaction rather than input validation.
+				m.DomainProfile, m.LeanTypeQuery = "conjectures-graphs", "Nat -> Nat"
+				s.S2KeyFile = writeTest(t, "key", "Nat", 0600)
+			case "parent":
+				m.ParentWorkDOIs = []string{"10.1234/s2-fixture-value"}
+			case "repo":
+				m.ExplicitGitHubRepos = []string{"org/s2-fixture-value"}
+			}
+			if err := m.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			r := s.Sweep(t.Context(), m, Policy{})
+			if r.State != Incomplete || calls.Load() != 0 || source(t, r, "openalex_works").Reason != errWire.Error() {
+				t.Fatal("contaminated search reached registry or bypassed rejection", calls.Load())
+			}
+			for _, result := range r.Sources {
+				if result.Query != "" || result.HTTPStatus != 0 || len(result.Evidence) != 0 {
+					t.Fatal("unredacted search result", result.Name)
+				}
+			}
+		})
 	}
 }
 
@@ -109,6 +160,9 @@ func TestCredentialAttacks(t *testing.T) {
 }
 
 func TestProductionMissingCredentials(t *testing.T) {
+	for _, key := range credentialNames {
+		t.Setenv(key, "ambient-value")
+	}
 	p := productionPolicy(t)
 	m := sample()
 	m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
@@ -119,7 +173,7 @@ func TestProductionMissingCredentials(t *testing.T) {
 		alphaEnv:    {"alphaxiv_mcp"},
 	} {
 		t.Run(key, func(t *testing.T) {
-			t.Setenv(key, "ambient-value")
+			t.Parallel()
 			var lines []string
 			for line := range strings.SplitSeq(fixtureEnv, "\n") {
 				if !strings.HasPrefix(line, key+"=") {

@@ -182,7 +182,7 @@ func (a *adapter) alpha(q string) error {
 	if call.IsError {
 		return errWire
 	}
-	if call.Structured != nil {
+	if call.Structured != nil && !bytes.Equal(bytes.TrimSpace(call.Structured), []byte("null")) {
 		return a.alphaResults(call.Structured)
 	}
 	return a.alphaText(call.Content)
@@ -218,11 +218,15 @@ func (a *adapter) alphaText(content []alphaContent) error {
 			parsedJSON = true
 			continue
 		}
-		if strings.Contains(text, "No candidates found in the alphaXiv index.") {
-			noCandidates = true
-		}
+		explicitEmpty := strings.Contains(text, "No candidates found in the alphaXiv index.")
+		noCandidates = noCandidates || explicitEmpty
 		if err := a.alphaMarkdown(text); err != nil {
 			return err
+		}
+		// An empty legacy envelope followed by an unrecognized error message
+		// must not count as a successful zero-hit search.
+		if parsedJSON && len(a.Evidence) == before && text != "" && !explicitEmpty {
+			return errWire
 		}
 	}
 	hits := len(a.Evidence) > before

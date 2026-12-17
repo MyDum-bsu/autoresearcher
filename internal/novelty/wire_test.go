@@ -17,6 +17,26 @@ import (
 	"time"
 )
 
+// Table-driven wire cases exercise the real adapter, paging, redaction and
+// classification without re-running unrelated registries for every response.
+// Full-sweep tests below separately cover routing, caps and signed eligibility.
+func exerciseWire(t *testing.T, s *Sweeper, m CandidateManifest, name string) (SourceResult, string) {
+	t.Helper()
+	p := Policy{RequireAlphaXiv: name == "alphaxiv_mcp"}
+	if err := m.Validate(); err != nil || !slices.Contains(RequiredSources(m, p), name) {
+		t.Fatalf("invalid wire fixture for %s: %v", name, err)
+	}
+	keys, err := s.loadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := SourceResult{Name: name, EffectiveStatus: "failed", Evidence: []Evidence{}}
+	a := adapter{ctx: t.Context(), s: s, m: m, p: p, keys: keys, SourceResult: &result}
+	a.execute(searchTerms(m))
+	state, _ := classify(Pass, []SourceResult{result})
+	return result, state
+}
+
 func TestOpenAlexPacingAcrossAdapters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var mu sync.Mutex
@@ -50,24 +70,30 @@ func TestOpenAlexPacingAcrossAdapters(t *testing.T) {
 		if err := s.paceOpenAlex(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal("pacing ignored deadline", err)
 		}
+		unused := &Sweeper{}
+		if err := unused.paceOpenAlex(ctx); !errors.Is(err, context.DeadlineExceeded) || !unused.nextOpenAlex.IsZero() {
+			t.Fatal("canceled request consumed a pacing slot")
+		}
 	})
 }
 
 func TestSourceAndLoogleDeadlines(t *testing.T) {
-	for _, name := range []string{"loogle_mathlib4", "hal_api"} {
-		var left time.Duration
-		s := &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
-			deadline, _ := r.Context().Deadline()
-			left = time.Until(deadline)
-			return nil, errors.New("fixture")
-		})}
-		a := adapter{ctx: t.Context(), s: s, m: CandidateManifest{LeanTypeQuery: "Nat -> Nat"}, SourceResult: &SourceResult{Name: name}}
-		a.execute([]string{"topic"})
-		sourceDeadline, _ := a.ctx.Deadline()
-		if d := time.Until(sourceDeadline); d < 44*time.Second || d > 45*time.Second || left < 25*time.Second || left > 45*time.Second {
-			t.Errorf("%s: source deadline %v, HTTP deadline %v", name, d, left)
+	synctest.Test(t, func(t *testing.T) {
+		for name, want := range map[string]time.Duration{"loogle_mathlib4": 30 * time.Second, "hal_api": 45 * time.Second} {
+			var left time.Duration
+			s := &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
+				deadline, _ := r.Context().Deadline()
+				left = time.Until(deadline)
+				return nil, errors.New("fixture")
+			})}
+			a := adapter{ctx: t.Context(), s: s, m: CandidateManifest{LeanTypeQuery: "(?a -> ?b) -> List ?a -> List ?b"}, SourceResult: &SourceResult{Name: name}}
+			a.execute([]string{"topic"})
+			sourceDeadline, _ := a.ctx.Deadline()
+			if d := time.Until(sourceDeadline); d != 45*time.Second || left != want {
+				t.Errorf("%s: source deadline %v, HTTP deadline %v, want 45s and %v", name, d, left, want)
+			}
 		}
-	}
+	})
 }
 
 func TestWireRejectsAllCredentialEchoes(t *testing.T) {
@@ -94,6 +120,28 @@ func TestWireRejectsAllCredentialEchoes(t *testing.T) {
 	}
 }
 
+func TestEvidenceURLComponentsAndCanonicalization(t *testing.T) {
+	s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", fixtureEnv+"\n", 0600), OpenAlexKeyFile: writeTest(t, "override", "abc/def==", 0600)}
+	keys, err := s.loadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := adapter{keys: keys, SourceResult: &SourceResult{}}
+	for _, link := range []string{
+		"https://example.org/s2-fixture-%76alue?x=%ZZ", "https://example.org/hit?x=%ZZ",
+		"https://example.org/hit?key=s2-fixture-%76alue", "https://example.org/hit#s2-fixture-%76alue",
+		"https://example.org/abc%2fdef==", "https://example.org/abc%2Fdef%3D%3d",
+		"https://example.org/?q=abc%2fdef%3d%3d", "https://s2-fixture-value.example.org/",
+	} {
+		if a.add(Related, "work", link) != errWire || a.Evidence == nil || len(a.Evidence) != 0 {
+			t.Fatal("unsafe link accepted or evidence not cleared")
+		}
+	}
+	if err := a.add(Related, "work", "http://example.org/%61rticle?x=1#details"); err != nil || a.Evidence[0].URL != "https://example.org/article" {
+		t.Fatal("evidence path not canonicalized", err)
+	}
+}
+
 func TestWirePreservesCustomUserAgent(t *testing.T) {
 	a := &adapter{SourceResult: &SourceResult{}, ctx: t.Context(), s: &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
 		if r.UserAgent() != "provider-agent" {
@@ -107,6 +155,7 @@ func TestWirePreservesCustomUserAgent(t *testing.T) {
 }
 
 func TestWireRejectsRedirectAndUnsafeToken(t *testing.T) {
+	t.Parallel()
 	var unexpected atomic.Int32
 	s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
 		if r.URL.Path == "/forbidden" {
@@ -180,6 +229,7 @@ func TestOpenReviewCompleteness(t *testing.T) {
 }
 
 func TestBoundedPagination(t *testing.T) {
+	t.Parallel()
 	var zb, or, alex atomic.Int32
 	s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, raw string) bool {
 		q := r.URL.Query()
@@ -267,23 +317,22 @@ func TestZBMathNoResults(t *testing.T) {
 				fmt.Fprint(w, raw)
 				return true
 			})
-			r := s.Sweep(t.Context(), m, Policy{})
-			zb := source(t, r, "zbmath_open")
+			zb, state := exerciseWire(t, s, m, "zbmath_open")
 			if zb.HTTPStatus != 404 || zb.Query != m.PublicSearchTerms[0] {
 				t.Fatal(zb)
 			}
 			switch mode {
 			case "empty":
-				if zb.EffectiveStatus != "success" || r.State != NoHits {
-					t.Fatal(r)
+				if zb.EffectiveStatus != "success" || state != NoHits {
+					t.Fatal(state, zb)
 				}
 			case "end":
-				if zb.EffectiveStatus != "success" || r.State != WithHits || len(zb.Evidence) != 20 {
-					t.Fatal(r)
+				if zb.EffectiveStatus != "success" || state != WithHits || len(zb.Evidence) != 20 {
+					t.Fatal(state, zb)
 				}
 			default:
-				if zb.EffectiveStatus != "failed" || r.State != Incomplete {
-					t.Fatal(r)
+				if zb.EffectiveStatus != "failed" || state != Incomplete {
+					t.Fatal(state, zb)
 				}
 			}
 		})
@@ -294,6 +343,7 @@ func TestZBMathNoResults(t *testing.T) {
 }
 
 func TestZBMathRecentRecord(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/fixtures/zbmath_recent.json")
 	if err != nil {
 		t.Fatal(err)
@@ -327,8 +377,7 @@ func TestLoogleResponse(t *testing.T) {
 			fmt.Fprint(w, tc.body)
 			return true
 		})
-		r := s.Sweep(t.Context(), m, Policy{})
-		if got := source(t, r, "loogle_mathlib4"); got.EffectiveStatus != tc.want || got.HTTPStatus != 200 {
+		if got, _ := exerciseWire(t, s, m, "loogle_mathlib4"); got.EffectiveStatus != tc.want || got.HTTPStatus != 200 {
 			t.Fatal(tc, got)
 		}
 	}
@@ -569,10 +618,9 @@ func TestOpenAlexTitlesAndWireCodes(t *testing.T) {
 			})
 			m := sample()
 			m.PublicSearchTerms = []string{secretQuery}
-			r := sw.Sweep(t.Context(), m, Policy{})
-			got := source(t, r, "openalex_works")
-			if r.State != Incomplete || got.EffectiveStatus != "failed" || got.Reason != tc.wantCode {
-				t.Fatalf("%s: got state=%s status=%s reason=%q, want %q", tc.name, r.State, got.EffectiveStatus, got.Reason, tc.wantCode)
+			got, state := exerciseWire(t, sw, m, "openalex_works")
+			if state != Incomplete || got.EffectiveStatus != "failed" || got.Reason != tc.wantCode {
+				t.Fatalf("%s: got state=%s status=%s reason=%q, want %q", tc.name, state, got.EffectiveStatus, got.Reason, tc.wantCode)
 			}
 			if strings.Contains(got.Reason, secretQuery) {
 				t.Fatalf("query text leaked in reason: %q", got.Reason)
@@ -681,8 +729,7 @@ func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
 				fmt.Fprint(w, makeOpenAlexPage(tc.reported, i*100+1, tc.pageSizes[i], next))
 				return true
 			})
-			r := s.Sweep(t.Context(), sample(), Policy{})
-			oa := source(t, r, "openalex_works")
+			oa, state := exerciseWire(t, s, sample(), "openalex_works")
 			wantCollected := 0
 			for _, sz := range tc.pageSizes {
 				wantCollected += sz
@@ -691,12 +738,12 @@ func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
 				t.Fatalf("%s: counts reported=%v collected=%v, want %d/%d", tc.name, oa.ReportedCount, oa.CollectedCount, tc.reported, wantCollected)
 			}
 			if tc.wantPass {
-				if oa.EffectiveStatus != "success" || r.State != WithHits {
-					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, r.State, oa)
+				if oa.EffectiveStatus != "success" || state != WithHits {
+					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, state, oa)
 				}
 			} else {
-				if oa.EffectiveStatus != "failed" || oa.Reason != "openalex_count_mismatch" || r.State != Incomplete {
-					t.Fatalf("%s: expected openalex_count_mismatch, got state=%s oa=%+v", tc.name, r.State, oa)
+				if oa.EffectiveStatus != "failed" || oa.Reason != "openalex_count_mismatch" || state != Incomplete {
+					t.Fatalf("%s: expected openalex_count_mismatch, got state=%s oa=%+v", tc.name, state, oa)
 				}
 			}
 		})
@@ -731,10 +778,9 @@ func TestOpenAlexCitationsCursorP1Probes(t *testing.T) {
 			})
 			m := sample()
 			m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
-			r := s.Sweep(t.Context(), m, Policy{})
-			cit := source(t, r, "openalex_citations")
-			if r.State != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
-				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, r.State, cit, tc.want)
+			cit, state := exerciseWire(t, s, m, "openalex_citations")
+			if state != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
+				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, state, cit, tc.want)
 			}
 		})
 	}
@@ -788,11 +834,10 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 				return true
 			})
 			s.OpenAlexKeyFile = ""
-			r := s.Sweep(t.Context(), sample(), Policy{})
-			oa := source(t, r, "openalex_works")
+			oa, state := exerciseWire(t, s, sample(), "openalex_works")
 			wantPages := int32(total / 100)
-			if r.State != WithHits || oa.EffectiveStatus != "success" || pages.Load() != wantPages || len(oa.Evidence) != total {
-				t.Fatalf("total=%d: state=%s pages=%d oa=%+v", total, r.State, pages.Load(), oa)
+			if state != WithHits || oa.EffectiveStatus != "success" || pages.Load() != wantPages || len(oa.Evidence) != total {
+				t.Fatalf("total=%d: state=%s pages=%d oa=%+v", total, state, pages.Load(), oa)
 			}
 		})
 	}
@@ -870,14 +915,13 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 				return true
 			})
 			s.OpenAlexKeyFile = ""
-			r := s.Sweep(t.Context(), sample(), Policy{})
-			oa := source(t, r, "openalex_works")
+			oa, state := exerciseWire(t, s, sample(), "openalex_works")
 			if tc.wantCode == "" {
-				if r.State != WithHits || oa.EffectiveStatus != "success" {
-					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, r.State, oa)
+				if state != WithHits || oa.EffectiveStatus != "success" {
+					t.Fatalf("%s: expected pass, got state=%s oa=%+v", tc.name, state, oa)
 				}
-			} else if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != tc.wantCode {
-				t.Fatalf("%s: got state=%s oa=%+v, want %q", tc.name, r.State, oa, tc.wantCode)
+			} else if state != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != tc.wantCode {
+				t.Fatalf("%s: got state=%s oa=%+v, want %q", tc.name, state, oa, tc.wantCode)
 			}
 		})
 	}
@@ -932,10 +976,9 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 			s.OpenAlexKeyFile = ""
 			m := sample()
 			m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
-			r := s.Sweep(t.Context(), m, Policy{})
-			cit := source(t, r, "openalex_citations")
-			if r.State != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
-				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, r.State, cit, tc.want)
+			cit, state := exerciseWire(t, s, m, "openalex_citations")
+			if state != Incomplete || cit.EffectiveStatus != "failed" || cit.Reason != tc.want {
+				t.Fatalf("%s: got state=%s cit=%+v, want %q", tc.name, state, cit, tc.want)
 			}
 		})
 	}
@@ -949,6 +992,7 @@ func TestOpenAlexKeyFileSecurityAndRedaction(t *testing.T) {
 	// 1. Key is sent via api_key query param to OpenAlex, NEVER appears in SourceResult.Query/Reason/Evidence or Report.Reason even on errors.
 	for _, mode := range []string{"ok", "http_401", "echo_body", "cap"} {
 		t.Run("redaction_"+mode, func(t *testing.T) {
+			t.Parallel()
 			var sawKey atomic.Bool
 			s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
 				if name != "openalex_works" {
@@ -1014,6 +1058,7 @@ func TestOpenAlexKeyFileSecurityAndRedaction(t *testing.T) {
 		{"whitespace", spaceFile},
 	} {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			var oaCalls atomic.Int32
 			s := mock(t, func(name string, _ http.ResponseWriter, _ *http.Request, _ string) bool {
 				if strings.HasPrefix(name, "openalex_") {

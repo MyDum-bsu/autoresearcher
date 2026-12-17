@@ -151,6 +151,31 @@ func TestNoveltyDoctorCLI(t *testing.T) {
 	check("OFFLINE_CONFIG_ONLY", 2, "--clearance-policy", policy, "--offline")
 }
 
+func TestDoctorCompactOutputAndInvalidArguments(t *testing.T) {
+	var calls atomic.Int32
+	var fail atomic.Bool
+	transport := registryTransport(t, &calls, &fail)
+	args := []string{"novelty-doctor", "--offline", "--clearance-policy", registryPolicy(t),
+		"--openalex-key-file", registryFile(t, "fixture-oa-value"), "--github-token-file", registryFile(t, "fixture-gh-value"),
+		"--s2-key-file", registryFile(t, "fixture-s2-value"), "--alphaxiv-token-file", registryFile(t, "fixture-ax-value")}
+	var out, stderr bytes.Buffer
+	code, err := RunResult(t.Context(), args, &out, &stderr, transport)
+	var report novelty.DoctorReport
+	if code != 0 || err != nil || json.Unmarshal(out.Bytes(), &report) != nil || report.Verdict != "OFFLINE_CONFIG_ONLY" || bytes.Count(out.Bytes(), []byte("\n")) != 1 || bytes.Contains(out.Bytes(), []byte("fixture-")) {
+		t.Fatal("compact offline response or single-file credentials rejected", code, err)
+	}
+	for _, extra := range [][]string{{"unexpected"}, {"--domain", "--json"}, {"--credentials-env=--offline"}} {
+		out.Reset()
+		code, err := RunResult(t.Context(), append(args, extra...), &out, &stderr, transport)
+		if code != 2 || err == nil || out.Len() != 0 {
+			t.Error("invalid arguments accepted", extra)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unexpected network access")
+	}
+}
+
 func TestCredentialFlagsScreenAndLoop(t *testing.T) {
 	creds := registryFile(t, registryEnv)
 	var calls atomic.Int32

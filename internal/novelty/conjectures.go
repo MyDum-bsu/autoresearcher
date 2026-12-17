@@ -98,7 +98,9 @@ func (a *adapter) github(q string) error {
 			}
 		}
 		if *p.Count > len(p.Items) && !found {
-			return errCap
+			if !a.doctorProbe || len(p.Items) == 0 {
+				return errCap
+			}
 		}
 	}
 	return nil
