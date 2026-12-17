@@ -1,0 +1,62 @@
+[project]
+language = ["go", "py"]
+src = ["cmd", "internal", "engine", "verification/gates"]
+base = "main"
+test_cmd = "make verify-ci-cover"
+out_dir = ".scratch/quality"
+
+[thresholds]
+max_cc = 10
+max_crap = 30
+max_mean_crap = 5
+cognitive_complexity = 15
+max_depth = 4
+max_params = 4
+max_lines_per_function = 80
+diff_coverage = 0.8
+min_release_age_days = 1
+
+[layers]
+forbid = [
+  "^internal/v6/:^internal/v5/",
+  "^internal/novelty/:^internal/v5/",
+  "^engine/v6/:^engine/(?!v6/)",
+]
+
+[escalate]
+paths = [
+  "internal/v6/verifier/**",
+  "internal/novelty/auth.go",
+  "internal/novelty/keycheck.go",
+  "internal/novelty/target.go",
+  "internal/cli/**",
+  "engine/v6/sandbox.py",
+  "verification/gates/**",
+]
+
+[docs]
+globs = [
+  "README.md",
+  "AGENTS.md",
+  "CHARTER.md",
+  "docs/ROADMAP.md",
+  "docs/AUTONOMOUS_DISCOVERY_RUNBOOK.md",
+  "docs/FOUNDATIONS.md",
+]
+history_globs = [
+  "docs/V4_ENGINE.md",
+  "docs/V5_ENGINE.md",
+  "docs/V6_ENGINE.md",
+  "docs/V61_ENGINE.md",
+  "docs/V62_NOVELTY_AND_TABLES.md",
+  "docs/adr/**",
+  "CHANGELOG.md",
+]
+
+[security]
+gitleaks = true
+audit = true
+
+[tests]
+touched_timeout_s = 900
+mutant_timeout_s = 900
