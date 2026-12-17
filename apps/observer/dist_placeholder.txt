@@ -1,0 +1,1 @@
+Placeholder anchor so clean checkouts without Vite dist/ compile in offline Go CI.

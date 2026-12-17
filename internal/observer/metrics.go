@@ -18,6 +18,7 @@ type Event struct {
 	ProblemID     *string  `json:"problem_id"`
 	LemmaName     *string  `json:"lemma_name"`
 	Stage         *string  `json:"stage"`
+	Source        *string  `json:"source,omitempty"`
 	SorryBefore   *int64   `json:"sorry_before"`
 	SorryAfter    *int64   `json:"sorry_after"`
 	SorryVelocity *float64 `json:"sorry_velocity"`
@@ -67,7 +68,7 @@ func (e *Event) prepare() {
 	e.created, _ = time.Parse(time.RFC3339Nano, e.CreatedAt)
 	e.Track = clean(e.Track, 256)
 	e.CreatedAt = clean(e.CreatedAt, 64)
-	for _, s := range []*string{e.RunID, e.ProblemID, e.LemmaName, e.Stage, e.CandidateID, e.Verdict, e.Outcome, e.ChallengeSHA, e.Target} {
+	for _, s := range []*string{e.RunID, e.ProblemID, e.LemmaName, e.Stage, e.Source, e.CandidateID, e.Verdict, e.Outcome, e.ChallengeSHA, e.Target} {
 		if s != nil {
 			*s = clean(*s, 512)
 		}

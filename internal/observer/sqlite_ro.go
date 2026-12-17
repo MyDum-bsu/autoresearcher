@@ -1,73 +1,24 @@
 package observer
 
-/*
-#cgo LDFLAGS: -lsqlite3
-#include <sqlite3.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <time.h>
-
-typedef struct {
-	sqlite3 *db;
-	int64_t deadline;
-} observer_reader;
-
-static int64_t monotonic_ns(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
-}
-static int expired(void *ctx) {
-	return monotonic_ns() >= ((observer_reader *)ctx)->deadline;
-}
-static int wait_for_lock(void *ctx, int iteration) {
-	int64_t left = ((observer_reader *)ctx)->deadline - monotonic_ns();
-	if (left <= 0) return 0;
-	struct timespec slice = {0, left > 5000000 ? 5000000 : (long)left};
-	nanosleep(&slice, NULL);
-	return !expired(ctx);
-}
-static observer_reader *open_reader(const char *path) {
-	observer_reader *r = calloc(1, sizeof(*r));
-	if (!r) return NULL;
-	if (sqlite3_open_v2(path, &r->db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK
-	    || sqlite3_db_readonly(r->db, "main") != 1
-	    || sqlite3_busy_handler(r->db, wait_for_lock, r) != SQLITE_OK) {
-		sqlite3_close(r->db);
-		free(r);
-		return NULL;
-	}
-	sqlite3_limit(r->db, SQLITE_LIMIT_LENGTH, 1024*1024);
-	sqlite3_progress_handler(r->db, 1000, expired, r);
-	return r;
-}
-static void start_budget(observer_reader *r) {
-	r->deadline = monotonic_ns() + 100000000LL;
-}
-static int read_step(observer_reader *r, sqlite3_stmt *s) {
-	if (expired(r)) return SQLITE_INTERRUPT;
-	return sqlite3_step(s);
-}
-static void end_read(observer_reader *r) {
-	// No writes to undo. Release the read lock even after an interrupt.
-	if (!sqlite3_get_autocommit(r->db))
-		sqlite3_exec(r->db, "ROLLBACK", NULL, NULL, NULL);
-}
-static void close_reader(observer_reader *r) {
-	sqlite3_close(r->db);
-	free(r);
-}
-*/
-import "C"
-
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"unsafe"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	defaultReadBudget = 500 * time.Millisecond
+	maxRowBytes       = 1 << 20
 )
 
 type Reading struct {
@@ -80,26 +31,34 @@ type Reading struct {
 }
 
 type connection struct {
-	handle *C.observer_reader
-	ids    fileSet
-	name   string
-	last   Reading
+	db   *sql.DB
+	ids  fileSet
+	name string
+	last Reading
 }
 
 func (c *connection) close() {
-	if c.handle != nil {
-		C.close_reader(c.handle)
-		c.handle = nil
+	if c.db != nil {
+		_ = c.db.Close()
+		c.db = nil
 	}
 }
 
 // Readers has a single owner, the sampling goroutine. The inode (not a path
 // alias) owns the connection and its private PRAGMA data_version counter.
 type Readers struct {
-	root  *dbRoot
-	names []string
-	open  map[string]*connection
-	last  map[string]Reading
+	root   *dbRoot
+	names  []string
+	open   map[string]*connection
+	last   map[string]Reading
+	budget time.Duration
+}
+
+func (r *Readers) readBudget() time.Duration {
+	if r != nil && r.budget > 0 {
+		return r.budget
+	}
+	return defaultReadBudget
 }
 
 func OpenReaders(dir string, paths []string) (*Readers, error) {
@@ -138,6 +97,78 @@ func (r *Readers) Close() {
 	}
 }
 
+func readOnlyDSN(absPath string) (string, error) {
+	trimmed := strings.TrimSpace(absPath)
+	if trimmed == "" || trimmed != absPath || strings.ContainsRune(absPath, 0) ||
+		strings.HasPrefix(absPath, ":") || strings.HasPrefix(strings.ToLower(absPath), "file:") ||
+		!filepath.IsAbs(absPath) {
+		return "", errUntrusted
+	}
+	// Encode the path separately so characters like '?' or '#' cannot inject DSN parameters.
+	u := url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(absPath),
+		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)",
+	}
+	return u.String(), nil
+}
+
+func openReader(ctx context.Context, absPath string) (*sql.DB, error) {
+	return openReaderWithBudget(ctx, absPath, defaultReadBudget)
+}
+
+func openReaderWithBudget(ctx context.Context, absPath string, budget time.Duration) (*sql.DB, error) {
+	dsn, err := readOnlyDSN(absPath)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Lstat(absPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errMissing
+		}
+		return nil, errUntrusted
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errUntrusted
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, errMissing
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+
+	if budget <= 0 {
+		budget = defaultReadBudget
+	}
+	openCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	conn, err := db.Conn(openCtx)
+	if err != nil {
+		_ = db.Close()
+		return nil, errMissing
+	}
+	var ro bool
+	err = conn.Raw(func(driverConn any) error {
+		checker, ok := driverConn.(interface{ IsReadOnly(string) (bool, error) })
+		if !ok {
+			return errRead
+		}
+		var checkErr error
+		ro, checkErr = checker.IsReadOnly("main")
+		return checkErr
+	})
+	_ = conn.Close()
+	if err != nil || !ro {
+		_ = db.Close()
+		return nil, errRead
+	}
+	return db, nil
+}
+
 func (r *Readers) Tick() []Reading {
 	list := make([]Reading, 0, len(r.names))
 	live := make(map[string]*connection)
@@ -147,24 +178,24 @@ func (r *Readers) Tick() []Reading {
 			continue
 		}
 		c := r.open[ids.gen]
-		if err == nil && (c == nil || c.ids != ids || c.name != name || c.handle == nil) {
+		if err == nil && (c == nil || c.ids != ids || c.name != name || c.db == nil) {
 			if c != nil {
 				c.close()
 			}
 			ids, err = r.root.check(name, true)
 			if err == nil {
-				path := C.CString(filepath.Join(r.root.dir, name))
-				c = &connection{handle: C.open_reader(path), ids: ids, name: name}
-				C.free(unsafe.Pointer(path))
-				if c.handle == nil {
-					err = errMissing
+				db, openErr := openReaderWithBudget(context.Background(), filepath.Join(r.root.dir, name), r.readBudget())
+				if openErr != nil {
+					err = openErr
+				} else {
+					c = &connection{db: db, ids: ids, name: name}
 				}
 			}
 		}
 		var reading Reading
 		if err == nil {
 			previous := c.last.version
-			reading, err = c.read()
+			reading, err = c.read(r.readBudget())
 			// SQLite can initialize WAL coordination files on the first read
 			// or after a journal mode change. Refresh without closing file
 			// descriptors, which would release process-scoped POSIX locks.
@@ -180,7 +211,7 @@ func (r *Readers) Tick() []Reading {
 					c.ids = current
 				}
 			}
-			if c.handle != nil {
+			if c.db != nil {
 				live[ids.gen] = c
 			}
 		}
@@ -217,127 +248,167 @@ func (r *Readers) Tick() []Reading {
 
 var errRead = errors.New("SQLite snapshot unavailable")
 
-// SQL and all identifiers are compile-time adapter constants. Never splice a
-// column name reported by a database, an argument or an HTTP client into SQL.
-func (c *connection) query(sql string, row func(*C.sqlite3_stmt) error) error {
-	s := C.CString(sql)
-	defer C.free(unsafe.Pointer(s))
-	var stmt *C.sqlite3_stmt
-	if C.sqlite3_prepare_v2(c.handle.db, s, -1, &stmt, nil) != C.SQLITE_OK {
-		return errRead
-	}
-	defer C.sqlite3_finalize(stmt)
-	for {
-		switch C.read_step(c.handle, stmt) {
-		case C.SQLITE_DONE:
-			return nil
-		case C.SQLITE_ROW:
-			if row != nil {
-				if err := row(stmt); err != nil {
-					return err
-				}
-			}
-		default:
-			return errRead
-		}
-	}
-}
-
-func column(stmt *C.sqlite3_stmt, i C.int) []byte {
-	return C.GoBytes(unsafe.Pointer(C.sqlite3_column_text(stmt, i)), C.sqlite3_column_bytes(stmt, i))
-}
-
 var adapters = []struct {
 	table  string
 	fields string
 }{
-	{"lemma_events", "id created_at run_id track wave problem_id lemma_name stage sorry_before sorry_after sorry_velocity tactic_cascade_attempts tactic_cascade_hits tactic_cascade_hit_rate repl_latency_ms comparator_pass pass_at_k tokens_in tokens_out cost_usd notes"},
+	{"lemma_events", "id created_at run_id track wave problem_id lemma_name stage source sorry_before sorry_after sorry_velocity tactic_cascade_attempts tactic_cascade_hits tactic_cascade_hit_rate repl_latency_ms comparator_pass pass_at_k tokens_in tokens_out cost_usd notes"},
 	{"candidate_events", "id created_at track candidate_id gate_id verdict outcome wall_ms tokens_in tokens_out cost_usd lean_attempts sorry_before sorry_after"},
 }
 
-func (c *connection) capture(collect func(string, []byte)) (Reading, error) {
-	var result Reading
-	C.start_budget(c.handle)
-	defer C.end_read(c.handle)
-	if err := c.query("BEGIN", nil); err != nil {
-		return result, err
+// SQL and all identifiers are compile-time adapter constants. Never splice a
+// column name reported by a database, an argument or an HTTP client into SQL.
+func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_xinfo("+table+")")
+	if err != nil {
+		return nil, errRead
 	}
-	if err := c.query("PRAGMA data_version", func(s *C.sqlite3_stmt) error {
-		result.version = int64(C.sqlite3_column_int64(s, 0))
-		return nil
-	}); err != nil {
-		return result, err
+	defer rows.Close()
+	header, err := rows.Columns()
+	if err != nil || len(header) < 2 {
+		return nil, errRead
+	}
+	cols := map[string]bool{}
+	var name string
+	var discard any
+	dest := make([]any, len(header))
+	for i := range dest {
+		dest[i] = &discard
+	}
+	dest[1] = &name
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return nil, errRead
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errRead
+	}
+	return cols, nil
+}
+
+func buildAdapterQuery(table, fields string, cols map[string]bool) (string, error) {
+	if !cols["id"] || !cols["track"] || !cols["created_at"] {
+		return "", errRead
+	}
+	var pairs []string
+	for _, field := range strings.Fields(fields) {
+		if !cols[field] {
+			continue
+		}
+		expr := field
+		if field == "comparator_pass" {
+			expr = "json(CASE comparator_pass WHEN 1 THEN 'true' WHEN 0 THEN 'false' END)"
+		}
+		pairs = append(pairs, fmt.Sprintf("'%s',%s", field, expr))
+	}
+	if table == "candidate_events" {
+		if !cols["payload"] {
+			return "", errRead
+		}
+		pairs = append(pairs,
+			"'challenge_sha256',json_extract(payload,'$.challenge_sha256')",
+			"'target',json_extract(payload,'$.target')",
+			"'reason',json_extract(payload,'$.verdict.reason')",
+			"'evidence',json_extract(payload,'$.verdict.evidence')")
+	}
+	query := "SELECT json_object(" + strings.Join(pairs, ",") + ") FROM " + table
+	if table == "lemma_events" && cols["stage"] {
+		query += " WHERE stage IS NOT 'loop_dry_run'"
+	}
+	if table == "candidate_events" && cols["outcome"] {
+		query += " WHERE outcome IS NOT 'loop_dry_run'"
+	}
+	return query + " ORDER BY id", nil
+}
+
+func streamJSONRows(ctx context.Context, tx *sql.Tx, query string, emit func([]byte) error) error {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return errRead
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if ctx.Err() != nil {
+			return errRead
+		}
+		var raw string
+		if err := rows.Scan(&raw); err != nil || len(raw) > maxRowBytes {
+			return errRead
+		}
+		if err := emit([]byte(raw)); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return errRead
+	}
+	return nil
+}
+
+func (c *connection) capture(budget time.Duration, collect func(string, []byte)) (Reading, error) {
+	var result Reading
+	if budget <= 0 {
+		budget = defaultReadBudget
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, errRead
+	}
+	// No writes to undo. Release the read lock even after an interrupt.
+	defer func() { _ = tx.Rollback() }()
+
+	if err := tx.QueryRowContext(ctx, "PRAGMA data_version").Scan(&result.version); err != nil {
+		return result, errRead
 	}
 	if c.last.Gen != "" && c.last.version == result.version {
 		return result, nil
 	}
 	for _, a := range adapters {
-		cols := map[string]bool{}
-		err := c.query("PRAGMA table_xinfo("+a.table+")", func(s *C.sqlite3_stmt) error {
-			cols[string(column(s, 1))] = true
-			return nil
-		})
+		cols, err := tableColumns(ctx, tx, a.table)
 		if err != nil {
-			return result, err
+			return result, errRead
 		}
 		if len(cols) == 0 {
 			continue
 		}
-		if !cols["id"] || !cols["track"] || !cols["created_at"] {
-			return result, errRead
+		query, err := buildAdapterQuery(a.table, a.fields, cols)
+		if err != nil {
+			return result, err
 		}
 		result.Schemas = append(result.Schemas, a.table)
-		var pairs []string
-		for _, field := range strings.Fields(a.fields) {
-			if !cols[field] {
-				continue
-			}
-			expr := field
-			if field == "comparator_pass" {
-				expr = "json(CASE comparator_pass WHEN 1 THEN 'true' WHEN 0 THEN 'false' END)"
-			}
-			pairs = append(pairs, fmt.Sprintf("'%s',%s", field, expr))
-		}
-		if a.table == "candidate_events" {
-			if !cols["payload"] {
-				return result, errRead
-			}
-			pairs = append(pairs,
-				"'challenge_sha256',json_extract(payload,'$.challenge_sha256')",
-				"'target',json_extract(payload,'$.target')",
-				"'reason',json_extract(payload,'$.verdict.reason')",
-				"'evidence',json_extract(payload,'$.verdict.evidence')")
-		}
-		query := "SELECT json_object(" + strings.Join(pairs, ",") + ") FROM " + a.table
-		if a.table == "lemma_events" && cols["stage"] {
-			query += " WHERE stage IS NOT 'loop_dry_run'"
-		}
-		err = c.query(query+" ORDER BY id", func(s *C.sqlite3_stmt) error {
-			collect(a.table, column(s, 0))
+		err = streamJSONRows(ctx, tx, query, func(data []byte) error {
+			collect(a.table, data)
 			return nil
 		})
 		if err != nil {
 			return result, err
 		}
 	}
-	if len(result.Schemas) == 0 || C.expired(unsafe.Pointer(c.handle)) != 0 {
+	if len(result.Schemas) == 0 || ctx.Err() != nil {
 		return result, errRead
 	}
 	return result, nil
 }
 
-func (c *connection) read() (Reading, error) {
+func (c *connection) read(budget time.Duration) (Reading, error) {
 	// Keep decoding, secret filtering and sorting out of the writer's way.
-	// column copies each projected JSON record before the next SQLite step.
 	type record struct {
 		table string
 		data  []byte
 	}
 	var records []record
-	result, err := c.capture(func(table string, data []byte) {
+	result, err := c.capture(budget, func(table string, data []byte) {
 		records = append(records, record{table, data})
 	})
 	if err != nil {
+		// An interrupted read may discard the underlying pooled handle, whose
+		// replacement restarts PRAGMA data_version at 1. Force a fresh read next tick.
+		c.last = Reading{}
 		return Reading{}, err
 	}
 	if c.last.Gen != "" && c.last.version == result.version {

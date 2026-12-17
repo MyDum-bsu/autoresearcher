@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"autoresearcher/apps/observer"
 	"autoresearcher/internal/observer"
 )
 
@@ -103,8 +104,12 @@ func TestPrivateServiceLifecycle(t *testing.T) {
 	if status, _ := fetch("/", "wrong"); status != 403 {
 		t.Fatal("unprotected web assets")
 	}
-	if status, b := fetch("/", "owner"); status != 200 || !strings.Contains(string(b), "/assets/") {
-		t.Fatal("missing embedded Vite bundle")
+	if observerui.HasBundle() {
+		if status, b := fetch("/", "owner"); status != 200 || !strings.Contains(string(b), "/assets/") {
+			t.Fatal("missing embedded Vite bundle")
+		}
+	} else if status, _ := fetch("/", "owner"); status != 404 {
+		t.Fatalf("expected 404 without built Vite bundle, got %d", status)
 	}
 	if status, _ := fetch("/api/herdr/t1/tail", "owner"); status != 503 {
 		t.Fatal("missing broker did not fail closed")

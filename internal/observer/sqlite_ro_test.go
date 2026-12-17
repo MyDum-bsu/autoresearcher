@@ -4,13 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"autoresearcher/internal/novelty"
 	"autoresearcher/internal/observer/testdata/testdb"
+	"autoresearcher/internal/telemetry"
+	"autoresearcher/internal/v6/verifier"
 )
 
 const legacySchema = `CREATE TABLE lemma_events(
@@ -202,6 +209,7 @@ func TestExclusiveDeleteLockAndRecovery(t *testing.T) {
 	w := testdb.Open(t, filepath.Join(dir, "db"))
 	w.Exec(t, "PRAGMA journal_mode=DELETE;"+legacySchema+legacyTwo)
 	r := reader(t, dir, "db")
+	r.budget = 100 * time.Millisecond
 	if s := r.Tick()[0]; s.Stale || len(s.Rows) != 2 {
 		t.Fatal(s)
 	}
@@ -305,6 +313,7 @@ func TestQueryExecutionDeadline(t *testing.T) {
 	(SELECT 0 UNION ALL SELECT n+1 FROM f WHERE n<100000000)
 	SELECT sum(n) id,'track' track,'now' created_at FROM f;`)
 	r := reader(t, dir, "db")
+	r.budget = 100 * time.Millisecond
 	start := time.Now()
 	s := r.Tick()[0]
 	if elapsed := time.Since(start); !s.Stale || elapsed >= 200*time.Millisecond || elapsed < 70*time.Millisecond {
@@ -430,5 +439,243 @@ INSERT INTO candidate_events(payload) SELECT '{"track":"track1","candidate_id":"
 	m, recent := summarize(r.Tick(), nil, time.Now())
 	if value(m.Apollo) != 0.1 || m.Events != 2 || len(recent) != 2 {
 		t.Fatalf("partial metrics or dry runs changed the ledger: Apollo %v, %d events, %d visible", value(m.Apollo), m.Events, len(recent))
+	}
+}
+
+func TestReadOnlyRejectsWritesAndDSNInjection(t *testing.T) {
+	dir := privateDir(t)
+	weirdName := "odd?mode=rwc&cache=shared#frag.db"
+	for _, name := range []string{"ro.db", weirdName} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(dir, name)
+			w := testdb.Open(t, path)
+			w.Exec(t, "PRAGMA journal_mode=WAL;"+legacySchema+legacyTwo)
+			w.Close()
+
+			r := reader(t, dir, name)
+			s := r.Tick()[0]
+			if s.Stale || len(s.Rows) != 2 {
+				t.Fatalf("expected 2 rows from %q, got stale=%v rows=%d", name, s.Stale, len(s.Rows))
+			}
+			conn := r.open[s.Gen]
+			if conn == nil || conn.db == nil {
+				t.Fatal("missing live read-only handle")
+			}
+
+			writes := []string{
+				`INSERT INTO lemma_events(track, notes) VALUES ('pwn', 'forged')`,
+				`CREATE TABLE rogue(id INTEGER PRIMARY KEY)`,
+				`UPDATE lemma_events SET track='pwn'`,
+				`DELETE FROM lemma_events`,
+			}
+			for _, stmt := range writes {
+				if _, err := conn.db.ExecContext(t.Context(), stmt); err == nil {
+					t.Fatalf("read-only connection allowed write %q", stmt)
+				}
+			}
+			// Even if query_only is toggled off on the session, mode=ro MUST still block writes.
+			_, _ = conn.db.ExecContext(t.Context(), `PRAGMA query_only = 0`)
+			for _, stmt := range writes[:2] {
+				if _, err := conn.db.ExecContext(t.Context(), stmt); err == nil {
+					t.Fatalf("mode=ro allowed write after PRAGMA query_only=0: %q", stmt)
+				}
+			}
+			_, _ = conn.db.ExecContext(t.Context(), `PRAGMA query_only = 1`)
+
+			// Confirm DB contents remain unmodified.
+			if after := r.Tick()[0]; after.Stale || len(after.Rows) != 2 {
+				t.Fatalf("database mutated after rejected writes: stale=%v rows=%d", after.Stale, len(after.Rows))
+			}
+		})
+	}
+
+	// Opening a missing path with embedded query params must fail closed without creating any file.
+	missingInjected := filepath.Join(dir, "never?mode=rwc.db")
+	if db, err := openReader(t.Context(), missingInjected); err == nil {
+		_ = db.Close()
+		t.Fatal("openReader succeeded on missing file")
+	}
+	for _, candidate := range []string{"never?mode=rwc.db", "never"} {
+		if _, err := os.Lstat(filepath.Join(dir, candidate)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("openReader created %q", candidate)
+		}
+	}
+
+	// Reject URI, relative, empty, NUL, directory, and symlink paths directly in openReader/readOnlyDSN.
+	for _, bad := range []string{"", " ", "relative.db", ":memory:", "file:/tmp/x.db", "FILE:/tmp/x.db?mode=rwc", filepath.Join(dir, "bad\x00.db")} {
+		if _, err := readOnlyDSN(bad); !errors.Is(err, errUntrusted) {
+			t.Fatalf("readOnlyDSN accepted %q: %v", bad, err)
+		}
+	}
+	if db, err := openReader(t.Context(), dir); !errors.Is(err, errUntrusted) {
+		if db != nil {
+			_ = db.Close()
+		}
+		t.Fatalf("openReader accepted directory: %v", err)
+	}
+	sym := filepath.Join(dir, "sym.db")
+	must(t, os.Symlink(filepath.Join(dir, "ro.db"), sym))
+	if db, err := openReader(t.Context(), sym); !errors.Is(err, errUntrusted) {
+		if db != nil {
+			_ = db.Close()
+		}
+		t.Fatalf("openReader accepted symlink: %v", err)
+	}
+}
+
+func TestCorruptedEmptyAndMissingDBGraceful(t *testing.T) {
+	dir := privateDir(t)
+	save(t, dir, "corrupt.db", "not a valid sqlite database\x00\xff\xfe")
+	save(t, dir, "empty.db", "")
+
+	r := reader(t, dir, "corrupt.db", "empty.db", "absent.db")
+	readings := r.Tick()
+	if len(readings) != 3 {
+		t.Fatalf("expected 3 readings, got %d", len(readings))
+	}
+	for _, rd := range readings {
+		if !rd.Stale || len(rd.Rows) != 0 {
+			t.Fatalf("expected stale empty reading for %q, got stale=%v rows=%d", rd.Name, rd.Stale, len(rd.Rows))
+		}
+	}
+	for _, sidecar := range []string{
+		"corrupt.db-wal", "corrupt.db-shm",
+		"empty.db-wal", "empty.db-shm",
+		"absent.db", "absent.db-wal", "absent.db-shm",
+	} {
+		if _, err := os.Lstat(filepath.Join(dir, sidecar)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("read-only observer created unexpected file %q", sidecar)
+		}
+	}
+}
+
+func TestUnifiedT02TelemetryStoreCompatibility(t *testing.T) {
+	dir := privateDir(t)
+	dbPath := filepath.Join(dir, "telemetry.db")
+	store, err := telemetry.Open(dbPath)
+	must(t, err)
+	defer store.Close()
+
+	ctx := t.Context()
+	_, err = store.LogEvent(ctx, telemetry.Event{
+		RunID:                 "run-t09",
+		Track:                 "track1",
+		ProblemID:             "prob-1",
+		Wave:                  2,
+		Stage:                 "verify",
+		LemmaName:             "thm_verified",
+		Source:                "verifier",
+		ComparatorPass:        true,
+		ReplLatencyMS:         42.5,
+		TacticCascadeHits:     3,
+		TacticCascadeAttempts: 5,
+		TokensIn:              100,
+		TokensOut:             50,
+		CostUSD:               0.12,
+	})
+	must(t, err)
+	_, err = store.LogEvent(ctx, telemetry.Event{
+		RunID:     "run-t09",
+		Track:     "track1",
+		ProblemID: "prob-1",
+		Stage:     "manual",
+		Source:    "manual",
+		Notes:     "operator note",
+	})
+	must(t, err)
+	_, err = store.LogEvent(ctx, telemetry.Event{
+		RunID:          "run-t09",
+		Track:          "track1",
+		ProblemID:      "prob-1",
+		Stage:          "verify",
+		ComparatorPass: true, // empty Source must default to legacy_unattested in T02
+	})
+	must(t, err)
+
+	gate, err := store.RecordGate("track1", "cand-1", novelty.NoveltyVerdict{
+		Verdict:  novelty.Pass,
+		Reason:   "novel gap confirmed",
+		Evidence: []string{"openalex:0"},
+	}, false)
+	must(t, err)
+
+	sha := strings.Repeat("b", 64)
+	must(t, store.RecordVerification(gate, verifier.Receipt{
+		TargetDecl:      "Challenge.thm_verified",
+		ChallengeSHA256: sha,
+		ElapsedMS:       120,
+		Status:          "verified",
+		SandboxEnforced: true,
+		ComparatorPass:  true,
+		LeancheckerPass: true,
+		SorryCount:      0,
+	}, telemetry.Usage{TokensIn: 20, TokensOut: 10, CostUSD: 0.05}))
+
+	r := reader(t, dir, "telemetry.db")
+	dbs := r.Tick()
+	if len(dbs) != 1 || dbs[0].Stale {
+		t.Fatalf("failed to read live T02 telemetry store: %+v", dbs)
+	}
+	if !slices.Contains(dbs[0].Schemas, "lemma_events") || !slices.Contains(dbs[0].Schemas, "candidate_events") {
+		t.Fatalf("expected both unified T02 schemas, got %v", dbs[0].Schemas)
+	}
+
+	sources := map[string]int{}
+	for _, row := range dbs[0].Rows {
+		if row.Table == "lemma_events" && row.Source != nil {
+			sources[*row.Source]++
+		}
+	}
+	for _, want := range []string{"verifier", "manual", "legacy_unattested"} {
+		if sources[want] != 1 {
+			t.Fatalf("missing lemma_events.source=%q in observer rows: %+v", want, sources)
+		}
+	}
+
+	m, _ := summarize(dbs, nil, time.Now().UTC())
+	if m.Events != 5 || m.Verified != 1 || m.Novel != 1 || value(m.Apollo) != 0.6 || value(m.Median) != 42.5 {
+		t.Fatalf("unexpected metrics from unified T02 store: %+v", m)
+	}
+}
+
+func TestZeroCGOInObserverPackages(t *testing.T) {
+	cgoDirective := "#" + "cgo"
+	sqliteHeader := "#" + "include <sqlite" + "3.h>"
+	roots := []string{
+		".",
+		filepath.Join("..", "..", "cmd", "ar-observer"),
+	}
+	fset := token.NewFileSet()
+	var checked int
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") {
+				return nil
+			}
+			checked++
+			f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly|parser.ParseComments)
+			if err != nil {
+				return err
+			}
+			for _, imp := range f.Imports {
+				if imp.Path.Value == `"C"` {
+					t.Errorf("CGO import found in %s", path)
+				}
+			}
+			for _, cg := range f.Comments {
+				text := cg.Text()
+				if strings.Contains(text, cgoDirective) || strings.Contains(text, sqliteHeader) {
+					t.Errorf("CGO/sqlite header directive found in comment of %s", path)
+				}
+			}
+			return nil
+		})
+		must(t, err)
+	}
+	if checked < 10 {
+		t.Fatalf("expected to inspect observer and cmd/ar-observer Go files, only checked %d", checked)
 	}
 }
