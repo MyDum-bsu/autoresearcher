@@ -4,7 +4,7 @@
 
 ## Engineering workflow (D-133)
 
-Load `sdlc-router` in Mode A. `dfc` is the sole controller; `df3-daemon` records assignments and proofs in SQLite WAL `book.db`. Git preserves scientific evidence. Never revive retired dispatchers (D-123), edit the ledger directly, or launch workers outside the controller.
+Follow `~/.agents/RULES.md` and `dfc` / interactive Herdr (`hc-space "Autoresearcher"`) workflows. Git preserves scientific evidence. Never revive retired dispatchers (D-123), edit `book.db` directly, or launch headless workers (`codex exec` / `devin --print` / `pi -p`).
 
 1. **Research.** Inspect the checkout and existing owner decisions before asking about unresolved product choices.
 2. **Specify.** Write the spec, plan and atomic single-repository tickets (D-21, D-103). Define `allowed_paths`, failure cases, tests and completion criteria.
@@ -17,9 +17,9 @@ Only the controller's verified non-`hardened` fast track may shorten this flow: 
 
 ## Routing and authority
 
-- **D-88:** Exclude OpenAI from every stage and role for security, sandbox, network isolation, `bwrap` or `hardened` work, including review, arbitration, retries and fallback. If no eligible seat is available, stop with `QUOTA_EMPTY`.
-- Start interactive leads only via `hc-space "Autoresearcher"` in a fresh context per milestone. Let `dfc` bind worker terminals to that Space with `keep: true`. Do not change proxy, routing or cloud settings.
-- Require explicit owner authorization for each commit, push, PR, history rewrite, destructive deletion, protected-path promotion, spend-cap overrun or external message. Local checks spend nothing and never publish papers or upload private corpora.
+- **Narrow D-88 / D-137:** Exclude OpenAI/Codex ONLY from live offensive red-team, prompt-injection fuzzing, or CVE-exploit harnesses. Ordinary defensive code, `bwrap` Lean sandboxes, isolated builds, and code review ARE fully allowed on OpenAI / `GPT-6.3 Astra`.
+- Launch workers and reviewers strictly via `dfc` or interactive Herdr templates (`hc-space "Autoresearcher" --bg --name <name> --cwd <wt> <pi-astra-persist|codex-astra|codex-astra-ro|devin-ro|neon-worker> "<task>"`). Do not change proxy, routing or cloud settings.
+- Follow `D-23` / `D-116`: verified green code (L1 + cross-family L2 `APPROVE` + 0-PII/0-secret hygiene) commits locally and promotes cleanly via `cloud-hub`; explicit owner confirmation is required for Hard Red Stops (force-push/history rewrite, destructive deletes, spend-cap overrun, publishing external papers/corpora, or external messages).
 
 ## Scientific evidence
 
