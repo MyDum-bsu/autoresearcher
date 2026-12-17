@@ -475,6 +475,44 @@ exec '%s' "$@"
 	})
 }
 
+func TestTotalRecursionWithCompilerUnsafeRec(t *testing.T) {
+	leanRoot, err := FindLeanRoot("")
+	if err != nil {
+		t.Fatalf("FindLeanRoot: %v", err)
+	}
+	// Require Lean to actually emit the helper without referencing it in a kernel declaration.
+	const recursiveDef = `def countdown : Nat → Nat
+  | 0 => 0
+  | n + 1 => countdown n
+#check countdown._unsafe_rec
+`
+	for _, tc := range []struct{ name, challenge, solution string }{
+		{"challenge_noncomputable_section", "noncomputable section\n" + recursiveDef + "end\n", ""},
+		{"solution", "", recursiveDef},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			chal := filepath.Join(tmp, "Challenge.lean")
+			sol := filepath.Join(tmp, "Solution.lean")
+			chalSrc := "namespace Challenge\n" + tc.challenge + "def ok : Prop := 0 = 0\nend Challenge\n"
+			solSrc := "import Challenge\nnamespace Solution\nopen Challenge\n" + tc.solution +
+				"theorem ok : Challenge.ok := Eq.refl (countdown 2)\nend Solution\n"
+			if err := os.WriteFile(chal, []byte(chalSrc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(sol, []byte(solSrc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rec, err := verifyControl(t, context.Background(), Options{
+				ChallengePath: chal, SolutionPath: sol, TargetDecl: "ok", LeanRoot: leanRoot,
+			})
+			if err != nil || rec.Status != "verified" || !rec.ComparatorPass || !rec.LeancheckerPass {
+				t.Fatalf("expected total recursion to verify, got err=%v receipt=%+v", err, rec)
+			}
+		})
+	}
+}
+
 func TestP15AuditTemplateRejectsCompiledPartialIndependently(t *testing.T) {
 	leanRoot, err := FindLeanRoot("")
 	if err != nil {
@@ -711,6 +749,40 @@ macro_rules
 			t.Fatalf("expected UNAPPROVED_AXIOM:local_axiom:fake_proof, got code=%q detail=%q out=%s", code, detail, out)
 		}
 	})
+
+	// Audit compiled declarations directly so the source scanner cannot mask a regression.
+	for _, tc := range []struct{ name, challenge, solution, wantDetail string }{
+		{
+			"partial_def_in_challenge", "partial def loop (n : Nat) : Nat := loop (n + 1)\n", "",
+			"partial_unsafe_rec:Challenge.loop._unsafe_rec",
+		},
+		{
+			// Explicit noncomputable leaves the helper name free for a forged declaration.
+			"forged_unsafe_rec", "", `noncomputable def foo : Nat → Nat
+  | 0 => 0
+  | n + 1 => foo n
+partial def foo._unsafe_rec (n : Nat) : Nat := foo._unsafe_rec (n + 1)
+`, "partial_unsafe_rec:foo._unsafe_rec",
+		},
+		{
+			// The kernel forbids safe declarations from naming a partial helper directly.
+			// This safe parent has a matching helper but reaches Lean.Order.fix in its body.
+			"partial_fixpoint_transitive", "", `def loop (n : Nat) : Option Nat := loop (n + 1)
+partial_fixpoint
+#check loop._unsafe_rec
+`, "transitive_partial:Lean.Order.fix",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chal := "namespace Challenge\n" + tc.challenge + "def ok : Prop := True\nend Challenge\n"
+			sol := "import Challenge\n" + tc.solution + "theorem ok : True := trivial\n"
+			out, err := compileAndAudit(t, chal, sol, "ok", "")
+			code, detail := parseReject(out)
+			if err == nil || code != "FORBIDDEN_CONSTRUCT" || !strings.HasPrefix(detail, tc.wantDetail) {
+				t.Fatalf("expected FORBIDDEN_CONSTRUCT:%s, got err=%v out=%s", tc.wantDetail, err, out)
+			}
+		})
+	}
 
 	// SEC-14: opaque hiding partial_fixpoint / Lean.Order.fix MUST be caught via ci.value? true.
 	t.Run("opaque_hiding_partial_fixpoint_rejected", func(t *testing.T) {
