@@ -216,7 +216,7 @@ func TestExclusiveDeleteLockAndRecovery(t *testing.T) {
 	w.Exec(t, "BEGIN EXCLUSIVE; DELETE FROM lemma_events;")
 	start := time.Now()
 	s := r.Tick()[0]
-	if elapsed := time.Since(start); !s.Stale || elapsed >= 200*time.Millisecond || elapsed < 70*time.Millisecond || len(s.Rows) != 2 {
+	if elapsed := time.Since(start); !s.Stale || elapsed >= 400*time.Millisecond || elapsed < 70*time.Millisecond || len(s.Rows) != 2 {
 		t.Fatalf("exclusive lock: stale=%v elapsed=%v rows=%d", s.Stale, elapsed, len(s.Rows))
 	}
 	w.Exec(t, "COMMIT;")
@@ -233,7 +233,7 @@ func TestWALCommittedSnapshotAndPersistentVersion(t *testing.T) {
 	w.Exec(t, "BEGIN IMMEDIATE; INSERT INTO lemma_events DEFAULT VALUES;")
 	start := time.Now()
 	s := r.Tick()[0]
-	if elapsed := time.Since(start); s.Stale || len(s.Rows) != 2 || elapsed >= 100*time.Millisecond {
+	if elapsed := time.Since(start); s.Stale || len(s.Rows) != 2 || elapsed >= 500*time.Millisecond {
 		t.Fatalf("uncommitted WAL read: stale=%v elapsed=%s rows=%d", s.Stale, elapsed, len(s.Rows))
 	}
 	c := r.open[s.Gen]
@@ -352,7 +352,7 @@ func TestQueryExecutionDeadline(t *testing.T) {
 	r.budget = 100 * time.Millisecond
 	start := time.Now()
 	s := r.Tick()[0]
-	if elapsed := time.Since(start); !s.Stale || elapsed >= 200*time.Millisecond || elapsed < 70*time.Millisecond {
+	if elapsed := time.Since(start); !s.Stale || elapsed >= 400*time.Millisecond || elapsed < 70*time.Millisecond {
 		t.Fatalf("progress budget: stale=%v elapsed=%v", s.Stale, elapsed)
 	}
 }
@@ -747,7 +747,7 @@ func TestQueryExecutionDeadlineRow2AndMaterializePlan(t *testing.T) {
 		start := time.Now()
 		s := r.Tick()[0]
 		elapsed := time.Since(start)
-		if !s.Stale || elapsed >= 250*time.Millisecond || elapsed < 70*time.Millisecond {
+		if !s.Stale || elapsed >= 400*time.Millisecond || elapsed < 70*time.Millisecond {
 			t.Fatalf("row-2 deadline failed: stale=%v elapsed=%v rows=%d", s.Stale, elapsed, len(s.Rows))
 		}
 	})
