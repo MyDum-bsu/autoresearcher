@@ -292,9 +292,9 @@ def build_explorer_html(
             "unproved holes, or nonstandard axioms."
         ),
         "intuition": (
-            "Every intermediate lemma reduces the target claim into a verifiable algebraic "
-            "or structural invariant. For instance, decomposing a convex quadratic gap isolates "
-            "an explicitly nonnegative variance defect t(1-t)(a-b)^2 that vanishes at endpoints."
+            "Every intermediate lemma decomposes the target statement into machine-checked "
+            "structural or algebraic invariants that Lean 4's kernel validates step by step "
+            "without unproved assumptions."
         ),
         "architecture": (
             f"The proof DAG contains {dag.get('node_count', 0)} Lean declarations linked by "

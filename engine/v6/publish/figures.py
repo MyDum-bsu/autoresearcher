@@ -206,7 +206,7 @@ def render_fig_evolution(
             ax.set_yticks([])
             for sp_name in ("top", "right", "bottom", "left"):
                 ax.spines[sp_name].set_color(RULE)
-    if telemetry:
+    if telemetry and int(telemetry.get("total_events", 0)) > 0:
         hr = float(telemetry.get("tactic_cascade_hit_rate", 0.0)) * 100.0
         comp = float(telemetry.get("avg_compression_ratio", 1.0))
         fig.suptitle(

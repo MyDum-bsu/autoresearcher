@@ -291,10 +291,21 @@ func buildPublishPythonArgs(in publishArgsInput) []string {
 }
 
 func resolvePublishTarget(explicitTarget, receiptPath string) (string, error) {
-	if t := strings.TrimSpace(explicitTarget); t != "" {
-		return t, nil
+	explicit := strings.TrimSpace(explicitTarget)
+	if strings.TrimSpace(receiptPath) == "" {
+		if explicit == "" {
+			return "", errors.New("publish requires --target or --receipt")
+		}
+		return explicit, nil
 	}
-	return readReceiptTargetDecl(receiptPath)
+	receiptTarget, err := readReceiptTargetDecl(receiptPath)
+	if err != nil {
+		return "", err
+	}
+	if explicit != "" && explicit != receiptTarget {
+		return "", fmt.Errorf("--target %q disagrees with supplied receipt target_decl %q", explicit, receiptTarget)
+	}
+	return receiptTarget, nil
 }
 
 func readReceiptTargetDecl(receiptPath string) (string, error) {

@@ -169,7 +169,7 @@ compiler-trust escapes (\texttt{{native\_decide}}, \texttt{{unsafe}}, \texttt{{@
 \texttt{{implemented\_by}}), Autoresearcher~v6 separates the immutable problem statement
 (\texttt{{Challenge.lean}}) from the candidate proof tree (\texttt{{Solution/}}).
 Table~\ref{{tab:audit}} summarizes the cryptographic and kernel audit receipt emitted by
-\texttt{{ar-v6 verify}}.
+\texttt{{autoresearcher verify}}.
 
 \begin{{table}}[h!]
 \centering

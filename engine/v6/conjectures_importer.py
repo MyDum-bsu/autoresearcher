@@ -305,17 +305,17 @@ def load_dnd_registry(path: pathlib.Path = DEFAULT_DND_PATH) -> dict[str, Any]:
 
 def _strip_allowed_spans(text: str, exceptions: list[str]) -> str:
     """Remove ONLY exact matched allowed exception spans so compound queries never fail open."""
-    residual = normalize_dnd_text(text)
+    residual = normalize_dnd_text(text).lower()
     if not exceptions or not residual:
         return residual
     sorted_exc = sorted(
-        (n for e in exceptions if (n := normalize_dnd_text(e))),
+        (n for e in exceptions if (n := normalize_dnd_text(e).lower())),
         key=lambda s: (-len(s), s),
     )
     for exc in sorted_exc:
         pat = re.compile(
             rf"(?<![a-z0-9]){re.escape(exc)}(?![a-z0-9])",
-            flags=re.IGNORECASE | re.ASCII,
+            flags=re.ASCII,
         )
         while True:
             nxt = normalize_dnd_text(pat.sub(" ", residual))
@@ -333,10 +333,9 @@ def match_dnd(query: str, registry: dict[str, Any]) -> dict[str, Any] | None:
     if not normalized:
         return None
     for entry in registry.get("entries", []):
-        residual = _strip_allowed_spans(normalized, list(entry.get("open_exceptions", [])))
-        if not residual:
+        res_lower = _strip_allowed_spans(normalized, list(entry.get("open_exceptions", [])))
+        if not res_lower:
             continue
-        res_lower = residual.lower()
         for alias in entry.get("aliases", []):
             al = normalize_dnd_text(alias).lower()
             if not al:
@@ -348,7 +347,7 @@ def match_dnd(query: str, registry: dict[str, Any]) -> dict[str, Any] | None:
             ):
                 return entry
         for pat in entry.get("patterns", []):
-            if re.search(pat, residual, flags=re.IGNORECASE | re.ASCII):
+            if re.search(pat, res_lower, flags=re.IGNORECASE | re.ASCII):
                 return entry
     return None
 

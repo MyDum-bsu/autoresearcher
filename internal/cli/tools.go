@@ -304,8 +304,9 @@ func cmdExplore(args []string, stdout, stderr io.Writer) (int, error) {
 		return 1, errors.New("explore requires --dir and --out")
 	}
 	path, err := explorer.Generate(*dir, *dest, *showcase)
-	if err == nil {
-		fmt.Fprintln(stdout, path)
+	if err != nil {
+		return 1, err
 	}
-	return 0, err
+	fmt.Fprintln(stdout, path)
+	return 0, nil
 }

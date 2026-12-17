@@ -1420,8 +1420,37 @@ def test_t07_erdos36_record_bound_and_runner_wave_and_honest_figures(
         evolution=None,
     )
     assert "December 14, 2026" not in tex
+    assert "ar-v6 verify" not in tex
     assert "n/a (no telemetry recorded)" in tex
     assert f"\\date{{{datetime.now(timezone.utc).strftime('%Y-%m-%d')}" in tex
+
+    # P2-2 & P2-3: compressor rejects archive_replay receipts; explorer drops residual t(1-t)(a-b)^2;
+    # empty-events telemetry dict renders fig_evolution without efficiency suptitle.
+    from engine.v6.compressor import _receipt_is_strictly_verified
+
+    ok_rec = {
+        "status": "verified",
+        "comparator_pass": True,
+        "leanchecker_pass": True,
+        "sandbox_enforced": True,
+        "sorry_count": 0,
+        "target_decl": "v6_pos_target",
+    }
+    assert _receipt_is_strictly_verified(ok_rec, "v6_pos_target") is True
+    assert _receipt_is_strictly_verified({**ok_rec, "outcome": "archive_replay"}, "v6_pos_target") is False
+
+    exp_html = build_explorer_html(
+        title="Honest Explorer Test",
+        receipt=_make_valid_pos_receipt(chal, sol),
+        dag=dag,
+        telemetry=None,
+        evolution=None,
+    )
+    assert "t(1-t)(a-b)^2" not in exp_html
+
+    empty_evo = tmp_path / "fig_evo_empty_tel.pdf"
+    render_fig_evolution(None, {"total_events": 0, "tactic_cascade_hit_rate": 0.0, "avg_compression_ratio": 1.0}, empty_evo)
+    assert empty_evo.is_file() and empty_evo.read_bytes().startswith(b"%PDF-")
 
 
 def test_t05_sandbox_minimal_root_canary_isolation_and_fail_closed(

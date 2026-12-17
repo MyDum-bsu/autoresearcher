@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -472,14 +473,11 @@ exit 0
 		err := cmd.Run()
 		code := 0
 		if err != nil {
-			var ee *exec.ExitError
-			if ok := err != nil; ok {
-				if exitErr, isExit := err.(*exec.ExitError); isExit {
-					code = exitErr.ExitCode()
-				} else {
-					_ = ee
-					t.Fatalf("exec %s failed unexpectedly: %v", bin, err)
-				}
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				code = exitErr.ExitCode()
+			} else {
+				t.Fatalf("exec %s failed unexpectedly: %v", bin, err)
 			}
 		}
 		return code, outBuf.String(), errBuf.String()
@@ -573,23 +571,33 @@ exit 0
 			})
 		}
 
-		// Publish receipt-only with archive_replay outcome must fail closed before spawning Python.
-		t.Run(b.name+"/publish/neg/archive_receipt_outcome", func(t *testing.T) {
-			args := append([]string{
-				"publish",
-				"--challenge", chal,
-				"--solution", sol,
-				"--receipt", archiveReceipt,
-				"--out", filepath.Join(fixDir, "out_arch_rec"),
-			}, validAuthArgs...)
-			code, _, stderr := runBin(b.path, args)
-			if code != 2 {
-				t.Fatalf("expected exit 2 for archive_replay receipt, got %d (stderr=%q)", code, stderr)
-			}
-			if _, serr := os.Stat(markerFile); !os.IsNotExist(serr) {
-				t.Fatal("Python was spawned despite archive_replay receipt outcome")
-			}
-		})
+		// Publish with archive_replay receipt MUST fail closed BEFORE spawning Python
+		// both when --target is omitted AND when --target is explicitly supplied (P2-1).
+		for _, tc := range []struct {
+			name  string
+			extra []string
+		}{
+			{"archive_receipt_outcome", []string{"--receipt", archiveReceipt}},
+			{"archive_receipt_with_explicit_target", []string{"--target", "ok_t", "--receipt", archiveReceipt}},
+			{"target_disagrees_with_receipt", []string{"--target", "other_t", "--receipt", validReceipt}},
+		} {
+			t.Run(b.name+"/publish/neg/"+tc.name, func(t *testing.T) {
+				args := append([]string{
+					"publish",
+					"--challenge", chal,
+					"--solution", sol,
+					"--out", filepath.Join(fixDir, "out_"+tc.name),
+				}, tc.extra...)
+				args = append(args, validAuthArgs...)
+				code, _, stderr := runBin(b.path, args)
+				if code != 2 {
+					t.Fatalf("expected exit 2 for %s, got %d (stderr=%q)", tc.name, code, stderr)
+				}
+				if _, serr := os.Stat(markerFile); !os.IsNotExist(serr) {
+					t.Fatalf("Python was spawned despite %s", tc.name)
+				}
+			})
+		}
 
 		// Publish receipt-only (omitting --target) with valid clearance succeeds.
 		t.Run(b.name+"/publish/pos/receipt_only_valid_clearance", func(t *testing.T) {

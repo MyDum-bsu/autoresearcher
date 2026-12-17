@@ -216,6 +216,7 @@ def _receipt_is_strictly_verified(receipt: dict[str, Any], target: str) -> bool:
         return False
     return (
         receipt.get("status") == "verified"
+        and receipt.get("outcome") != "archive_replay"
         and receipt.get("comparator_pass") is True
         and receipt.get("leanchecker_pass") is True
         and receipt.get("sandbox_enforced") is True

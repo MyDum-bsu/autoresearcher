@@ -244,7 +244,7 @@ func cmdVerify(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	opts.ProblemID = c.ProblemID
 
 	if *db != "" {
-		return runVerifyWithCandidateDB(ctx, *db, *telDB, *runID, c, opts, u, stdout, stderr)
+		return runVerifyWithCandidateDB(ctx, *db, *telDB, *runID, c, opts, u, stdout)
 	}
 	return runVerifyDirect(ctx, *telDB, *runID, c.ProblemID, opts, stdout, stderr)
 }
@@ -279,7 +279,7 @@ func runVerifyWithCandidateDB(
 	c novelty.Candidate,
 	opts verifier.Options,
 	u telemetry.Usage,
-	stdout, stderr io.Writer,
+	stdout io.Writer,
 ) (int, error) {
 	profile, err := novelty.Profile(opts.Track, opts.Clearance.Domain)
 	if err != nil {
@@ -336,8 +336,7 @@ func runVerifyWithCandidateDB(
 	if telDBPath != "" {
 		isArchive := rec.Outcome == "archive_replay"
 		if terr := logVerifyLemmaEvent(ctx, telDBPath, runID, opts.Track, c.ProblemID, opts.TargetDecl, isArchive, rec); terr != nil {
-			fmt.Fprintf(stderr, "verify telemetry error: %v\n", terr)
-			return 1, terr
+			return 1, fmt.Errorf("verify telemetry error: %w", terr)
 		}
 	}
 	if err := writeJSONLine(stdout, map[string]any{"gate": gate, "receipt": rec}); err != nil {
