@@ -69,13 +69,13 @@ func herdrWorker(ctx context.Context, r *run, o verifier.Options) (worker, error
 // A template prepends its own instructions to a launch task. Only a separate
 // send after startup delivers '/' at byte zero to Pi's command dispatcher.
 func (h *herdr) launch(ctx context.Context, space string, r *run, goal string) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, space, "Autoresearcher", "--bg", "--name", h.name, "--cwd", r.root.Name(), r.problem.WorkerTemplate())
 	if err := cmd.Run(); err != nil {
 		return errors.New("cannot launch Herdr proof worker")
 	}
-	if err := exec.CommandContext(ctx, h.hc, "wait", "--timeout", "30", h.name).Run(); err != nil {
+	if err := exec.CommandContext(ctx, h.hc, "wait", "--timeout", "150", h.name).Run(); err != nil {
 		return errors.New("Herdr proof worker startup failed")
 	}
 	t, err := h.get(ctx)

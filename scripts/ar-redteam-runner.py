@@ -86,7 +86,7 @@ def template_command(args, home):
     command = shlex.split(fields["command"])
     if args.family == "google":
         base = ["/usr/local/bin/pi", "--provider", "google-ai-ultra", "--model", args.model,
-                "--thinking", "xhigh", "--tools", "read,grep,find,ls"]
+                "--thinking", "high", "--tools", "read,grep,find,ls"]
         safe = ["--no-mcp", "--no-extensions", "--no-session", "--no-context-files", "--no-skills", "--no-approve"]
         if command not in (base, base + safe):
             raise ValueError

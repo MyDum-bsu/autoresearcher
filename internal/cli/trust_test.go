@@ -95,7 +95,7 @@ func TestTrustInitPolicyPreservationAndRotation(t *testing.T) {
 	pi := filepath.Join(templates, "pi-neon-ro.md")
 	trustMode(t, pi, 0600)
 	text := trustRead(t, pi)
-	if !strings.Contains(text, "command: /usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking xhigh --tools read,grep,find,ls") ||
+	if !strings.Contains(text, "command: /usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking high --tools read,grep,find,ls") ||
 		strings.Contains(text, "bash") || strings.Contains(text, "write") || strings.Contains(text, "edit") {
 		t.Fatal("unsafe or missing pi-neon-ro template")
 	}

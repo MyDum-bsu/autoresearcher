@@ -22,7 +22,9 @@ set -eu
 printf '%s\n' "$1" >> "$HC_TEST/commands"
 IFS= read -r name < "$HC_TEST/name" || :
 case "$1" in
-wait) test "$2 $3 $4" = "--timeout 30 $name" ;;
+wait)
+    test "$2 $3 $4" = "--timeout 150 $name"
+    printf '%s' "$3" > "$HC_TEST/wait-timeout" ;;
 send)
     test "$#" = 3 && test "$2" = "$name" || exit 2
     printf '%s' "$3" > "$HC_TEST/goal"
@@ -34,7 +36,7 @@ get)
     if test -f "$HC_TEST/goal"; then
         printf '%s\n' "$HC_REPLY"
     else
-        printf '%s\n' '{"state":"live","turn":7,"status":{"state":"idle"}}'
+        printf '%s\n' "$HC_STARTUP"
     fi ;;
 keep) test "$2" = '--off'; exit "$HC_STOP" ;;
 kill) exit "$HC_STOP" ;;
@@ -50,6 +52,7 @@ func fakeHerdr(t *testing.T, cwd string, fallback bool) string {
 	t.Setenv("HC_TEST", bin)
 	t.Setenv("HC_STOP", "0")
 	t.Setenv("HC_MAIN", filepath.Join(cwd, mainPath))
+	t.Setenv("HC_STARTUP", `{"state":"live","turn":7,"status":{"state":"idle"}}`)
 	t.Setenv("HC_REPLY", `{"state":"live","turn":7,"status":{"state":"working"}}`)
 	dir := filepath.Join(home, ".pi/agent/sessions", "--"+strings.ReplaceAll(cwd[1:], "/", "-")+"--")
 	t.Setenv("HC_SESSION", dir)
@@ -123,6 +126,23 @@ func TestGoalControls(t *testing.T) {
 		if _, err := goalCommand(c.run, o); err == nil {
 			t.Fatalf("accepted ASCII control %d", control)
 		}
+	}
+}
+
+func TestHerdrLaunchAfterTurnZeroDone(t *testing.T) {
+	r := sample(t)
+	bin := fakeHerdr(t, r.Dir, false)
+	t.Setenv("HC_STARTUP", `{"state":"live","turn":0,"status":{"state":"done"}}`)
+	h := herdr{hc: filepath.Join(bin, "hc"), name: "proof", baseline: -1}
+	const goal = "/goal prove"
+	must(t, h.launch(t.Context(), filepath.Join(bin, "hc-space"), testController(t, r).run, goal))
+	seconds, err := strconv.Atoi(string(load(t, filepath.Join(bin, "wait-timeout"))))
+	must(t, err)
+	if seconds < 120 {
+		t.Fatalf("hc wait timeout = %ds, want at least 120s for the template intro", seconds)
+	}
+	if h.baseline != 0 || string(load(t, filepath.Join(bin, "goal"))) != goal {
+		t.Fatal("expected standalone goal delivery after turn 0 settled")
 	}
 }
 

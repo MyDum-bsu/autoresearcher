@@ -29,7 +29,7 @@ INPUT = json.dumps({"public_search_terms": ["selection"], "evidence": [], "state
 ANSWER = {"verdict": "NO_PRIOR_ART_FOUND", "summary": "checked", "killed_by_urls": []}
 TEMPLATES = {
     "google": ("pi-neon-ro", "gemini-4-neon",
-               "/usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking xhigh --tools read,grep,find,ls"),
+               "/usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking high --tools read,grep,find,ls"),
     "openai": ("codex-astra-ro", "gpt-6.3-astra",
                "{home}/.local/bin/codex -m gpt-6.3-astra -c model_reasoning_effort=high -s read-only -a never"),
     "anthropic": ("devin-opus-ro", "claude-opus-5-5-high",

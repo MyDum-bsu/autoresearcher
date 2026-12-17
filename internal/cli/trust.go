@@ -28,7 +28,7 @@ const (
 const neonReadOnly = `---
 name: pi-neon-ro
 description: Interactive read-only Gemini 4 Neon reviewer
-command: /usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking xhigh --tools read,grep,find,ls --no-mcp --no-extensions --no-session --no-context-files --no-skills --no-approve
+command: /usr/local/bin/pi --provider google-ai-ultra --model gemini-4-neon --thinking high --tools read,grep,find,ls --no-mcp --no-extensions --no-session --no-context-files --no-skills --no-approve
 ---
 You are an independent read-only reviewer. Inspect only the assigned evidence. Do not delegate.
 `
