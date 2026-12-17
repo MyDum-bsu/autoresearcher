@@ -45,6 +45,15 @@ type Event struct {
 	Status        string   `json:"status"`
 	ArchiveID     string   `json:"archive_id,omitempty"`
 	created       time.Time
+	hasSource     bool
+}
+
+func (e Event) sourceTracked() bool {
+	return e.hasSource || e.Source != nil
+}
+
+func (e Event) verifiedBySource() bool {
+	return !e.sourceTracked() || value(e.Source) == "verifier"
 }
 
 func value[T any](p *T) (v T) {
@@ -88,7 +97,13 @@ func (e *Event) prepare() {
 	case compileError:
 		e.Status = "compile_error"
 	case e.Table == "lemma_events" && value(e.Comparator):
-		e.Status = "legacy_comparator"
+		if e.verifiedBySource() {
+			e.Status = "legacy_comparator"
+		} else if src := strings.TrimSpace(value(e.Source)); src != "" {
+			e.Status = src
+		} else {
+			e.Status = "observed"
+		}
 	case e.Table == "lemma_events":
 		e.Status = "observed"
 	case value(e.Outcome) == "verified":
@@ -130,8 +145,10 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 	targets := map[targetKey]bool{}
 	active := map[[3]string]bool{}
 	// An unqualified old name is only usable when its verified receipt is
-	// unambiguous. Keep the event itself classified as a legacy comparator.
+	// unambiguous (and matches the event track when archive track metadata exists).
+	// Keep the event itself classified as a legacy comparator.
 	links := map[string]Archive{}
+	trackLinks := map[[2]string]Archive{}
 	for _, a := range archives {
 		if a.Source != "ar" || a.Status != "verified" {
 			continue
@@ -145,7 +162,27 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 			} else {
 				links[name] = a
 			}
+			if a.Track != "" {
+				tk := [2]string{a.Track, name}
+				if prev, ok := trackLinks[tk]; ok && prev.SHA != a.SHA {
+					trackLinks[tk] = Archive{}
+				} else {
+					trackLinks[tk] = a
+				}
+			}
 		}
+	}
+	matchArchive := func(track, name string) Archive {
+		if track != "" {
+			if a, ok := trackLinks[[2]string{track, name}]; ok {
+				return a
+			}
+		}
+		a := links[name]
+		if a.ID != "" && a.Track != "" && a.Track != track {
+			return Archive{}
+		}
+		return a
 	}
 	for _, r := range readings {
 		visible := 0
@@ -170,18 +207,21 @@ func summarize(readings []Reading, archives []Archive, now time.Time) (Metrics, 
 				m.Errors++
 			case "legacy_comparator":
 				m.Legacy++
+				if !e.verifiedBySource() {
+					break
+				}
 				name := value(e.LemmaName)
 				if name == "" {
 					name = value(e.ProblemID)
 				}
-				if a := links[name]; a.ID != "" && strings.TrimSpace(e.Track) != "" && (e.SorryAfter == nil || *e.SorryAfter == 0) {
+				if a := matchArchive(e.Track, name); a.ID != "" && strings.TrimSpace(e.Track) != "" && (e.SorryAfter == nil || *e.SorryAfter == 0) {
 					e.ArchiveID = a.ID
 					targets[targetKey{e.Track, a.SHA, a.Title}] = true
 				}
 			case "verified":
 				k := targetKey{e.Track, value(e.ChallengeSHA), value(e.Target)}
 				targets[k] = true
-				if a := links[k.target]; a.SHA == k.sha {
+				if a := matchArchive(e.Track, k.target); a.ID != "" && a.SHA == k.sha {
 					e.ArchiveID = a.ID
 				}
 			}

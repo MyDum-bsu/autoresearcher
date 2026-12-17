@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -19,15 +22,21 @@ import (
 const (
 	defaultReadBudget = 500 * time.Millisecond
 	maxRowBytes       = 1 << 20
+	maxAdapterRows    = 100000
+	sqliteHeaderMagic = "SQLite format 3\x00"
 )
 
 type Reading struct {
-	Name    string   `json:"name"`
-	Gen     string   `json:"db_gen"`
-	Stale   bool     `json:"stale"`
-	Schemas []string `json:"schemas"`
-	Rows    []Event  `json:"-"`
-	version int64
+	Name           string   `json:"name"`
+	Gen            string   `json:"db_gen"`
+	Stale          bool     `json:"stale"`
+	Schemas        []string `json:"schemas"`
+	Rows           []Event  `json:"-"`
+	version        int64
+	closedWAL      bool
+	stamp          fileStamp
+	header         [100]byte
+	lemmaHasSource bool
 }
 
 type connection struct {
@@ -98,27 +107,35 @@ func (r *Readers) Close() {
 }
 
 func readOnlyDSN(absPath string) (string, error) {
+	return buildReadOnlyDSN(absPath, false)
+}
+
+func buildReadOnlyDSN(absPath string, immutable bool) (string, error) {
 	trimmed := strings.TrimSpace(absPath)
 	if trimmed == "" || trimmed != absPath || strings.ContainsRune(absPath, 0) ||
 		strings.HasPrefix(absPath, ":") || strings.HasPrefix(strings.ToLower(absPath), "file:") ||
 		!filepath.IsAbs(absPath) {
 		return "", errUntrusted
 	}
+	rawQuery := "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)"
+	if immutable {
+		rawQuery = "mode=ro&immutable=1&_pragma=query_only(1)&_pragma=busy_timeout(2000)"
+	}
 	// Encode the path separately so characters like '?' or '#' cannot inject DSN parameters.
 	u := url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(absPath),
-		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)",
+		RawQuery: rawQuery,
 	}
 	return u.String(), nil
 }
 
 func openReader(ctx context.Context, absPath string) (*sql.DB, error) {
-	return openReaderWithBudget(ctx, absPath, defaultReadBudget)
+	return openReaderWithOptions(ctx, absPath, defaultReadBudget, false)
 }
 
-func openReaderWithBudget(ctx context.Context, absPath string, budget time.Duration) (*sql.DB, error) {
-	dsn, err := readOnlyDSN(absPath)
+func openReaderWithOptions(ctx context.Context, absPath string, budget time.Duration, immutable bool) (*sql.DB, error) {
+	dsn, err := buildReadOnlyDSN(absPath, immutable)
 	if err != nil {
 		return nil, err
 	}
@@ -169,72 +186,181 @@ func openReaderWithBudget(ctx context.Context, absPath string, budget time.Durat
 	return db, nil
 }
 
+// inspectSQLiteHeader reads the 100-byte SQLite database header through the pinned root.
+func inspectSQLiteHeader(root *os.Root, name string) (isWAL bool, header [100]byte, ok bool, err error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, header, false, errMissing
+		}
+		return false, header, false, errUntrusted
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return false, header, false, errUntrusted
+	}
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, header, false, nil
+		}
+		return false, header, false, errRead
+	}
+	if string(header[:16]) != sqliteHeaderMagic {
+		return false, header, false, nil
+	}
+	return header[18] == 2 && header[19] == 2, header, true, nil
+}
+
+// readClosedWAL reads a cleanly checkpointed, closed WAL database via an ephemeral
+// immutable=1 connection bracketed by pre/post Lstat + header + absent-sidecar checks,
+// so reading never materializes -wal/-shm sidecars in a writable directory.
+func (r *Readers) readClosedWAL(name string, preIDs fileSet, preHdr [100]byte) (reading Reading, racedLive bool, err error) {
+	if old, ok := r.last[name]; ok && !old.Stale && old.closedWAL &&
+		old.Gen == preIDs.gen && old.stamp == preIDs.stamp && old.header == preHdr {
+		return old, false, nil
+	}
+	db, err := openReaderWithOptions(context.Background(), filepath.Join(r.root.dir, name), r.readBudget(), true)
+	if err != nil {
+		return Reading{}, false, err
+	}
+	ephemeral := &connection{db: db, ids: preIDs, name: name}
+	reading, readErr := ephemeral.read(r.readBudget())
+	ephemeral.close()
+
+	postIDs, postErr := r.root.check(name, false)
+	if postErr != nil {
+		return Reading{}, false, postErr
+	}
+	postWAL, postHdr, postOK, postHdrErr := inspectSQLiteHeader(r.root.root, name)
+	if postHdrErr != nil {
+		return Reading{}, false, postHdrErr
+	}
+	if postIDs.wal != "" || postIDs.shm != "" || postIDs.journal ||
+		postIDs.gen != preIDs.gen || postIDs.stamp != preIDs.stamp ||
+		!postOK || !postWAL || postHdr != preHdr {
+		// A writer raced in mid-read; discard the immutable snapshot and let
+		// the caller retry once via normal mode=ro if live WAL/SHM now exist.
+		return Reading{}, postIDs.wal != "" && postIDs.shm != "", errRead
+	}
+	if readErr != nil {
+		return Reading{}, false, readErr
+	}
+	reading.closedWAL = true
+	reading.stamp = preIDs.stamp
+	reading.header = preHdr
+	return reading, false, nil
+}
+
+func (r *Readers) readPersistent(name string, ids fileSet, live map[string]*connection) (Reading, error) {
+	c := r.open[ids.gen]
+	if c == nil || !c.ids.sameHandles(ids) || c.name != name || c.db == nil {
+		if c != nil {
+			c.close()
+		}
+		var err error
+		ids, err = r.root.check(name, true)
+		if err != nil {
+			return Reading{}, err
+		}
+		db, err := openReaderWithOptions(context.Background(), filepath.Join(r.root.dir, name), r.readBudget(), false)
+		if err != nil {
+			return Reading{}, err
+		}
+		c = &connection{db: db, ids: ids, name: name}
+	}
+	previous := c.last.version
+	reading, err := c.read(r.readBudget())
+	// SQLite can initialize WAL coordination files on a journal mode change.
+	// Refresh without closing file descriptors, which would release POSIX locks.
+	if err == nil && ids.wal == "" && reading.version != previous {
+		current, checkErr := r.root.check(name, false)
+		if checkErr == nil && current.gen != ids.gen {
+			checkErr = errUntrusted
+		}
+		if checkErr != nil {
+			c.close()
+			return Reading{}, checkErr
+		}
+		c.ids = current
+	}
+	if c.db != nil {
+		live[ids.gen] = c
+	}
+	return reading, err
+}
+
+func (r *Readers) tickOne(name string, seenGen map[string]bool, live map[string]*connection) (Reading, bool) {
+	ids, err := r.root.check(name, false)
+	if ids.gen != "" {
+		if seenGen[ids.gen] {
+			return Reading{}, false
+		}
+		seenGen[ids.gen] = true
+	}
+	var reading Reading
+	if err == nil {
+		useClosedWAL := false
+		var preIDs fileSet
+		var preHdr [100]byte
+		if ids.wal == "" && ids.shm == "" && !ids.journal {
+			preIDs, err = r.root.check(name, true)
+			if err == nil && preIDs.wal == "" && preIDs.shm == "" && !preIDs.journal {
+				var walHdr, hdrOK bool
+				walHdr, preHdr, hdrOK, err = inspectSQLiteHeader(r.root.root, name)
+				if err == nil && hdrOK && walHdr {
+					useClosedWAL = true
+				}
+			}
+		}
+		if err == nil && useClosedWAL {
+			// Release any old persistent handle (e.g. after DELETE -> closed WAL transition).
+			if old := r.open[preIDs.gen]; old != nil {
+				old.close()
+				delete(r.open, preIDs.gen)
+			}
+			var racedLive bool
+			reading, racedLive, err = r.readClosedWAL(name, preIDs, preHdr)
+			if err != nil && racedLive {
+				if retryIDs, retryErr := r.root.check(name, false); retryErr == nil {
+					ids = retryIDs
+					reading, err = r.readPersistent(name, ids, live)
+				}
+			}
+		} else if err == nil {
+			reading, err = r.readPersistent(name, ids, live)
+		}
+	}
+	if err != nil {
+		// Never attribute old rows to a replacement inode.
+		if errors.Is(err, errUntrusted) {
+			delete(r.last, name)
+		}
+		if old := r.last[name]; old.Gen == ids.gen || ids.gen == "" {
+			reading = old
+		} else {
+			reading = Reading{}
+		}
+		reading.Stale = true
+	}
+	reading.Name = name
+	reading.Gen = ids.gen
+	if reading.Schemas == nil {
+		reading.Schemas = []string{}
+	}
+	if !reading.Stale {
+		r.last[name] = reading
+	}
+	return reading, true
+}
+
 func (r *Readers) Tick() []Reading {
 	list := make([]Reading, 0, len(r.names))
+	seenGen := make(map[string]bool)
 	live := make(map[string]*connection)
 	for _, name := range r.names {
-		ids, err := r.root.check(name, false)
-		if _, duplicate := live[ids.gen]; duplicate && ids.gen != "" {
-			continue
-		}
-		c := r.open[ids.gen]
-		if err == nil && (c == nil || c.ids != ids || c.name != name || c.db == nil) {
-			if c != nil {
-				c.close()
-			}
-			ids, err = r.root.check(name, true)
-			if err == nil {
-				db, openErr := openReaderWithBudget(context.Background(), filepath.Join(r.root.dir, name), r.readBudget())
-				if openErr != nil {
-					err = openErr
-				} else {
-					c = &connection{db: db, ids: ids, name: name}
-				}
-			}
-		}
-		var reading Reading
-		if err == nil {
-			previous := c.last.version
-			reading, err = c.read(r.readBudget())
-			// SQLite can initialize WAL coordination files on the first read
-			// or after a journal mode change. Refresh without closing file
-			// descriptors, which would release process-scoped POSIX locks.
-			if err == nil && ids.wal == "" && reading.version != previous {
-				var current fileSet
-				current, err = r.root.check(name, false)
-				if err == nil && current.gen != ids.gen {
-					err = errUntrusted
-				}
-				if err != nil {
-					c.close()
-				} else {
-					c.ids = current
-				}
-			}
-			if c.db != nil {
-				live[ids.gen] = c
-			}
-		}
-		if err != nil {
-			// Never attribute old rows to a replacement inode.
-			if errors.Is(err, errUntrusted) {
-				delete(r.last, name)
-			}
-			if old := r.last[name]; old.Gen == ids.gen || ids.gen == "" {
-				reading = old
-			} else {
-				reading = Reading{}
-			}
-			reading.Stale = true
-		}
-		reading.Name = name
-		reading.Gen = ids.gen
-		if reading.Schemas == nil {
-			reading.Schemas = []string{}
-		}
-		list = append(list, reading)
-		if !reading.Stale {
-			r.last[name] = reading
+		if reading, keep := r.tickOne(name, seenGen, live); keep {
+			list = append(list, reading)
 		}
 	}
 	for gen, c := range r.open {
@@ -288,18 +414,35 @@ func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]boo
 	return cols, nil
 }
 
+func boundedExpr(col string) string {
+	return fmt.Sprintf("CASE WHEN length(CAST(%s AS BLOB)) > %d THEN '' ELSE %s END", col, maxRowBytes, col)
+}
+
+func oversizedExpr(col string) string {
+	return fmt.Sprintf("COALESCE(length(CAST(%s AS BLOB)) > %d, 0)", col, maxRowBytes)
+}
+
 func buildAdapterQuery(table, fields string, cols map[string]bool) (string, error) {
 	if !cols["id"] || !cols["track"] || !cols["created_at"] {
 		return "", errRead
 	}
 	var pairs []string
+	var overChecks []string
 	for _, field := range strings.Fields(fields) {
 		if !cols[field] {
 			continue
 		}
-		expr := field
-		if field == "comparator_pass" {
+		var expr string
+		switch {
+		case field == "comparator_pass":
 			expr = "json(CASE comparator_pass WHEN 1 THEN 'true' WHEN 0 THEN 'false' END)"
+		case table == "lemma_events" && field == "source":
+			// Preserve SQLite storage classes: never coerce a BLOB into a trusted verifier label.
+			expr = fmt.Sprintf("CASE WHEN length(CAST(source AS BLOB)) > %d THEN '' WHEN typeof(source) = 'text' THEN source ELSE '' END", maxRowBytes)
+			overChecks = append(overChecks, oversizedExpr(field))
+		default:
+			expr = boundedExpr(field)
+			overChecks = append(overChecks, oversizedExpr(field))
 		}
 		pairs = append(pairs, fmt.Sprintf("'%s',%s", field, expr))
 	}
@@ -307,20 +450,36 @@ func buildAdapterQuery(table, fields string, cols map[string]bool) (string, erro
 		if !cols["payload"] {
 			return "", errRead
 		}
+		overChecks = append(overChecks, oversizedExpr("payload"))
+		payloadGuard := fmt.Sprintf("length(CAST(payload AS BLOB)) > %d", maxRowBytes)
 		pairs = append(pairs,
-			"'challenge_sha256',json_extract(payload,'$.challenge_sha256')",
-			"'target',json_extract(payload,'$.target')",
-			"'reason',json_extract(payload,'$.verdict.reason')",
-			"'evidence',json_extract(payload,'$.verdict.evidence')")
+			fmt.Sprintf("'challenge_sha256',CASE WHEN %s THEN NULL ELSE json_extract(payload,'$.challenge_sha256') END", payloadGuard),
+			fmt.Sprintf("'target',CASE WHEN %s THEN NULL ELSE json_extract(payload,'$.target') END", payloadGuard),
+			fmt.Sprintf("'reason',CASE WHEN %s THEN NULL ELSE json_extract(payload,'$.verdict.reason') END", payloadGuard),
+			fmt.Sprintf("'evidence',CASE WHEN %s THEN NULL ELSE json_extract(payload,'$.verdict.evidence') END", payloadGuard))
 	}
-	query := "SELECT json_object(" + strings.Join(pairs, ",") + ") FROM " + table
+	overExpr := "0"
+	if len(overChecks) > 0 {
+		overExpr = "(" + strings.Join(overChecks, " OR ") + ")"
+	}
+	inner := "SELECT json_object(" + strings.Join(pairs, ",") + ") AS _ar_obj, " + overExpr + " AS _ar_over FROM " + table
 	if table == "lemma_events" && cols["stage"] {
-		query += " WHERE stage IS NOT 'loop_dry_run'"
+		inner += " WHERE stage IS NOT 'loop_dry_run'"
 	}
 	if table == "candidate_events" && cols["outcome"] {
-		query += " WHERE outcome IS NOT 'loop_dry_run'"
+		inner += " WHERE outcome IS NOT 'loop_dry_run'"
 	}
-	return query + " ORDER BY id", nil
+	inner += fmt.Sprintf(" ORDER BY id LIMIT %d", maxAdapterRows+1)
+
+	// Force SQLite to materialize all <= LIMIT rows in a TEMP B-TREE inside the
+	// very first sqlite3_step while modernc.org/sqlite's progress handler is armed.
+	return fmt.Sprintf(
+		"SELECT CASE WHEN _ar_over != 0 OR COALESCE(length(CAST(_ar_obj AS BLOB)) > %d, 0) THEN '' ELSE _ar_obj END, "+
+			"CASE WHEN _ar_over != 0 OR COALESCE(length(CAST(_ar_obj AS BLOB)) > %d, 0) THEN 1 ELSE 0 END "+
+			"FROM (SELECT _ar_obj, _ar_over, row_number() OVER () AS _ar_ord FROM (%s)) "+
+			"ORDER BY (_ar_ord + 0) ASC",
+		maxRowBytes, maxRowBytes, inner,
+	), nil
 }
 
 func streamJSONRows(ctx context.Context, tx *sql.Tx, query string, emit func([]byte) error) error {
@@ -329,12 +488,18 @@ func streamJSONRows(ctx context.Context, tx *sql.Tx, query string, emit func([]b
 		return errRead
 	}
 	defer rows.Close()
+	count := 0
 	for rows.Next() {
 		if ctx.Err() != nil {
 			return errRead
 		}
+		count++
+		if count > maxAdapterRows {
+			return errRead
+		}
 		var raw string
-		if err := rows.Scan(&raw); err != nil || len(raw) > maxRowBytes {
+		var oversized int
+		if err := rows.Scan(&raw, &oversized); err != nil || oversized != 0 || len(raw) > maxRowBytes {
 			return errRead
 		}
 		if err := emit([]byte(raw)); err != nil {
@@ -375,6 +540,9 @@ func (c *connection) capture(budget time.Duration, collect func(string, []byte))
 		}
 		if len(cols) == 0 {
 			continue
+		}
+		if a.table == "lemma_events" && cols["source"] {
+			result.lemmaHasSource = true
 		}
 		query, err := buildAdapterQuery(a.table, a.fields, cols)
 		if err != nil {
@@ -418,6 +586,9 @@ func (c *connection) read(budget time.Duration) (Reading, error) {
 	for i, row := range records {
 		e := &result.Rows[i]
 		e.Table = row.table
+		if row.table == "lemma_events" {
+			e.hasSource = result.lemmaHasSource
+		}
 		if json.Unmarshal(row.data, e) != nil {
 			return Reading{}, errRead
 		}

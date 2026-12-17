@@ -266,43 +266,79 @@ func checkpointedWAL(t *testing.T) string {
 
 func TestCheckpointedWALAndShortLivedWriters(t *testing.T) {
 	dir := checkpointedWAL(t)
+	assertNoSidecars := func(stage string) {
+		t.Helper()
+		for _, file := range []string{"db-wal", "db-shm"} {
+			if _, err := os.Lstat(filepath.Join(dir, file)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s: reader created %s in writable directory", stage, file)
+			}
+		}
+	}
 	r := reader(t, dir, "db")
 	s := r.Tick()[0]
-	c := r.open[s.Gen]
-	if s.Stale || len(s.Rows) != 1 || c == nil || c.ids.wal == "" || c.ids.shm == "" {
-		t.Fatalf("initial WAL snapshot or sidecar identities missing: %+v", s)
+	if s.Stale || len(s.Rows) != 1 || r.open[s.Gen] != nil {
+		t.Fatalf("initial closed WAL snapshot failed or leaked handle: %+v open=%d", s, len(r.open))
 	}
-	if next := r.Tick()[0]; next.Stale || r.open[s.Gen] != c || next.version != s.version {
-		t.Fatal("connection churn on second tick")
+	assertNoSidecars("initial tick")
+	if next := r.Tick()[0]; next.Stale || len(next.Rows) != 1 || &next.Rows[0] != &s.Rows[0] || len(r.open) != 0 {
+		t.Fatal("closed WAL cache reuse failed or leaked handle on second tick")
 	}
+	assertNoSidecars("second tick")
 	for n := 2; n <= 4; n++ {
 		w := testdb.Open(t, filepath.Join(dir, "db"))
 		w.Exec(t, candidateGate)
 		w.Close()
-		if d := r.Tick()[0]; d.Stale || len(d.Rows) != n || d.Gen != s.Gen {
+		assertNoSidecars(fmt.Sprintf("writer %d close", n))
+		if d := r.Tick()[0]; d.Stale || len(d.Rows) != n || d.Gen != s.Gen || len(r.open) != 0 {
 			t.Fatalf("missed commit %d: %+v", n, d)
 		}
+		assertNoSidecars(fmt.Sprintf("reader tick after commit %d", n))
 	}
 }
 
 func TestMissingWALStaysReadOnly(t *testing.T) {
 	dir := checkpointedWAL(t)
+	// Also stage a dirty WAL DB (-wal present, -shm absent) before making dir 0500.
+	dirtyPath := filepath.Join(dir, "dirty.db")
+	w := testdb.Open(t, dirtyPath)
+	w.Exec(t, "PRAGMA journal_mode=WAL;"+candidateSchema+candidateGate)
+	w.Close()
+	save(t, dir, "dirty.db-wal", "dirty-wal-bytes")
+
 	must(t, os.Chmod(dir, 0500))
 	defer os.Chmod(dir, 0700)
-	r := reader(t, dir, "db", "absent.db")
-	for _, db := range r.Tick() {
-		if !db.Stale {
-			t.Errorf("expected stale %q", db.Name)
-		}
+	r := reader(t, dir, "db", "dirty.db", "absent.db")
+	dbs := r.Tick()
+	if len(dbs) != 3 {
+		t.Fatalf("expected 3 readings, got %d", len(dbs))
 	}
-	for _, file := range []string{"db-wal", "db-shm", "absent.db"} {
+	// Cleanly checkpointed closed WAL reads via immutable=1 without creating sidecars.
+	if dbs[0].Stale || len(dbs[0].Rows) != 1 {
+		t.Fatalf("expected clean closed WAL readable in 0500 dir, got stale=%v rows=%d", dbs[0].Stale, len(dbs[0].Rows))
+	}
+	// Dirty WAL (-wal present, -shm absent) MUST NEVER use immutable=1 and MUST stay Stale.
+	if !dbs[1].Stale || len(dbs[1].Rows) != 0 {
+		t.Fatalf("dirty WAL without -shm must stay stale, got stale=%v rows=%d", dbs[1].Stale, len(dbs[1].Rows))
+	}
+	// Absent DB stays Stale without being created.
+	if !dbs[2].Stale || len(dbs[2].Rows) != 0 {
+		t.Fatalf("absent DB must stay stale, got stale=%v rows=%d", dbs[2].Stale, len(dbs[2].Rows))
+	}
+	for _, file := range []string{"db-wal", "db-shm", "dirty.db-shm", "absent.db"} {
 		if _, err := os.Lstat(filepath.Join(dir, file)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("reader created %s", file)
 		}
 	}
 	must(t, os.Chmod(dir, 0700))
-	if s := r.Tick()[0]; s.Stale || len(s.Rows) != 1 {
-		t.Fatal("WAL recovery failed")
+	must(t, os.Remove(filepath.Join(dir, "dirty.db-wal")))
+	after := r.Tick()
+	if after[0].Stale || len(after[0].Rows) != 1 || after[1].Stale || len(after[1].Rows) != 1 {
+		t.Fatalf("recovery failed after restoring permissions/checkpoint: %+v", after)
+	}
+	for _, file := range []string{"db-wal", "db-shm", "dirty.db-wal", "dirty.db-shm"} {
+		if _, err := os.Lstat(filepath.Join(dir, file)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("reader created %s after recovery", file)
+		}
 	}
 }
 
@@ -450,7 +486,7 @@ func TestReadOnlyRejectsWritesAndDSNInjection(t *testing.T) {
 			path := filepath.Join(dir, name)
 			w := testdb.Open(t, path)
 			w.Exec(t, "PRAGMA journal_mode=WAL;"+legacySchema+legacyTwo)
-			w.Close()
+			// Keep writer open so live -wal/-shm exist and r.open holds a persistent mode=ro handle.
 
 			r := reader(t, dir, name)
 			s := r.Tick()[0]
@@ -486,6 +522,18 @@ func TestReadOnlyRejectsWritesAndDSNInjection(t *testing.T) {
 			if after := r.Tick()[0]; after.Stale || len(after.Rows) != 2 {
 				t.Fatalf("database mutated after rejected writes: stale=%v rows=%d", after.Stale, len(after.Rows))
 			}
+			w.Close()
+
+			// Also verify closed-WAL ephemeral immutable=1 handle rejects writes and creates no sidecars.
+			immDB, err := openReaderWithOptions(t.Context(), path, defaultReadBudget, true)
+			must(t, err)
+			for _, stmt := range writes[:2] {
+				if _, err := immDB.ExecContext(t.Context(), stmt); err == nil {
+					_ = immDB.Close()
+					t.Fatalf("immutable=1 connection allowed write %q", stmt)
+				}
+			}
+			_ = immDB.Close()
 		})
 	}
 
@@ -678,4 +726,237 @@ func TestZeroCGOInObserverPackages(t *testing.T) {
 	if checked < 10 {
 		t.Fatalf("expected to inspect observer and cmd/ar-observer Go files, only checked %d", checked)
 	}
+}
+
+func TestQueryExecutionDeadlineRow2AndMaterializePlan(t *testing.T) {
+	t.Run("two-row-view-interrupts-row-2", func(t *testing.T) {
+		dir := privateDir(t)
+		w := testdb.Open(t, filepath.Join(dir, "db"))
+		// Row 1 returns immediately (<1ms); row 2 evaluates a 100M-step recursive CTE.
+		// Without outer TEMP B-TREE materialization, modernc.org/sqlite clears
+		// Xsqlite3_progress_handler after row 1 and row 2 runs past the budget (~2s+).
+		w.Exec(t, `CREATE VIEW lemma_events AS
+			SELECT 1 AS id, 'track1' AS track, '2026-12-01T00:00:00Z' AS created_at
+			UNION ALL
+			SELECT max(n) AS id, 'track1' AS track, '2026-12-01T00:00:01Z' AS created_at FROM (
+				WITH RECURSIVE f(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM f WHERE n < 100000000)
+				SELECT n FROM f
+			);`)
+		r := reader(t, dir, "db")
+		r.budget = 100 * time.Millisecond
+		start := time.Now()
+		s := r.Tick()[0]
+		elapsed := time.Since(start)
+		if !s.Stale || elapsed >= 250*time.Millisecond || elapsed < 70*time.Millisecond {
+			t.Fatalf("row-2 deadline failed: stale=%v elapsed=%v rows=%d", s.Stale, elapsed, len(s.Rows))
+		}
+	})
+
+	t.Run("explain-query-plan-materializes-indexed-table", func(t *testing.T) {
+		dir := privateDir(t)
+		dbPath := filepath.Join(dir, "indexed.db")
+		w := testdb.Open(t, dbPath)
+		w.Exec(t, legacySchema+legacyTwo)
+		w.Close()
+
+		db, err := openReader(t.Context(), dbPath)
+		must(t, err)
+		defer db.Close()
+
+		tx, err := db.BeginTx(t.Context(), nil)
+		must(t, err)
+		defer tx.Rollback()
+		cols, err := tableColumns(t.Context(), tx, "lemma_events")
+		must(t, err)
+		query, err := buildAdapterQuery("lemma_events", adapters[0].fields, cols)
+		must(t, err)
+
+		rows, err := tx.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query)
+		must(t, err)
+		defer rows.Close()
+		var details []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			must(t, rows.Scan(&id, &parent, &notused, &detail))
+			details = append(details, detail)
+		}
+		must(t, rows.Err())
+		plan := strings.Join(details, "\n")
+		if !strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+			t.Fatalf("expected outer TEMP B-TREE materialization in EXPLAIN QUERY PLAN, got:\n%s", plan)
+		}
+	})
+}
+
+func TestT02SourceGatesVerifiedTargetsWithRealArchive(t *testing.T) {
+	dir := privateDir(t)
+	ar := privateDir(t)
+	fixtureAR(t, ar)
+	cat, err := OpenCatalog(ar, "", "")
+	must(t, err)
+	defer cat.Close()
+	if len(cat.List()) != 1 {
+		t.Fatalf("expected 1 fixture archive, got %d", len(cat.List()))
+	}
+
+	dbPath := filepath.Join(dir, "telemetry.db")
+	store, err := telemetry.Open(dbPath)
+	must(t, err)
+	defer store.Close()
+
+	// Insert comparator_pass=1 rows for non-verifier sources matching the real archive's target.
+	for _, src := range []string{"archive_replay", "legacy_unattested", "manual", "compress"} {
+		_, err = store.LogEvent(t.Context(), telemetry.Event{
+			RunID:          "run-gate",
+			Track:          "track1",
+			Stage:          "verify",
+			LemmaName:      "v6_pos_target",
+			Source:         src,
+			ComparatorPass: true,
+			SorryAfter:     0,
+		})
+		must(t, err)
+	}
+	// Also test raw empty string and SQLite BLOB storage-class spoofing ("verifier" as BLOB).
+	w := testdb.Open(t, dbPath)
+	w.Exec(t, `INSERT INTO lemma_events(run_id, track, stage, lemma_name, comparator_pass, sorry_after, created_at, source) VALUES
+		('run-gate', 'track1', 'verify', 'v6_pos_target', 1, 0, '2026-12-01T00:00:05Z', ''),
+		('run-gate', 'track1', 'verify', 'v6_pos_target', 1, 0, '2026-12-01T00:00:06Z', X'7665726966696572');`)
+
+	r := reader(t, dir, "telemetry.db")
+	m, events := summarize(r.Tick(), cat.List(), time.Now().UTC())
+	if m.Verified != 0 || m.Legacy != 0 {
+		t.Fatalf("non-verifier sources incremented verified/legacy counts with real archive: %+v", m)
+	}
+	for _, e := range events {
+		if e.ArchiveID != "" {
+			t.Fatalf("non-verifier row linked to archive: %+v", e)
+		}
+	}
+
+	// Archive track metadata guard: an archive bound to track1 must not credit track2.
+	trackedArchives := append([]Archive(nil), cat.List()...)
+	trackedArchives[0].Track = "track1"
+	_, err = store.LogEvent(t.Context(), telemetry.Event{
+		RunID:          "run-gate",
+		Track:          "track2",
+		Stage:          "verify",
+		LemmaName:      "v6_pos_target",
+		Source:         "verifier",
+		ComparatorPass: true,
+		SorryAfter:     0,
+	})
+	must(t, err)
+	m, events = summarize(r.Tick(), trackedArchives, time.Now().UTC())
+	if m.Verified != 0 {
+		t.Fatalf("mismatched track verifier row credited archive target: %+v", m)
+	}
+	for _, e := range events {
+		if e.ArchiveID != "" {
+			t.Fatalf("mismatched track row linked to archive: %+v", e)
+		}
+	}
+
+	// Matching track + source='verifier' + comparator_pass=1 MUST increment kernel_verified_targets.
+	_, err = store.LogEvent(t.Context(), telemetry.Event{
+		RunID:          "run-gate",
+		Track:          "track1",
+		Stage:          "verify",
+		LemmaName:      "v6_pos_target",
+		Source:         "verifier",
+		ComparatorPass: true,
+		SorryAfter:     0,
+	})
+	must(t, err)
+	m, events = summarize(r.Tick(), trackedArchives, time.Now().UTC())
+	if m.Verified != 1 || m.Legacy != 2 {
+		t.Fatalf("matching verifier row failed to credit archive target: %+v", m)
+	}
+	var linked bool
+	for _, e := range events {
+		if e.Track == "track1" && value(e.Source) == "verifier" && e.ArchiveID == trackedArchives[0].ID {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatal("verifier row was not linked to matching track archive")
+	}
+}
+
+func TestOversizedCellRejectedInSQLite(t *testing.T) {
+	t.Run("lemma-events-ascii-and-utf8-over-1mib", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			val  string
+		}{
+			{"ascii", strings.Repeat("x", maxRowBytes+1024)},
+			// 600k 2-byte UTF-8 runes = 1.2 MiB bytes (> maxRowBytes) despite < maxRowBytes runes.
+			{"multibyte-utf8", strings.Repeat("é", maxRowBytes/2+1024)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := privateDir(t)
+				dbPath := filepath.Join(dir, "big.db")
+				w := testdb.Open(t, dbPath)
+				w.Exec(t, legacySchema)
+				w.Exec(t, fmt.Sprintf("INSERT INTO lemma_events(notes) VALUES ('%s');", tc.val))
+				w.Close()
+
+				// Verify SQL itself returns empty payload + oversized=1 without allocating >1 MiB in Go.
+				db, err := openReader(t.Context(), dbPath)
+				must(t, err)
+				tx, err := db.BeginTx(t.Context(), nil)
+				must(t, err)
+				cols, err := tableColumns(t.Context(), tx, "lemma_events")
+				must(t, err)
+				q, err := buildAdapterQuery("lemma_events", adapters[0].fields, cols)
+				must(t, err)
+				var raw string
+				var oversized int
+				must(t, tx.QueryRowContext(t.Context(), q).Scan(&raw, &oversized))
+				_ = tx.Rollback()
+				_ = db.Close()
+				if raw != "" || oversized != 1 {
+					t.Fatalf("SQLite did not suppress oversized cell before Go scan: len(raw)=%d oversized=%d", len(raw), oversized)
+				}
+
+				r := reader(t, dir, "big.db")
+				if s := r.Tick()[0]; !s.Stale || len(s.Rows) != 0 {
+					t.Fatalf("oversized lemma_events cell not rejected: stale=%v rows=%d", s.Stale, len(s.Rows))
+				}
+			})
+		}
+	})
+
+	t.Run("candidate-events-payload-over-1mib", func(t *testing.T) {
+		dir := privateDir(t)
+		dbPath := filepath.Join(dir, "bigcand.db")
+		w := testdb.Open(t, dbPath)
+		w.Exec(t, candidateSchema)
+		bigPayload := fmt.Sprintf(`{"track":"track1","candidate_id":"c","outcome":"search","pad":"%s"}`, strings.Repeat("a", maxRowBytes+2048))
+		w.Exec(t, fmt.Sprintf("INSERT INTO candidate_events(payload) VALUES ('%s');", bigPayload))
+		w.Close()
+
+		db, err := openReader(t.Context(), dbPath)
+		must(t, err)
+		tx, err := db.BeginTx(t.Context(), nil)
+		must(t, err)
+		cols, err := tableColumns(t.Context(), tx, "candidate_events")
+		must(t, err)
+		q, err := buildAdapterQuery("candidate_events", adapters[1].fields, cols)
+		must(t, err)
+		var raw string
+		var oversized int
+		must(t, tx.QueryRowContext(t.Context(), q).Scan(&raw, &oversized))
+		_ = tx.Rollback()
+		_ = db.Close()
+		if raw != "" || oversized != 1 {
+			t.Fatalf("SQLite did not suppress oversized candidate payload: len(raw)=%d oversized=%d", len(raw), oversized)
+		}
+
+		r := reader(t, dir, "bigcand.db")
+		if s := r.Tick()[0]; !s.Stale || len(s.Rows) != 0 {
+			t.Fatalf("oversized candidate_events payload not rejected: stale=%v rows=%d", s.Stale, len(s.Rows))
+		}
+	})
 }

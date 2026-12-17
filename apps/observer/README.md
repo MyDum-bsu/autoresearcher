@@ -12,7 +12,7 @@ The Observer reads local proof telemetry and two archive layouts. It has no writ
 
 ## Build from the repository root
 
-Use Linux with Go 1.27, cgo, SQLite development headers and JSON functions, Node 22.13+ with npm, Rust with the 2024 edition, Tauri CLI 2.13.1, GTK 3, WebKitGTK 4.1 and the Linux Tauri build dependencies. The default Rust transport tests use Node and the OpenSSL CLI for a private loopback TLS server. The browser audit uses Playwright Chromium. Local IBM Plex Sans and IBM Plex Mono assets are part of the Vite build.
+Use Linux with Go 1.27 (pure-Go `modernc.org/sqlite`, no cgo or SQLite development headers required), Node 22.13+ with npm, Rust with the 2024 edition, Tauri CLI 2.13.1, GTK 3, WebKitGTK 4.1 and the Linux Tauri build dependencies. The default Rust transport tests use Node and the OpenSSL CLI for a private loopback TLS server. The browser audit uses Playwright Chromium. Local IBM Plex Sans and IBM Plex Mono assets are part of the Vite build.
 
 ```sh
 npm --prefix apps/observer ci
@@ -50,9 +50,9 @@ bin/ar-observer --owner-login "$OBSERVER_OWNER_LOGIN" \
   --db-root "$TRUSTED_DB_DIRECTORY" --db telemetry.db
 ```
 
-The root and all components down to the parent must be real owner-owned directories without group or world write permission. The root is pinned. Database, WAL, SHM and rollback journal names must resolve to regular files through it. A group-writable checkout is unsuitable even when the DB itself is private. The invariant excludes unprivileged pathname replacement while the SQLite C API opens siblings by name. Never loosen the check to read a shared writer directory.
+The root and all components down to the parent must be real owner-owned directories without group or world write permission. The root is pinned. Database, WAL, SHM and rollback journal names must resolve to regular files through it. A group-writable checkout is unsuitable even when the DB itself is private. The invariant excludes unprivileged pathname replacement while the pure-Go SQLite driver (`modernc.org/sqlite`) opens siblings by name. Never loosen the check to read a shared writer directory.
 
-Each device and inode has one persistent SQLite read-only handle. The busy callback sleeps for at most 5 ms at a time. The progress callback checks every 1000 VM instructions. Both share the same monotonic 100 ms transaction budget. SQLite may initialize `-wal` and `-shm` coordination files when reading a checkpointed WAL database in a writable private directory. The main database remains read-only. An incomplete pair, inability to initialize the files, locking or a slow query results in a stale reading. Old readings cannot be attributed to a replacement inode. Losing the owner-only invariant revokes the cached rows.
+Each active device and inode has one persistent pure-Go SQLite read-only handle (`mode=ro`, `PRAGMA query_only(1)`, `PRAGMA busy_timeout(2000)`). Cleanly checkpointed, closed WAL databases (WAL header with absent `-wal`/`-shm`) are read via an ephemeral uncached `mode=ro&immutable=1` handle bracketed by pre/post `Lstat` + header + sidecar checks so reading never creates `-wal`/`-shm` files; dirty WAL databases (present `-wal` without `-shm`) never use `immutable=1` and remain stale without creating files. Adapter queries materialize bounded rows in a SQLite temp B-tree on the first `sqlite3_step` while `modernc.org/sqlite`'s 1000-instruction progress handler is armed, share a default 500 ms per-read context budget, and reject cells or JSON rows exceeding 1 MiB inside SQLite before Go allocation. An incomplete pair, locking, oversized cell or slow query results in a stale reading. Old readings cannot be attributed to a replacement inode. Losing the owner-only invariant revokes the cached rows.
 
 Development TCP requires `--dev-loopback-only` with a literal loopback address, an owner token and a process outside a systemd service (interactive login and desktop scopes are allowed without service environment markers). Its default address is `127.0.0.1:0`. Tailscale identity headers are ignored on all TCP connections. No route accepts a client-supplied database path or bearer query.
 

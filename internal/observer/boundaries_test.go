@@ -82,6 +82,11 @@ func TestCheckpointedWALTransition(t *testing.T) {
 	if d := r.Tick()[0]; d.Stale || len(d.Rows) != 3 {
 		t.Fatal("missed checkpointed WAL transition")
 	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(name + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("reader created %s after checkpointed WAL transition", suffix)
+		}
+	}
 }
 
 func TestIncompleteSidecarPair(t *testing.T) {

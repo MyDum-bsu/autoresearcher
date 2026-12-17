@@ -125,9 +125,38 @@ func (d *dbRoot) relative(name string) (string, error) {
 	return name, nil
 }
 
+type fileStamp struct {
+	dev       uint64
+	ino       uint64
+	size      int64
+	mtimeSec  int64
+	mtimeNsec int64
+	ctimeSec  int64
+	ctimeNsec int64
+}
+
+func stampOf(st fs.FileInfo) fileStamp {
+	sys := st.Sys().(*syscall.Stat_t)
+	return fileStamp{
+		dev:       uint64(sys.Dev),
+		ino:       uint64(sys.Ino),
+		size:      sys.Size,
+		mtimeSec:  sys.Mtim.Sec,
+		mtimeNsec: sys.Mtim.Nsec,
+		ctimeSec:  sys.Ctim.Sec,
+		ctimeNsec: sys.Ctim.Nsec,
+	}
+}
+
 type fileSet struct {
 	gen      string
 	wal, shm string
+	journal  bool
+	stamp    fileStamp
+}
+
+func (a fileSet) sameHandles(b fileSet) bool {
+	return a.gen == b.gen && a.wal == b.wal && a.shm == b.shm
 }
 
 func identity(st fs.FileInfo) string {
@@ -165,10 +194,13 @@ func (d *dbRoot) check(name string, opening bool) (fileSet, error) {
 		switch suffix {
 		case "":
 			ids.gen = identity(info)
+			ids.stamp = stampOf(info)
 		case "-wal":
 			ids.wal = identity(info)
 		case "-shm":
 			ids.shm = identity(info)
+		case "-journal":
+			ids.journal = true
 		}
 		if opening {
 			f, err := d.root.Open(path)

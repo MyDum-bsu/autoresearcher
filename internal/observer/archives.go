@@ -34,6 +34,7 @@ type Archive struct {
 	SHA         string `json:"sha256"`
 	SourceSHA   string `json:"source_sha256"`
 	ProofDecl   string `json:"proof_decl,omitempty"`
+	Track       string `json:"track,omitempty"`
 	Referee     string `json:"referee,omitempty"`
 	Challenges  int    `json:"challenges"`
 	HasExplorer bool   `json:"has_explorer"`
@@ -292,8 +293,12 @@ func discoverAR(r *os.Root) ([]Archive, error) {
 		if err != nil {
 			return nil
 		}
+		var meta struct {
+			Track string `json:"track"`
+		}
+		_ = json.Unmarshal(data, &meta)
 		challenge := path.Join(dir, "Challenge.lean")
-		a := Archive{Title: p.Name, Source: "ar", Status: "verified", ProofDecl: p.Nodes[p.Target].Name, SHA: p.ChallengeSHA,
+		a := Archive{Title: p.Name, Source: "ar", Status: "verified", ProofDecl: p.Nodes[p.Target].Name, Track: clean(meta.Track, 256), SHA: p.ChallengeSHA,
 			Challenges: 1, HTML: path.Join(path.Dir(name), "explorer.html"), files: []string{challenge}, hashes: map[string]string{challenge: p.ChallengeSHA}}
 		for _, file := range p.Files {
 			src := path.Join(dir, file.Path)
