@@ -155,10 +155,26 @@ func LoadDNDRegistry(repoRoot string) (*DNDRegistry, error) {
 			}
 		}
 	}
-	// v6.2 supplement to the frozen v1 file. The two public claims are
+	// Supplement to the frozen v1 file. The two public claims are
 	// references for manual review, never inferred merged-PR evidence.
 	if !ids["wowii-conj-402"] {
-		reg.Entries = append(reg.Entries, DNDEntry{ID: "wowii-conj-402", Title: "WOWII conjecture 402", Policy: "do not duplicate", Attribution: "google-deepmind/formal-conjectures #10209, #10549", Aliases: []string{"wowii-conj-402", "wowii-402", "WOWII conjecture 402"}})
+		reg.Entries = append(reg.Entries, DNDEntry{
+			ID:          "wowii-conj-402",
+			Title:       "WOWII conjecture 402",
+			Status:      "CLAIMED_2026",
+			Policy:      "do not duplicate",
+			Attribution: "google-deepmind/formal-conjectures #10209, #10549",
+			Aliases: []string{
+				"wowii-conj-402",
+				"wowii-402",
+				"WOWII conjecture 402",
+				"WOWII #402",
+				"Written on the Wall II conjecture 402",
+			},
+			Patterns: []string{
+				`\b(?:wowii|written\s+on\s+the\s+wall\s+ii)[-\s]*(?:conj(?:ecture)?\.?[-\s]*)?#?0*402\b`,
+			},
+		})
 	}
 	return &reg, nil
 }
@@ -196,7 +212,12 @@ func stripAllowedSpans(text string, exceptions []string) string {
 			sortedExc = append(sortedExc, n)
 		}
 	}
-	sort.Slice(sortedExc, func(i, j int) bool { return len(sortedExc[i]) > len(sortedExc[j]) })
+	sort.Slice(sortedExc, func(i, j int) bool {
+		if len(sortedExc[i]) != len(sortedExc[j]) {
+			return len(sortedExc[i]) > len(sortedExc[j])
+		}
+		return sortedExc[i] < sortedExc[j]
+	})
 	for _, exc := range sortedExc {
 		pat := `(?i)(^|[^a-z0-9])` + regexp.QuoteMeta(exc) + `($|[^a-z0-9])`
 		re, err := regexp.Compile(pat)
@@ -247,9 +268,9 @@ func (r *DNDRegistry) CheckDup(query string) (DNDMatch, error) {
 					MatchedBy:   "alias:" + alias,
 				}, nil
 			}
-			pat := `(?i)(?:^|[^a-z0-9])` + regexp.QuoteMeta(al) + `(?:$|[^a-z0-9])`
+			pat := `(?:^|[^a-z0-9])` + regexp.QuoteMeta(al) + `(?:$|[^a-z0-9])`
 			re, err := regexp.Compile(pat)
-			if err == nil && re.MatchString(residual) {
+			if err == nil && re.MatchString(resLower) {
 				return DNDMatch{
 					Query:       norm,
 					Blocked:     true,

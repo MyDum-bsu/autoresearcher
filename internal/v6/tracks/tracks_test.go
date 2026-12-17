@@ -1,6 +1,11 @@
 package tracks
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestDoNotDuplicateGate(t *testing.T) {
 	reg, err := LoadDNDRegistry("")
@@ -130,6 +135,48 @@ func TestLoadCatalogAllTracksClean(t *testing.T) {
 			if m.Blocked {
 				t.Errorf("track %s problem %s (%s) tripped DND entry %s", id, p.ID, p.Title, m.EntryID)
 			}
+		}
+	}
+}
+
+func TestDNDParityVectors(t *testing.T) {
+	root, err := FindRepoRoot("")
+	if err != nil {
+		t.Fatalf("FindRepoRoot: %v", err)
+	}
+	reg, err := LoadDNDRegistry(root)
+	if err != nil {
+		t.Fatalf("LoadDNDRegistry: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "research", "v6", "dnd_parity_vectors.json"))
+	if err != nil {
+		t.Fatalf("read dnd_parity_vectors.json: %v", err)
+	}
+	var doc struct {
+		SchemaVersion string `json:"schema_version"`
+		Vectors       []struct {
+			Query   string `json:"query"`
+			Blocked bool   `json:"blocked"`
+			EntryID string `json:"entry_id"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse dnd_parity_vectors.json: %v", err)
+	}
+	if doc.SchemaVersion != "ar-v6.dnd-parity.v1" || len(doc.Vectors) == 0 {
+		t.Fatalf("invalid parity vector fixture: %+v", doc)
+	}
+	for _, vec := range doc.Vectors {
+		m, err := reg.CheckDup(vec.Query)
+		if err != nil {
+			t.Fatalf("CheckDup(%q): %v", vec.Query, err)
+		}
+		if m.Blocked != vec.Blocked {
+			t.Errorf("CheckDup(%q): blocked=%v, want %v (entry=%q matched_by=%q)",
+				vec.Query, m.Blocked, vec.Blocked, m.EntryID, m.MatchedBy)
+		}
+		if vec.Blocked && vec.EntryID != "" && m.EntryID != vec.EntryID {
+			t.Errorf("CheckDup(%q): entry_id=%q, want %q", vec.Query, m.EntryID, vec.EntryID)
 		}
 	}
 }

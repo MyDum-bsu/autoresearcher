@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import pathlib
 import random
 import re
@@ -12,6 +15,8 @@ import subprocess
 import sys
 from fractions import Fraction
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 import pytest
 
 from engine.v6.apollo_cascade import _run_sequential_fallback, repair_file
@@ -27,6 +32,7 @@ from engine.v6.evolve.evaluators import (
     FormalConjectureWitnessEvaluator,
     certify_delsarte_polynomial_exact,
     certify_frankl_threshold_exact,
+    erdos36_registered_upper_bound,
     make_evaluator,
     verify_lonely_runner_instance_exact,
 )
@@ -36,8 +42,9 @@ from engine.v6.lean_lsp import LeanLSPClient, build_lean_env, check_lean_file, e
 from engine.v6.publish.audit_explorer import audit_explorer_html
 from engine.v6.publish.dag_parser import parse_lemma_dag
 from engine.v6.publish.explorer import build_explorer_html
-from engine.v6.publish.figures import render_fig_evolution
-from engine.v6.publish.publisher import _assert_receipts_match, publish_bundle
+from engine.v6.publish.figures import render_fig_evolution, render_fig_geometry
+from engine.v6.publish.paper import render_paper_tex
+from engine.v6.publish.publisher import _assert_receipts_match, publish_bundle, validate_receipt_and_sources
 from engine.v6.sandbox import (
     SandboxError,
     SandboxSpec,
@@ -59,6 +66,173 @@ CTRL_DIR = REPO_ROOT / "verification/v6_controls"
 
 def _sha256(p: pathlib.Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def _resolve_verifier_bin() -> pathlib.Path:
+    override = os.environ.get("AR_V6_TEST_VERIFIER_BIN", "").strip()
+    if override:
+        return pathlib.Path(override)
+    for cand in (REPO_ROOT / "bin/autoresearcher", REPO_ROOT / "bin/ar-v6"):
+        if cand.is_file():
+            return cand
+    return REPO_ROOT / "bin/autoresearcher"
+
+
+def _canonical_json_bytes(obj: object) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode("utf-8")
+
+
+def _domain_sha256(domain: bytes, obj: object) -> str:
+    return hashlib.sha256(domain + _canonical_json_bytes(obj)).hexdigest()
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def _sign_ed25519(priv: Ed25519PrivateKey, domain: bytes, obj: object) -> str:
+    return _b64(priv.sign(domain + _canonical_json_bytes(obj)))
+
+
+def _issue_ed25519_clearance_args(
+    tmp_dir: pathlib.Path,
+    challenge: pathlib.Path,
+    target_decl: str,
+    problem_id: str,
+    *,
+    challenge_decl: str = "",
+) -> list[str]:
+    """Mint an ephemeral Ed25519 non-archive clearance bundle outside the repo for tests."""
+    auth_dir = tmp_dir / f"auth_{problem_id}"
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    keys = {name: Ed25519PrivateKey.generate() for name in ("sweep", "owner", "google", "openai", "anthropic")}
+    pubs = {
+        name: _b64(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+        for name, priv in keys.items()
+    }
+    policy = {
+        "schema_version": 2,
+        "sweep_pub": pubs["sweep"],
+        "owner_pub": pubs["owner"],
+        "redteam_pubs": {
+            "google": pubs["google"],
+            "openai": pubs["openai"],
+            "anthropic": pubs["anthropic"],
+        },
+        "model_family_map": {"served": "anthropic"},
+        "require_alphaxiv": False,
+        "alphaxiv_tool_names": [],
+        "allow_private_statement_to_redteam": False,
+        "max_ttl_hours": 24,
+        "max_clock_skew_sec": 300,
+    }
+    policy_path = auth_dir / "policy.json"
+    policy_path.write_bytes(_canonical_json_bytes(policy))
+    os.chmod(policy_path, 0o600)
+
+    canonical_params: dict[str, str] = {}
+    if challenge_decl:
+        canonical_params["challenge_decl"] = challenge_decl
+    chal_sha = _sha256(challenge)
+    manifest = {
+        "schema_version": "ar.candidate.v2",
+        "problem_id": problem_id,
+        "title": "",
+        "statement": "",
+        "domain_profile": "general-math",
+        "track": "track0",
+        "execution_kind": "lean_proof",
+        "target_decl": target_decl,
+        "challenge_sha256": chal_sha,
+        "evaluator_id": "",
+        "evaluator_sha256": "",
+        "canonical_params": canonical_params,
+        "public_benchmark": False,
+        "public_search_terms": ["public mathematics"],
+        "explicit_github_repos": [],
+        "parent_work_dois": [],
+        "lean_type_query": "",
+        "bounds": [],
+    }
+    manifest_sha = _domain_sha256(b"autoresearcher/v6/candidate-manifest/v2\x00", manifest)
+    policy_sha = _domain_sha256(b"autoresearcher/v6/novelty-policy/v2\x00", policy)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    sources: list[dict[str, object]] = []
+    for name in ("arxiv_api", "arxiv_rss", "openalex_arxiv", "openalex_works", "zbmath_open"):
+        sr: dict[str, object] = {
+            "source": name,
+            "http_status": 200,
+            "effective_status": "success",
+            "query": "public mathematics",
+            "evidence": [],
+        }
+        if name.startswith("openalex_"):
+            sr["reported_count"] = 0
+            sr["collected_count"] = 0
+        sources.append(sr)
+    evidence_sha = _domain_sha256(b"", sources)
+    sweep = {
+        "schema_version": 2,
+        "manifest_sha256": manifest_sha,
+        "policy_sha256": policy_sha,
+        "checked_at": now,
+        "ttl_hours": 1,
+        "layer1_verdict": "PASS_NOVEL",
+        "layer2_state": "COMPLETE_NO_HITS",
+        "required_sources": sources,
+        "evidence_sha256": evidence_sha,
+    }
+    sweep_sha = _domain_sha256(b"", sweep)
+    vote = {
+        "schema_version": 2,
+        "manifest_sha256": manifest_sha,
+        "policy_sha256": policy_sha,
+        "sweep_receipt_sha256": sweep_sha,
+        "evidence_sha256": evidence_sha,
+        "request_sha256": _domain_sha256(b"", "request"),
+        "response_sha256": _domain_sha256(b"", "response"),
+        "family": "anthropic",
+        "served_model": "served",
+        "checked_at": now,
+        "verdict": "NO_PRIOR_ART_FOUND",
+        "summary": "checked",
+        "killed_by_urls": [],
+    }
+    binding = {
+        "schema_version": 1,
+        "challenge_sha256": chal_sha,
+        "target_decl": target_decl,
+        "public_search_terms": ["public mathematics"],
+    }
+    bundle = {
+        "manifest": manifest,
+        "sweep": sweep,
+        "sweep_signature": _sign_ed25519(keys["sweep"], b"autoresearcher/v6/novelty-sweep/v2\x00", sweep),
+        "vote": vote,
+        "vote_signature": _sign_ed25519(keys["anthropic"], b"autoresearcher/v6/novelty-redteam/v2\x00", vote),
+        "private_binding": binding,
+        "private_binding_signature": _sign_ed25519(
+            keys["owner"], b"autoresearcher/v6/private-challenge-binding/v1\x00", binding
+        ),
+    }
+    clearance_path = auth_dir / "clearance.json"
+    clearance_path.write_bytes(_canonical_json_bytes(bundle))
+    os.chmod(clearance_path, 0o600)
+    return [
+        "--domain",
+        "general-math",
+        "--track",
+        "track0",
+        "--problem-id",
+        problem_id,
+        "--prover-family",
+        "google",
+        "--clearance-policy",
+        str(policy_path),
+        "--clearance",
+        str(clearance_path),
+    ]
 
 
 def _make_valid_pos_receipt(chal: pathlib.Path, sol_dir: pathlib.Path) -> dict[str, object]:
@@ -182,7 +356,7 @@ def test_p03_compressor_fail_closed_missing_verifier_and_bad_target(tmp_path: pa
     assert proc.returncode != 0
 
     # Nonexistent target with real verifier binary (if built) must also fail closed.
-    vbin = REPO_ROOT / "bin/ar-v6"
+    vbin = _resolve_verifier_bin()
     if vbin.is_file():
         tiny_chal = tmp_path / "TinyChallenge.lean"
         tiny_chal.write_text("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n", encoding="utf-8")
@@ -245,7 +419,7 @@ def test_p16_compressor_rejects_symlinks_overlap_and_populated_out(tmp_path: pat
         compress_solution(chal, sol, "t", link_dir / "out_sol", verifier_bin=tmp_path / "v")
 
     # 6. P1-6 R3 closure: symlinked verifier_bin (leaf and ancestor) MUST raise ValueError!
-    vbin = REPO_ROOT / "bin/ar-v6"
+    vbin = _resolve_verifier_bin()
     if vbin.is_file():
         sym_vbin = tmp_path / "sym_ar_v6"
         sym_vbin.symlink_to(vbin)
@@ -323,15 +497,22 @@ def test_alphaevolve_all_problem_specific_evaluators(
     elif problem == "lonely_runner":
         assert res["best_certified"] is True
         assert res["rational_certificate"]["n_runners"] == 11
+        assert res["rational_certificate"]["certificate_scope"] == "fixed_integer_distance_witness_only"
         assert cert_lean.is_file()
+        lr_src = cert_lean.read_text(encoding="utf-8")
+        assert "Certificate scope: fixed_integer_distance_witness_only." in lr_src
         chk = check_lean_file(cert_lean)
         assert chk["ok"] is True, chk
     elif problem_id == "fc-erdos-0001":
         assert res["best_certified"] is False
         assert res["rational_certificate"]["problem"] == "fc-erdos-0001"
     elif problem_id == "fc-erdos-0036":
-        assert res["best_certified"] is True
+        # SEC-13: random 6-bin step function does NOT beat registered Dec-2026 record bound.
+        assert res["best_certified"] is False
+        assert res["rational_certificate"]["step_function_valid"] is True
+        assert res["rational_certificate"]["strictly_improves_record"] is False
         assert Fraction(res["rational_certificate"]["exact_mean"]) == Fraction(1, 2)
+        assert rep["events"][0]["pass_at_k"] == 0.0
 
 
 def test_p17_p18_exactness_regressions(tmp_path: pathlib.Path) -> None:
@@ -365,13 +546,17 @@ def test_p17_p18_exactness_regressions(tmp_path: pathlib.Path) -> None:
                 out = ev.evaluate(g)
                 assert isinstance(out.fitness, float)
 
-    # 1. Codex P1-8 regression: fifth five-bin genome from random.Random(1) MUST have EXACT mean 1/2!
+    # 1. Codex P1-8 + SEC-13 regression: fifth five-bin genome from random.Random(1) MUST have EXACT mean 1/2
+    #    AND MUST NOT claim certified=True when it does not strictly beat the registered record bound!
     ev36 = make_evaluator("formal_conjecture_witness", dim=5, problem_id="fc-erdos-0036", params={"bins": 5})
     rng = random.Random(1)
     for _ in range(10):
         g = ev36.random_genome(rng)
         res = ev36.evaluate(g)
-        assert res.certified is True
+        assert res.certified is False
+        assert res.rational_cert["step_function_valid"] is True
+        assert res.rational_cert["strictly_improves_record"] is False
+        assert res.lean_cert_source == ""
         assert Fraction(res.rational_cert["exact_mean"]) == Fraction(1, 2)
         vals = [Fraction(x) for x in res.rational_cert["step_values"]]
         assert all(Fraction(0) <= q <= Fraction(1) for q in vals)
@@ -521,11 +706,109 @@ def test_conjectures_importer_blocks_dnd_compound_and_fall2026(tmp_path: pathlib
     assert pack["filtered_out_count"] == 0
 
 
-def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathlib.Path) -> None:
+def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     chal = CTRL_DIR / "pos_mathlib_dag/Challenge.lean"
     sol = CTRL_DIR / "pos_mathlib_dag/Solution"
-    vbin = REPO_ROOT / "bin/ar-v6"
+    vbin = _resolve_verifier_bin()
     assert vbin.is_file(), f"missing compiled verifier binary: {vbin}"
+
+    pos_auth_args = _issue_ed25519_clearance_args(tmp_path, chal, "v6_pos_target", "pub-pos-ctrl")
+    monkeypatch.setenv("AR_V6_VERIFY_ARGS", json.dumps(pos_auth_args))
+
+    # SEC-09: receipt with outcome == "archive_replay" MUST be rejected fail-closed!
+    archive_rec = _make_valid_pos_receipt(chal, sol)
+    archive_rec["outcome"] = "archive_replay"
+    archive_rec_path = tmp_path / "archive_replay_receipt.json"
+    archive_rec_path.write_text(json.dumps(archive_rec), encoding="utf-8")
+    with pytest.raises(ValueError, match="archive_replay"):
+        validate_receipt_and_sources(chal, sol, archive_rec_path)
+    with pytest.raises(ValueError, match="archive_replay"):
+        _assert_receipts_match(archive_rec, _make_valid_pos_receipt(chal, sol))
+    with pytest.raises(ValueError, match="archive_replay"):
+        _assert_receipts_match(_make_valid_pos_receipt(chal, sol), archive_rec)
+    with pytest.raises(ValueError, match="archive_replay"):
+        publish_bundle(
+            challenge=chal,
+            solution=sol,
+            receipt_path=archive_rec_path,
+            verifier_bin=vbin,
+            out_dir=tmp_path / "archive_replay_pub",
+        )
+    assert not (tmp_path / "archive_replay_pub" / "explorer.html").exists()
+
+    # SEC-09 live replay: even with a valid supplied receipt, a live verifier replay using
+    # --replay-archive emits outcome == "archive_replay" and MUST be rejected by publisher.py!
+    arch_dir = tmp_path / "live_arch_auth"
+    arch_dir.mkdir()
+    arch_keys = {name: Ed25519PrivateKey.generate() for name in ("sweep", "owner", "google", "openai", "anthropic")}
+    arch_pubs = {
+        name: _b64(priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+        for name, priv in arch_keys.items()
+    }
+    arch_manifest = {
+        "schema_version": 3,
+        "entries": [{"challenge_sha256": _sha256(chal), "target_decl": "v6_pos_target"}],
+    }
+    arch_env = {
+        "manifest": arch_manifest,
+        "signature": _sign_ed25519(
+            arch_keys["owner"], b"autoresearcher/v6/archive-manifest/v3\x00", arch_manifest
+        ),
+    }
+    arch_manifest_path = arch_dir / "archive.json"
+    arch_manifest_path.write_bytes(_canonical_json_bytes(arch_env))
+    os.chmod(arch_manifest_path, 0o600)
+    arch_policy = {
+        "schema_version": 2,
+        "sweep_pub": arch_pubs["sweep"],
+        "owner_pub": arch_pubs["owner"],
+        "redteam_pubs": {
+            "google": arch_pubs["google"],
+            "openai": arch_pubs["openai"],
+            "anthropic": arch_pubs["anthropic"],
+        },
+        "model_family_map": {"served": "anthropic"},
+        "require_alphaxiv": False,
+        "alphaxiv_tool_names": [],
+        "allow_private_statement_to_redteam": False,
+        "max_ttl_hours": 24,
+        "max_clock_skew_sec": 300,
+    }
+    arch_policy_path = arch_dir / "policy.json"
+    arch_policy_path.write_bytes(_canonical_json_bytes(arch_policy))
+    os.chmod(arch_policy_path, 0o600)
+    monkeypatch.setenv(
+        "AR_V6_VERIFY_ARGS",
+        json.dumps(
+            [
+                "--domain",
+                "general-math",
+                "--track",
+                "track0",
+                "--problem-id",
+                "pub-live-arch",
+                "--prover-family",
+                "google",
+                "--clearance-policy",
+                str(arch_policy_path),
+                "--archive-manifest",
+                str(arch_manifest_path),
+                "--replay-archive",
+            ]
+        ),
+    )
+    with pytest.raises(ValueError, match="archive_replay"):
+        publish_bundle(
+            challenge=chal,
+            solution=sol,
+            target_decl="v6_pos_target",
+            verifier_bin=vbin,
+            out_dir=tmp_path / "live_archive_replay_pub",
+        )
+    assert not (tmp_path / "live_archive_replay_pub" / "explorer.html").exists()
+    monkeypatch.setenv("AR_V6_VERIFY_ARGS", json.dumps(pos_auth_args))
 
     # 0. Missing --verifier-bin MUST fail closed (never trust unauthenticated receipt!).
     valid_rec_path = tmp_path / "valid_receipt.json"
@@ -644,6 +927,8 @@ def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathli
     tp_rec_path = tmp_path / "tp_receipt.json"
     tp_rec_path.write_text(json.dumps(tp_rec), encoding="utf-8")
     # Without explicit trusted CLI --challenge-decl, live replay MUST NOT read challenge_decl from receipt!
+    tp_auth_no_cd = _issue_ed25519_clearance_args(tmp_path, tp_chal, "Solution.other", "pub-tp-nocd")
+    monkeypatch.setenv("AR_V6_VERIFY_ARGS", json.dumps(tp_auth_no_cd))
     with pytest.raises(ValueError, match="live verifier replay rejected"):
         publish_bundle(
             challenge=tp_chal,
@@ -654,6 +939,10 @@ def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathli
         )
     assert not (tmp_path / "tp_untrusted_pub" / "explorer.html").exists()
     # With explicit trusted --challenge-decl TargetProp, publish succeeds cleanly!
+    tp_auth_cd = _issue_ed25519_clearance_args(
+        tmp_path, tp_chal, "Solution.other", "pub-tp-cd", challenge_decl="TargetProp"
+    )
+    monkeypatch.setenv("AR_V6_VERIFY_ARGS", json.dumps(tp_auth_cd))
     tp_ok_out = tmp_path / "tp_trusted_pub"
     publish_bundle(
         challenge=tp_chal,
@@ -664,6 +953,7 @@ def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathli
         out_dir=tp_ok_out,
     )
     assert (tp_ok_out / "explorer.html").is_file()
+    monkeypatch.setenv("AR_V6_VERIFY_ARGS", json.dumps(pos_auth_args))
 
     # Codex R4 P0-4 case 1: challenge_decl MUST be a strictly non-empty string matching byte-for-byte
     # in BOTH supplied and live receipts (reject missing, null, empty, whitespace in EITHER receipt!).
@@ -877,7 +1167,8 @@ def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathli
             )
         assert outside_target.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
 
-    # 6. Omitting --evolution-log MUST render honest empty state (zero fabricated fitness numbers!).
+    # 6. Omitting --evolution-log & --telemetry-db MUST render honest empty state (SEC-12:
+    #    zero fabricated fitness curves, zero synthetic parabola, zero fake latency fallback, real UTC date!).
     no_evo_out = tmp_path / "no_evo_pub"
     publish_bundle(
         challenge=chal,
@@ -892,6 +1183,11 @@ def test_p04_p16_publish_fail_closed_and_honest_empty_evolution(tmp_path: pathli
     assert "No evolution trajectory recorded for this proof bundle" in html_txt
     assert "No telemetry events recorded for this proof bundle" in html_txt
     assert "No evolution trajectory recorded for this proof bundle" in tex_txt
+    assert "n/a (no telemetry recorded)" in tex_txt
+    assert "December 14, 2026" not in tex_txt
+    assert "a=2, b=-1" not in tex_txt
+    assert "t(1-t)(a-b)^2" not in tex_txt
+    assert "UTC}" in tex_txt
     assert "146.5" not in html_txt
     assert "145.2" not in html_txt
 
@@ -958,9 +1254,17 @@ def test_p110_python_telemetry_atomic_transaction(tmp_path: pathlib.Path) -> Non
     assert not jsonl_path_for(db).exists()
 
 
-def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
+def test_publish_bundle_and_playwright_audit(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     chal = CTRL_DIR / "pos_mathlib_dag/Challenge.lean"
     sol = CTRL_DIR / "pos_mathlib_dag/Solution"
+    vbin = _resolve_verifier_bin()
+    assert vbin.is_file(), f"missing compiled verifier binary: {vbin}"
+    monkeypatch.setenv(
+        "AR_V6_VERIFY_ARGS",
+        json.dumps(_issue_ed25519_clearance_args(tmp_path, chal, "v6_pos_target", "pub-pw-ctrl")),
+    )
     dag = parse_lemma_dag(chal, sol, target_decl="v6_pos_target")
     assert dag["node_count"] >= 6
     assert dag["edge_count"] >= 5
@@ -973,6 +1277,7 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
             "track": "track1",
             "problem_id": "v6_pos_target",
             "stage": "verify",
+            "source": "verifier",
             "sorry_before": 0,
             "sorry_after": 0,
             "repl_latency_ms": 210.0,
@@ -992,6 +1297,7 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
             "comparator_pass": False,
         },
     )
+    assert build_report(db)["proved_units"] == 1
     evo_path = tmp_path / "evo.json"
     run_evolution(problem="delsarte_kissing", dim=5, generations=3, pop_size=6, out_path=evo_path)
 
@@ -1003,7 +1309,7 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
         challenge=chal,
         solution=sol,
         receipt_path=receipt_path,
-        verifier_bin=REPO_ROOT / "bin/ar-v6",
+        verifier_bin=vbin,
         out_dir=pub_dir,
         title="Unit Test Publication Bundle",
         telemetry_db=db,
@@ -1015,6 +1321,8 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
     assert pathlib.Path(res["screenshot"]).is_file()
     html_txt = pathlib.Path(res["explorer_html"]).read_text(encoding="utf-8")
     assert "alphaevolve_search" in html_txt
+    tex_txt = pathlib.Path(res["paper_tex"]).read_text(encoding="utf-8")
+    assert "December 14, 2026" not in tex_txt
     pdf_bytes = pathlib.Path(res["paper_pdf"]).read_bytes()
     assert pdf_bytes.startswith(b"%PDF-")
     assert len(re.findall(rb"/Type\s*/Page\b", pdf_bytes)) >= 2
@@ -1022,6 +1330,98 @@ def test_publish_bundle_and_playwright_audit(tmp_path: pathlib.Path) -> None:
     audit = audit_explorer_html(pathlib.Path(res["explorer_html"]))
     assert audit["viewports"]["desktop"]["console_errors"] == 0
     assert audit["viewports"]["mobile"]["scrollWidth"] <= audit["viewports"]["mobile"]["innerWidth"]
+
+
+def test_t07_dnd_parity_vectors_match_go() -> None:
+    """P2-01: Python DND matching MUST match Go on 100% of research/v6/dnd_parity_vectors.json."""
+    reg = load_dnd_registry()
+    vec_path = REPO_ROOT / "research/v6/dnd_parity_vectors.json"
+    doc = json.loads(vec_path.read_text(encoding="utf-8"))
+    assert doc["schema_version"] == "ar-v6.dnd-parity.v1"
+    assert len(doc["vectors"]) >= 30
+    for vec in doc["vectors"]:
+        hit = match_dnd(vec["query"], reg)
+        got_blocked = hit is not None
+        assert got_blocked is vec["blocked"], (
+            f"DND parity mismatch for {vec['query']!r}: got blocked={got_blocked} ({hit}), want {vec['blocked']}"
+        )
+        if vec["blocked"] and vec.get("entry_id"):
+            assert hit is not None and hit["id"] == vec["entry_id"], (
+                f"DND entry_id mismatch for {vec['query']!r}: got {hit}, want {vec['entry_id']}"
+            )
+    # Explicit wowii-conj-402 check.
+    wow_hit = match_dnd("wowii-conj-402", reg)
+    assert wow_hit is not None and wow_hit["id"] == "wowii-conj-402"
+
+
+def test_t07_erdos36_record_bound_and_runner_wave_and_honest_figures(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import engine.v6.evolve.evaluators as ev_mod
+
+    # 1. SEC-13: _eval_erdos36 certifies ONLY when max_overlap strictly improves registered record bound.
+    reg_upper = erdos36_registered_upper_bound()
+    assert reg_upper == Fraction("0.380854891578882760")
+    ev36 = FormalConjectureWitnessEvaluator(problem_id="fc-erdos-0036", dim=6, params={"bins": 6})
+    res_plain = ev36.evaluate([0.5] * 6)
+    actual_overlap = Fraction(res_plain.rational_cert["exact_max_overlap"])
+    assert actual_overlap > reg_upper
+    assert res_plain.certified is False
+    assert res_plain.lean_cert_source == ""
+
+    # Exact equality (max_overlap == record_upper) MUST NOT certify (strict '<' required).
+    monkeypatch.setattr(ev_mod, "erdos36_registered_upper_bound", lambda: actual_overlap)
+    res_eq = ev36.evaluate([0.5] * 6)
+    assert res_eq.certified is False
+    assert res_eq.rational_cert["strictly_improves_record"] is False
+
+    # Strict improvement (max_overlap < record_upper) certifies cleanly.
+    monkeypatch.setattr(ev_mod, "erdos36_registered_upper_bound", lambda: actual_overlap + Fraction(1, 1000))
+    res_better = ev36.evaluate([0.5] * 6)
+    assert res_better.certified is True
+    assert res_better.rational_cert["strictly_improves_record"] is True
+    assert "exact_mean_half" in res_better.lean_cert_source
+
+    # 2. P2-02: runner.py MUST log explicit loop wave number (NOT generations count!).
+    db = tmp_path / "wave_tel.db"
+    run_evolution(
+        problem="formal_conjecture_witness",
+        dim=6,
+        generations=3,
+        pop_size=4,
+        seed=99,
+        telemetry_db=db,
+        run_id="wave-check",
+        track="track3",
+        problem_id="fc-erdos-0036",
+        wave=7,
+        params={"bins": 6},
+    )
+    rep = build_report(db)
+    assert len(rep["events"]) == 1
+    assert rep["events"][0]["wave"] == 7
+
+    # 3. SEC-12: figures.py empty state renders cleanly without synthetic parabola, and paper.py uses UTC timestamp.
+    empty_geo = tmp_path / "fig_geometry_empty.pdf"
+    render_fig_geometry(None, None, empty_geo)
+    assert empty_geo.is_file() and empty_geo.read_bytes().startswith(b"%PDF-")
+    fig_src = (REPO_ROOT / "engine/v6/publish/figures.py").read_text(encoding="utf-8")
+    assert "a_val, b_val = 2.0, -1.0" not in fig_src
+    assert "Exact Convexity Gap Profile" not in fig_src
+
+    chal = CTRL_DIR / "pos_mathlib_dag/Challenge.lean"
+    sol = CTRL_DIR / "pos_mathlib_dag/Solution"
+    dag = parse_lemma_dag(chal, sol, target_decl="v6_pos_target")
+    tex = render_paper_tex(
+        title="Honest Paper Test",
+        receipt=_make_valid_pos_receipt(chal, sol),
+        dag=dag,
+        telemetry=None,
+        evolution=None,
+    )
+    assert "December 14, 2026" not in tex
+    assert "n/a (no telemetry recorded)" in tex
+    assert f"\\date{{{datetime.now(timezone.utc).strftime('%Y-%m-%d')}" in tex
 
 
 def test_t05_sandbox_minimal_root_canary_isolation_and_fail_closed(

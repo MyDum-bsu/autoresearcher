@@ -269,24 +269,61 @@ CURATED_STARTER_PROBLEMS: list[dict[str, Any]] = [
 ]
 
 
+SUPPLEMENTAL_DND_ENTRIES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "wowii-conj-402",
+        "title": "WOWII conjecture 402",
+        "status": "CLAIMED_2026",
+        "policy": "do not duplicate",
+        "attribution": "google-deepmind/formal-conjectures #10209, #10549",
+        "aliases": [
+            "wowii-conj-402",
+            "wowii-402",
+            "WOWII conjecture 402",
+            "WOWII #402",
+            "Written on the Wall II conjecture 402",
+        ],
+        "patterns": [
+            r"\b(?:wowii|written\s+on\s+the\s+wall\s+ii)[-\s]*(?:conj(?:ecture)?\.?[-\s]*)?#?0*402\b",
+        ],
+        "open_exceptions": [],
+    },
+)
+
+
 def load_dnd_registry(path: pathlib.Path = DEFAULT_DND_PATH) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    reg = json.loads(path.read_text(encoding="utf-8"))
+    entries = list(reg.get("entries", []))
+    seen_ids = {str(e.get("id", "")) for e in entries}
+    for extra in SUPPLEMENTAL_DND_ENTRIES:
+        if extra["id"] not in seen_ids:
+            entries.append(dict(extra))
+            seen_ids.add(extra["id"])
+    reg["entries"] = entries
+    return reg
 
 
 def _strip_allowed_spans(text: str, exceptions: list[str]) -> str:
     """Remove ONLY exact matched allowed exception spans so compound queries never fail open."""
     residual = normalize_dnd_text(text)
+    if not exceptions or not residual:
+        return residual
     sorted_exc = sorted(
-        (normalize_dnd_text(e) for e in exceptions if e.strip()),
-        key=len,
-        reverse=True,
+        (n for e in exceptions if (n := normalize_dnd_text(e))),
+        key=lambda s: (-len(s), s),
     )
     for exc in sorted_exc:
-        if not exc:
-            continue
-        pat = re.compile(rf"(?<![a-z0-9]){re.escape(exc)}(?![a-z0-9])", flags=re.IGNORECASE)
-        residual = pat.sub(" ", residual)
-        residual = " ".join(residual.strip().split())
+        pat = re.compile(
+            rf"(?<![a-z0-9]){re.escape(exc)}(?![a-z0-9])",
+            flags=re.IGNORECASE | re.ASCII,
+        )
+        while True:
+            nxt = normalize_dnd_text(pat.sub(" ", residual))
+            if nxt == residual:
+                break
+            residual = nxt
+            if not residual:
+                return ""
     return residual
 
 
@@ -305,11 +342,13 @@ def match_dnd(query: str, registry: dict[str, Any]) -> dict[str, Any] | None:
             if not al:
                 continue
             if res_lower == al or re.search(
-                rf"(?<![a-z0-9]){re.escape(al)}(?![a-z0-9])", res_lower
+                rf"(?<![a-z0-9]){re.escape(al)}(?![a-z0-9])",
+                res_lower,
+                flags=re.ASCII,
             ):
                 return entry
         for pat in entry.get("patterns", []):
-            if re.search(pat, residual, flags=re.IGNORECASE):
+            if re.search(pat, residual, flags=re.IGNORECASE | re.ASCII):
                 return entry
     return None
 

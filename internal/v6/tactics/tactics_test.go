@@ -1,6 +1,7 @@
 package tactics
 
 import (
+	"autoresearcher/internal/novelty"
 	"autoresearcher/internal/novelty/testdata/testkeys"
 	"context"
 	"errors"
@@ -14,12 +15,16 @@ import (
 )
 
 func TestFindRepoRootAndPython(t *testing.T) {
+	t.Setenv("AR_V6_PYTHON", "/nonexistent/ar-v6-python-hijack")
 	root, py, err := FindRepoRootAndPython()
 	if err != nil {
 		t.Fatalf("FindRepoRootAndPython: %v", err)
 	}
 	if root == "" || py == "" {
 		t.Fatalf("unexpected empty values: root=%q py=%q", root, py)
+	}
+	if py == "/nonexistent/ar-v6-python-hijack" {
+		t.Fatalf("FindRepoRootAndPython must ignore AR_V6_PYTHON env var, got %q", py)
 	}
 }
 
@@ -138,7 +143,7 @@ func TestRepairRejectsUnenforcedSandbox(t *testing.T) {
 		t.Fatalf("expected partial enforced result to propagate, got res=%+v err=%v", resOK, errOK)
 	}
 
-	// 2. End-to-end Repair() with stub AR_V6_PYTHON emitting sandbox_enforced:false on exit 0 and exit 1.
+	// 2. End-to-end Repair() with explicit test-only PythonBin stub emitting sandbox_enforced:false on exit 0 and exit 1.
 	for _, tc := range []struct {
 		name     string
 		exitCode string
@@ -162,7 +167,6 @@ func TestRepairRejectsUnenforcedSandbox(t *testing.T) {
 			if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
 				t.Fatalf("write stub: %v", err)
 			}
-			t.Setenv("AR_V6_PYTHON", stub)
 			r := testkeys.Lean(t, inPath, "hole_rfl", "unenforced-"+tc.name)
 			res, err := Repair(context.Background(), RepairOptions{
 				Clearance:  r.Config,
@@ -171,6 +175,7 @@ func TestRepairRejectsUnenforcedSandbox(t *testing.T) {
 				Out:        outPath,
 				Track:      "track0",
 				ProblemID:  "unenforced-" + tc.name,
+				PythonBin:  stub,
 			})
 			if err == nil || !strings.Contains(err.Error(), "sandbox enforcement") {
 				t.Fatalf("expected sandbox enforcement error, got res=%+v err=%v", res, err)
@@ -179,5 +184,97 @@ func TestRepairRejectsUnenforcedSandbox(t *testing.T) {
 				t.Fatalf("expected zero RepairResult{}, got %+v", res)
 			}
 		})
+	}
+}
+
+func TestCompressEnforcesClearanceBeforeSpawningPython(t *testing.T) {
+	tmp := t.TempDir()
+	chal := filepath.Join(tmp, "Challenge.lean")
+	sol := filepath.Join(tmp, "Solution.lean")
+	out := filepath.Join(tmp, "Out.lean")
+	marker := filepath.Join(tmp, "python_spawned.marker")
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sol, []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	canary := filepath.Join(tmp, "canary_py.sh")
+	script := fmt.Sprintf(
+		"#!/bin/sh\ntouch %q\nprintf '{\"verified\":true,\"target_decl\":\"ok_t\"}\\n'\nexit 0\n",
+		marker,
+	)
+	if err := os.WriteFile(canary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Negative: missing clearance must fail closed before spawning Python.
+	if _, err := Compress(context.Background(), CompressOptions{
+		Challenge: chal,
+		Solution:  sol,
+		Target:    "ok_t",
+		Out:       out,
+		Track:     "track0",
+		ProblemID: "comp-neg",
+		PythonBin: canary,
+	}); err == nil {
+		t.Fatal("expected Compress to fail without clearance")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("Python canary was spawned despite missing clearance: %v", err)
+	}
+
+	// Negative: archive replay must be rejected before spawning Python.
+	k := testkeys.New(t)
+	snap, err := novelty.ResolveTargetSnapshot(chal, novelty.Lean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archPath := filepath.Join(tmp, "archive.json")
+	am := novelty.ArchiveManifest{
+		SchemaVersion: 3,
+		Entries:       []novelty.ArchiveEntry{{ChallengeSHA256: snap.Digest(), TargetDecl: "ok_t"}},
+	}
+	testkeys.Write(t, archPath, novelty.ArchiveEnvelope{
+		Manifest:  am,
+		Signature: testkeys.SignArchive(k.Priv["owner"], am),
+	})
+	archCfg := k.Config
+	archCfg.ClearancePath = ""
+	archCfg.ReplayArchive = true
+	archCfg.ArchiveManifest = archPath
+	if _, err := Compress(context.Background(), CompressOptions{
+		Clearance: archCfg,
+		Challenge: chal,
+		Solution:  sol,
+		Target:    "ok_t",
+		Out:       out,
+		Track:     "track0",
+		ProblemID: "comp-arch",
+		PythonBin: canary,
+	}); err == nil {
+		t.Fatal("expected Compress to reject archive_replay clearance")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("Python canary was spawned on archive_replay clearance: %v", err)
+	}
+
+	// Positive: valid Ed25519 clearance invokes Python cleanly.
+	r := testkeys.Lean(t, chal, "ok_t", "comp-pos")
+	res, err := Compress(context.Background(), CompressOptions{
+		Clearance: r.Config,
+		Challenge: chal,
+		Solution:  sol,
+		Target:    "ok_t",
+		Out:       out,
+		Track:     r.Track,
+		ProblemID: r.ProblemID,
+		PythonBin: canary,
+	})
+	if err != nil || !res.Verified {
+		t.Fatalf("expected Compress to succeed with valid clearance, got res=%+v err=%v", res, err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("expected Python canary to execute with valid clearance: %v", err)
 	}
 }

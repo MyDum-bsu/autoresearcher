@@ -1,10 +1,10 @@
-"""Publication-grade vector PDF figure generator for Autoresearcher v6 manuscripts.
+"""Publication-grade vector PDF figure generator for Autoresearcher manuscripts.
 
 Generates:
   - fig_dag.pdf:       Clean layered Lemma Dependency DAG parsed from Lean 4 sources
   - fig_evolution.pdf: Evolutionary fitness / bound convergence & dead-branch pruning curve
-  - fig_geometry.pdf:  Geometric/mathematical visual (Jensen variance defect / Delsarte polynomial /
-                       or telemetry efficiency breakdown) with academic serif typography
+  - fig_geometry.pdf:  Recorded telemetry stage counts & measured Lean/search stage latencies
+                       (renders honest empty-state panels when telemetry is absent; zero synthetic data)
 """
 
 from __future__ import annotations
@@ -222,35 +222,75 @@ def render_fig_evolution(
     plt.close(fig)
 
 
+def _render_empty_panel(ax: Any, title_txt: str, message: str) -> None:
+    ax.set_facecolor(WELL)
+    ax.text(
+        0.5,
+        0.52,
+        message,
+        ha="center",
+        va="center",
+        fontsize=9.2,
+        color=MUTED,
+        transform=ax.transAxes,
+    )
+    ax.set_title(title_txt, fontsize=9.8, fontweight="bold", pad=8)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for sp_name in ("top", "right", "bottom", "left"):
+        ax.spines[sp_name].set_color(RULE)
+
+
 def render_fig_geometry(
     evolution: dict[str, Any] | None,
     telemetry: dict[str, Any] | None,
     out_pdf: pathlib.Path,
 ) -> None:
-    """Render an analytical geometry & exact-certificate profile figure."""
+    """Render recorded telemetry and search profile figures without synthetic curves (SEC-12)."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.8, 3.4), facecolor="white")
     fig.subplots_adjust(wspace=0.35)
 
-    # Left panel: Exact Jensen quadratic convexity gap / variance defect profile on t in [0, 1].
-    t = np.linspace(0.0, 1.0, 200)
-    a_val, b_val = 2.0, -1.0
-    convex_comb_sq = (t * a_val + (1.0 - t) * b_val) ** 2
-    weighted_sq = t * (a_val**2) + (1.0 - t) * (b_val**2)
-    defect = t * (1.0 - t) * (a_val - b_val) ** 2
-
-    ax1.plot(t, weighted_sq, color=FOREST, linewidth=2.0, label=r"$t a^2 + (1-t) b^2$")
-    ax1.plot(t, convex_comb_sq, color=TERRACOTTA, linewidth=2.0, linestyle="--", label=r"$(ta + (1-t)b)^2$")
-    ax1.fill_between(t, convex_comb_sq, weighted_sq, color=BRASS, alpha=0.18, label=r"Defect $t(1-t)(a-b)^2$")
-    ax1.set_title("Exact Convexity Gap Profile ($a=2, b=-1$)", fontsize=9.8, fontweight="bold", pad=8)
-    ax1.set_xlabel(r"Convex weight $t \in [0, 1]$", fontsize=9)
-    ax1.set_ylabel("Value", fontsize=9)
-    ax1.grid(True, linestyle=":", color=RULE)
-    ax1.spines["top"].set_visible(False)
-    ax1.spines["right"].set_visible(False)
-    ax1.legend(frameon=False, fontsize=7.6, loc="upper left")
-
-    # Right panel: Telemetry stage latency / cascade profile or variance defect peak.
     events = (telemetry or {}).get("events") or []
+    hist = validate_evolution_history(evolution)
+
+    # Left panel: recorded per-stage event counts from telemetry, or archive niche growth from evolution,
+    # or an honest empty-state panel (NEVER a hardcoded synthetic curve).
+    if events:
+        stage_counts: dict[str, int] = {}
+        for ev in events:
+            st = str(ev.get("stage") or "unknown")[:22]
+            stage_counts[st] = stage_counts.get(st, 0) + 1
+        stages = list(stage_counts.keys())
+        counts = [stage_counts[s] for s in stages]
+        y_pos = np.arange(len(stages))
+        ax1.barh(y_pos, counts, color=BRASS, alpha=0.85, height=0.52)
+        ax1.set_yticks(y_pos)
+        ax1.set_yticklabels(stages, fontsize=8)
+        ax1.invert_yaxis()
+        ax1.set_xlabel("Recorded events", fontsize=9)
+        ax1.set_title("Recorded Telemetry Events by Stage", fontsize=9.8, fontweight="bold", pad=8)
+        ax1.grid(True, axis="x", linestyle=":", color=RULE)
+        ax1.spines["top"].set_visible(False)
+        ax1.spines["right"].set_visible(False)
+    elif hist:
+        gens = [int(h["generation"]) if "generation" in h else i for i, h in enumerate(hist)]
+        niches = [int(h.get("archive_niches", 0)) for h in hist]
+        ax1.plot(gens, niches, marker="s", linewidth=2.0, color=FOREST, label="Archive niches")
+        ax1.set_title("Recorded MAP-Elites Archive Coverage", fontsize=9.8, fontweight="bold", pad=8)
+        ax1.set_xlabel("Generation", fontsize=9)
+        ax1.set_ylabel("Populated niches", fontsize=9)
+        ax1.grid(True, linestyle=":", color=RULE)
+        ax1.spines["top"].set_visible(False)
+        ax1.spines["right"].set_visible(False)
+        ax1.legend(frameon=False, fontsize=7.8, loc="lower right")
+    else:
+        _render_empty_panel(
+            ax1,
+            "Recorded Telemetry Events by Stage",
+            "No telemetry events recorded\nfor this proof bundle",
+        )
+
+    # Right panel: measured stage latency from telemetry, or honest empty-state panel.
     if events:
         labels = [str(e.get("stage") or f"ev{i}")[:22] for i, e in enumerate(events[-6:])]
         lats = [float(e.get("repl_latency_ms", 0.0)) for e in events[-6:]]
@@ -259,18 +299,17 @@ def render_fig_geometry(
         ax2.set_yticks(y_pos)
         ax2.set_yticklabels(labels, fontsize=8)
         ax2.invert_yaxis()
-        ax2.set_xlabel("Verified stage latency (ms)", fontsize=9)
+        ax2.set_xlabel("Measured stage latency (ms)", fontsize=9)
         ax2.set_title("Measured Lean / Search Stage Latency", fontsize=9.8, fontweight="bold", pad=8)
         ax2.grid(True, axis="x", linestyle=":", color=RULE)
+        ax2.spines["top"].set_visible(False)
+        ax2.spines["right"].set_visible(False)
     else:
-        ax2.plot(t, defect, color=FOREST, linewidth=2.0)
-        ax2.fill_between(t, 0, defect, color=FOREST, alpha=0.12)
-        ax2.set_title("Variance Defect $t(1-t)(a-b)^2$", fontsize=9.8, fontweight="bold", pad=8)
-        ax2.set_xlabel(r"$t \in [0,1]$", fontsize=9)
-        ax2.set_ylabel("Defect", fontsize=9)
-        ax2.grid(True, linestyle=":", color=RULE)
-    ax2.spines["top"].set_visible(False)
-    ax2.spines["right"].set_visible(False)
+        _render_empty_panel(
+            ax2,
+            "Measured Lean / Search Stage Latency",
+            "No stage latency telemetry recorded\nfor this proof bundle",
+        )
 
     reject_symlink_chain(out_pdf, out_pdf.name)
     out_pdf.parent.mkdir(parents=True, exist_ok=True)

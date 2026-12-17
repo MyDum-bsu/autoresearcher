@@ -123,6 +123,8 @@ def validate_receipt_and_sources(
 
     if not isinstance(receipt, dict) or not receipt:
         raise ValueError("audit receipt is empty or not a JSON object")
+    if receipt.get("outcome") == "archive_replay":
+        raise ValueError("refusing to publish archive_replay receipt (SEC-09)")
     if receipt.get("status") != "verified":
         raise ValueError(f"refusing to publish unverified receipt (status={receipt.get('status')!r})")
     if receipt.get("comparator_pass") is not True:
@@ -223,6 +225,8 @@ def _run_live_verifier_replay(
 
 def _assert_receipts_match(supplied: dict[str, Any], live: dict[str, Any]) -> None:
     """Assert 100% agreement between a caller-supplied receipt and the live verifier replay."""
+    if supplied.get("outcome") == "archive_replay" or live.get("outcome") == "archive_replay":
+        raise ValueError("refusing to publish archive_replay receipt (SEC-09)")
     for bool_key in ("comparator_pass", "leanchecker_pass"):
         if supplied.get(bool_key) is not True or live.get(bool_key) is not True:
             raise ValueError(f"receipt mismatch on {bool_key}")
@@ -271,7 +275,7 @@ def publish_bundle(
     verifier_bin: pathlib.Path | None = None,
     target_decl: str = "",
     challenge_decl: str = "",
-    title: str = "Autoresearcher v6 Verified Proof",
+    title: str = "Autoresearcher Verified Proof",
     telemetry_db: pathlib.Path | None = None,
     evolution_log: pathlib.Path | None = None,
     screenshot: bool = False,
@@ -424,7 +428,7 @@ def main() -> int:
     parser.add_argument("--challenge-decl", default="")
     parser.add_argument("--verifier-bin", required=True, type=pathlib.Path)
     parser.add_argument("--out", required=True, type=pathlib.Path)
-    parser.add_argument("--title", default="Autoresearcher v6 Verified Proof")
+    parser.add_argument("--title", default="Autoresearcher Verified Proof")
     parser.add_argument("--telemetry-db", type=pathlib.Path, default=None)
     parser.add_argument("--evolution-log", type=pathlib.Path, default=None)
     parser.add_argument("--screenshot", action="store_true")

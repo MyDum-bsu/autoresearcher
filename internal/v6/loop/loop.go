@@ -16,12 +16,25 @@ import (
 	"autoresearcher/internal/telemetry"
 	"autoresearcher/internal/v6/tactics"
 	"autoresearcher/internal/v6/tracks"
+	"autoresearcher/internal/v6/verifier"
 )
 
-// Options configures `ar-v6 loop`.
+// CertVerifyConfig binds an emitted evolutionary Cert.lean to a frozen Challenge.lean
+// and Ed25519 Lean clearance for real kernel verification via verifier.Verify.
+type CertVerifyConfig struct {
+	ChallengePath string
+	TargetDecl    string
+	ChallengeDecl string
+	LeanRoot      string
+	Clearance     novelty.Config
+}
+
+// Options configures `autoresearcher loop`.
 type Options struct {
 	Clearance   novelty.Config
 	catalog     *tracks.Catalog
+	repoRoot    string
+	CertVerify  *CertVerifyConfig
 	Track       string
 	MaxWaves    int
 	Infinite    bool
@@ -40,10 +53,13 @@ type WaveResult struct {
 	ProblemTitle          string  `json:"problem_title"`
 	Strategy              string  `json:"strategy,omitempty"`
 	Evaluator             string  `json:"evaluator"`
+	EvaluatorSHA256       string  `json:"evaluator_sha256,omitempty"`
 	DryRun                bool    `json:"dry_run"`
 	DNDChecked            bool    `json:"dnd_checked"`
 	BestFitness           float64 `json:"best_fitness,omitempty"`
-	Certified             bool    `json:"certified"`
+	EvaluatorCertified    bool    `json:"evaluator_certified"`
+	KernelVerified        bool    `json:"kernel_verified"`
+	CertPath              string  `json:"cert_path,omitempty"`
 	PrunedBranches        int     `json:"pruned_branches,omitempty"`
 	TacticCascadeAttempts int     `json:"tactic_cascade_attempts,omitempty"`
 	TacticCascadeHits     int     `json:"tactic_cascade_hits,omitempty"`
@@ -130,6 +146,9 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 	repoRoot, pyBin, err := tactics.FindRepoRootAndPython()
 	if err != nil {
 		return Summary{}, err
+	}
+	if opts.repoRoot != "" {
+		repoRoot = opts.repoRoot
 	}
 	outDir := opts.OutDir
 	if outDir != "" {
@@ -218,7 +237,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			continue
 		}
 
-		req, err := waveRequest(repoRoot, opts, prob, wave)
+		req, evalBundle, err := waveRequestWithBundle(repoRoot, opts, prob, wave)
 		if err != nil {
 			return sum, err
 		}
@@ -297,7 +316,8 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			}
 
 			wr.Status = status
-			wr.Certified = false
+			wr.EvaluatorCertified = false
+			wr.KernelVerified = false
 			wr.TacticCascadeAttempts = repairRes.TacticCascadeAttempts
 			wr.TacticCascadeHits = repairRes.TacticCascadeHits
 			wr.SorryBefore = repairRes.SorryBefore
@@ -315,7 +335,8 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			continue
 		}
 
-		// Live evolutionary_witness wave: execute problem-specific AlphaEvolve evaluator with actual problem parameters.
+		// Live evolutionary_witness wave: execute problem-specific AlphaEvolve evaluator
+		// using all four composite-hash-pinned immutable modules.
 		evOut := filepath.Join(waveDir, "evolve_out.json")
 		leanCert := filepath.Join(waveDir, "Cert.lean")
 		evalName := prob.Evaluator
@@ -323,18 +344,23 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 			return sum, fmt.Errorf("problem %s has strategy=%q but missing evaluator", prob.ID, strategy)
 		}
 		params := req.Params
-		evaluatorPath, err := authorized.MaterializeImmutableTarget(waveDir)
+		matBundle, err := evalBundle.Materialize(waveDir, authorized.Bytes())
 		if err != nil {
 			return sum, err
 		}
 		args := []string{
-			"-B", "-c", loadEvaluator, evaluatorPath,
+			"-B", "-c", loadEvaluator,
+			matBundle.LeanCertEmit,
+			matBundle.IslandArchive,
+			matBundle.Evaluators,
+			matBundle.Runner,
 			"--problem", evalName,
 			"--dim", fmt.Sprint(params["problemDim"]),
 			"--generations", fmt.Sprint(params["generations"]),
 			"--pop-size", fmt.Sprint(params["pop_size"]),
 			"--islands", fmt.Sprint(params["islands"]),
 			"--seed", fmt.Sprint(params["seed"]),
+			"--wave", fmt.Sprint(wave),
 			"--out", evOut,
 			"--emit-lean", leanCert,
 			"--run-id", opts.RunID,
@@ -365,10 +391,32 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		if jerr := json.Unmarshal(rawEv, &parsed); jerr != nil {
 			return sum, jerr
 		}
+		wr.EvaluatorSHA256 = evalBundle.CompositeSHA256
 		wr.BestFitness = parsed.BestFitness
-		wr.Certified = parsed.BestCertified
+		wr.EvaluatorCertified = parsed.BestCertified
+		wr.KernelVerified = false
 		wr.PrunedBranches = parsed.PrunedBranches
-		if err := store.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.Certified); err != nil {
+		if st, serr := os.Stat(leanCert); serr == nil && st.Mode().IsRegular() {
+			wr.CertPath = leanCert
+			if parsed.BestCertified && opts.CertVerify != nil {
+				certReceipt := filepath.Join(waveDir, "cert_audit_receipt.json")
+				rec, vErr := verifier.Verify(ctx, verifier.Options{
+					Clearance:     opts.CertVerify.Clearance,
+					Track:         opts.Track,
+					ProblemID:     prob.ID,
+					ChallengePath: opts.CertVerify.ChallengePath,
+					SolutionPath:  leanCert,
+					TargetDecl:    opts.CertVerify.TargetDecl,
+					ChallengeDecl: opts.CertVerify.ChallengeDecl,
+					ReceiptPath:   certReceipt,
+					LeanRoot:      opts.CertVerify.LeanRoot,
+				})
+				if vErr == nil && rec.Status == "verified" && rec.ComparatorPass && rec.LeancheckerPass && rec.SandboxEnforced && rec.SorryCount == 0 && rec.Outcome != "archive_replay" {
+					wr.KernelVerified = true
+				}
+			}
+		}
+		if err := store.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.EvaluatorCertified); err != nil {
 			return sum, err
 		}
 		wr.ElapsedMS = time.Since(t0).Milliseconds()
@@ -401,23 +449,42 @@ func problemDim(prob tracks.Problem) int {
 	return 5
 }
 
-// Load the authenticated module under its real import name before runner.py
-// imports make_evaluator. No workspace evaluator or bytecode cache is read.
-const loadEvaluator = `import sys, types, runpy
-path = sys.argv.pop(1)
-name = 'engine.v6.evolve.evaluators'
-module = types.ModuleType(name)
-module.__file__ = path
-module.__package__ = 'engine.v6.evolve'
-sys.modules[name] = module
-with open(path, 'rb') as source:
-    exec(compile(source.read(), path, 'exec'), module.__dict__)
-runpy.run_module('engine.v6.evolve.runner', run_name='__main__')`
+// Load all four composite-hash-pinned modules from their immutable materialized
+// snapshots before executing runner.py as __main__. No workspace evolve module
+// or bytecode cache is read.
+const loadEvaluator = `import importlib, sys, types
+lean_cert_path, island_path, eval_path, runner_path = sys.argv[1:5]
+del sys.argv[1:5]
+pkg = importlib.import_module('engine.v6.evolve')
+def _load(sub, path):
+    fq = 'engine.v6.evolve.' + sub
+    mod = types.ModuleType(fq)
+    mod.__file__ = path
+    mod.__package__ = 'engine.v6.evolve'
+    sys.modules[fq] = mod
+    setattr(pkg, sub, mod)
+    with open(path, 'rb') as source:
+        exec(compile(source.read(), path, 'exec'), mod.__dict__)
+    return mod
+_load('lean_cert_emit', lean_cert_path)
+_load('island_archive', island_path)
+_load('evaluators', eval_path)
+main_mod = types.ModuleType('__main__')
+main_mod.__file__ = runner_path
+main_mod.__package__ = 'engine.v6.evolve'
+sys.modules['__main__'] = main_mod
+with open(runner_path, 'rb') as source:
+    exec(compile(source.read(), runner_path, 'exec'), main_mod.__dict__)`
 
 func waveRequest(root string, opts Options, p tracks.Problem, wave int) (novelty.Request, error) {
+	req, _, err := waveRequestWithBundle(root, opts, p, wave)
+	return req, err
+}
+
+func waveRequestWithBundle(root string, opts Options, p tracks.Problem, wave int) (novelty.Request, *EvaluatorBundle, error) {
 	r := novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: p.ID, Title: p.Title, Statement: p.Summary}
 	if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(p.ID) {
-		return r, errors.New("invalid catalog id")
+		return r, nil, errors.New("invalid catalog id")
 	}
 	if st, err := os.Stat(r.Config.ClearancePath); err == nil && st.IsDir() {
 		r.Config.ClearancePath = filepath.Join(r.Config.ClearancePath, fmt.Sprintf("wave_%03d_%s.json", wave, p.ID))
@@ -441,20 +508,24 @@ func waveRequest(root string, opts Options, p tracks.Problem, wave int) (novelty
 			}
 			snap, err := novelty.ResolveTargetSnapshot(path, r.Kind)
 			if err != nil {
-				return r, err
+				return r, nil, err
 			}
 			r.Path = path
 			r.Snapshot = snap
 			r.TargetDecl = snap.Declaration()
 			if r.TargetDecl == "" {
-				return r, novelty.ErrMissingTarget
+				return r, nil, novelty.ErrMissingTarget
 			}
-			return r, nil
+			return r, nil, nil
 		}
-		return r, novelty.ErrMissingTarget
+		return r, nil, novelty.ErrMissingTarget
 	}
 	if p.Evaluator == "" {
-		return r, novelty.ErrMissingTarget
+		return r, nil, novelty.ErrMissingTarget
+	}
+	bundle, err := LoadEvaluatorBundle(root)
+	if err != nil {
+		return r, nil, err
 	}
 	r.Kind = novelty.Evolution
 	r.Path = filepath.Join(root, "engine/v6/evolve/evaluators.py")
@@ -477,7 +548,13 @@ func waveRequest(root string, opts Options, p tracks.Problem, wave int) (novelty
 	r.Params["pop_size"] = 8
 	r.Params["islands"] = 3
 	r.Params["seed"] = 20261214 + wave
-	var err error
+	r.Params["evaluator_sha256"] = bundle.CompositeSHA256
 	r.Snapshot, err = novelty.ResolveTargetSnapshot(r.Path, r.Kind)
-	return r, err
+	if err != nil {
+		return r, nil, err
+	}
+	if r.Snapshot.Digest() != bundle.FileHashes["evaluators.py"] {
+		return r, nil, errors.New("evaluators.py changed during bundle pinning")
+	}
+	return r, bundle, nil
 }

@@ -40,6 +40,7 @@ def run_evolution(
     run_id: str = "evolve-run",
     track: str = "track2",
     problem_id: str = "",
+    wave: int = 1,
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
@@ -94,6 +95,7 @@ def run_evolution(
         "problem": problem,
         "problem_id": problem_id or problem,
         "dim": dim,
+        "wave": int(wave),
         "params": dict(params or {}),
         "generations_completed": generations,
         "pop_size": pop_size,
@@ -117,15 +119,17 @@ def run_evolution(
         out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     if telemetry_db is not None:
-        # P1-10: AlphaEvolve witness evaluation MUST log comparator_pass=False until verified by `ar-v6 verify`!
+        # P1-10 / P2-02: AlphaEvolve witness evaluation MUST log comparator_pass=False
+        # until verified by `autoresearcher verify`, and record the actual loop wave number!
         log_event(
             telemetry_db,
             {
                 "run_id": run_id,
                 "track": track,
                 "problem_id": problem_id or f"{problem}_d{dim}",
-                "wave": generations,
+                "wave": int(wave),
                 "stage": "alphaevolve_search",
+                "source": "loop",
                 "lemma_name": problem_id or f"{problem}_d{dim}",
                 "sorry_before": 0,
                 "sorry_after": 0,
@@ -158,6 +162,7 @@ def main() -> int:
     parser.add_argument("--run-id", default="evolve-run")
     parser.add_argument("--track", default="track2")
     parser.add_argument("--problem-id", default="")
+    parser.add_argument("--wave", type=int, default=1)
     args = parser.parse_args()
 
     parsed_params: dict[str, Any] | None = None
@@ -180,6 +185,7 @@ def main() -> int:
         run_id=args.run_id,
         track=args.track,
         problem_id=args.problem_id,
+        wave=args.wave,
         params=parsed_params,
     )
     print(

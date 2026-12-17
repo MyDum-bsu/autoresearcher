@@ -2,6 +2,7 @@ package tactics
 
 import (
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/v6/verifier"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -33,6 +34,7 @@ type RepairOptions struct {
 	Wave                       int
 	Stage                      string
 	Timeout                    time.Duration
+	PythonBin                  string
 }
 
 // RepairResult captures the JSON output of engine.v6.apollo_cascade.
@@ -67,6 +69,7 @@ type CompressOptions struct {
 	RunID       string
 	Track       string
 	ProblemID   string
+	PythonBin   string
 }
 
 // CompressResult captures the JSON output of engine.v6.compressor.
@@ -102,9 +105,6 @@ func FindRepoRootAndPython() (repoRoot, pyBin string, err error) {
 			return "", "", fmt.Errorf("could not locate engine/v6/apollo_cascade.py from %s", wd)
 		}
 		dir = parent
-	}
-	if v := os.Getenv("AR_V6_PYTHON"); v != "" {
-		return repoRoot, v, nil
 	}
 	venvPy := filepath.Join(repoRoot, ".venv", "bin", "python")
 	if _, serr := os.Stat(venvPy); serr == nil {
@@ -189,6 +189,9 @@ func Repair(ctx context.Context, opts RepairOptions) (RepairResult, error) {
 	if err != nil {
 		return RepairResult{}, err
 	}
+	if opts.PythonBin != "" {
+		pyBin = opts.PythonBin
+	}
 	runCtx, cancel, effTimeout := boundedRepairContext(ctx, opts.Timeout)
 	defer cancel()
 
@@ -223,12 +226,26 @@ func Compress(ctx context.Context, opts CompressOptions) (CompressResult, error)
 		strings.TrimSpace(opts.Target) == "" || strings.TrimSpace(opts.Out) == "" {
 		return CompressResult{}, fmt.Errorf("compressor requires non-empty Challenge, Solution, Target, and Out")
 	}
+	vOpts := verifier.Options{
+		Clearance:     opts.Clearance,
+		Track:         opts.Track,
+		ProblemID:     opts.ProblemID,
+		ChallengePath: opts.Challenge,
+		TargetDecl:    opts.Target,
+	}
+	auth, err := vOpts.Preflight(ctx)
+	if err != nil {
+		return CompressResult{}, err
+	}
+	if auth.Archive() {
+		return CompressResult{}, fmt.Errorf("compress requires fresh Ed25519 clearance, not archive_replay")
+	}
 	repoRoot, pyBin, err := FindRepoRootAndPython()
 	if err != nil {
 		return CompressResult{}, err
 	}
-	if opts.Clearance.Offline {
-		return CompressResult{}, fmt.Errorf("offline: runner disabled")
+	if opts.PythonBin != "" {
+		pyBin = opts.PythonBin
 	}
 	args := []string{
 		"-B", "-m", "engine.v6.compressor",

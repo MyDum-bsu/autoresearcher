@@ -1,7 +1,8 @@
-"""Generate and compile an arXiv-ready LaTeX paper (paper.tex -> paper.pdf) from a verified v6 package."""
+"""Generate and compile an arXiv-ready LaTeX paper (paper.tex -> paper.pdf) from a verified package."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import pathlib
 import subprocess
 from typing import Any
@@ -46,11 +47,34 @@ def render_paper_tex(
     lc_status = "PASS" if receipt.get("leanchecker_pass") is True else "FAIL"
 
     tel = telemetry or {}
-    cascade_rate = float(tel.get("tactic_cascade_hit_rate", 0.0)) * 100.0
-    med_lat = float(tel.get("median_repl_latency_ms", float(elapsed_ms)))
-    comp_ratio = float(tel.get("avg_compression_ratio", 1.0))
-    pruned = int(tel.get("total_pruned_branches", (evolution or {}).get("pruned_branches", 0)))
     total_events = int(tel.get("total_events", 0))
+    has_telemetry = telemetry is not None and total_events > 0
+    if has_telemetry:
+        cascade_str = f"{float(tel.get('tactic_cascade_hit_rate', 0.0)) * 100.0:.1f}\\%"
+        med_lat_str = f"{float(tel.get('median_repl_latency_ms', 0.0)):.1f} ms"
+        comp_ratio_str = f"{float(tel.get('avg_compression_ratio', 1.0)):.3f}"
+        telemetry_fig_caption = (
+            "Left: Recorded telemetry event counts grouped by pipeline stage. "
+            "Right: Measured per-stage Lean and search execution latency."
+        )
+        telemetry_fig_prose = (
+            "Figure~\\ref{fig:geometry} summarizes recorded telemetry stage counts and measured "
+            "stage latency"
+        )
+    else:
+        cascade_str = "n/a (no telemetry recorded)"
+        med_lat_str = "n/a (no telemetry recorded)"
+        comp_ratio_str = "n/a (no telemetry recorded)"
+        telemetry_fig_caption = (
+            "No telemetry events recorded for this proof bundle "
+            "(omitted \\texttt{--telemetry-db}; honest empty-state panels rendered with zero synthetic data)."
+        )
+        telemetry_fig_prose = (
+            "Figure~\\ref{fig:geometry} displays honest empty-state panels because no telemetry ledger "
+            "was supplied for this bundle"
+        )
+    pruned = int(tel.get("total_pruned_branches", (evolution or {}).get("pruned_branches", 0)))
+    generated_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     sol_rows = []
     for f in receipt.get("solution_files") or []:
@@ -123,8 +147,8 @@ def render_paper_tex(
 
 \title{{\textbf{{{_tex_escape(title)}}}\\
 \large Machine-Verified Formal Certificate and Discovery Audit}}
-\author{{Autoresearcher v6 Verification Pipeline}}
-\date{{December 14, 2026}}
+\author{{Autoresearcher Verification Pipeline}}
+\date{{{generated_utc}}}
 
 \begin{{document}}
 \maketitle
@@ -212,18 +236,16 @@ Declaration & Kind & Source Span & Upstream Dependencies \\
 \end{{table}}
 
 \clearpage
-\section{{Geometric Analysis and Evolutionary Witness Search}}
-In Autoresearcher~v6, algebraic and combinatorial candidates discovered by the multi-island
+\section{{Telemetry Profile and Evolutionary Witness Search}}
+In Autoresearcher, algebraic and combinatorial candidates discovered by the multi-island
 MAP-Elites evolutionary loop (\texttt{{engine.v6.evolve}}) are promoted to Lean~4 only after
 passing exact rational certification (\texttt{{fractions.Fraction}} and \texttt{{SymPy}}
-Sturm/root verification). Figure~\ref{{fig:geometry}} illustrates the analytical convexity gap
-and stage latency profile, while {evo_prose}
+Sturm/root verification). {telemetry_fig_prose}, while {evo_prose}
 
 \begin{{figure}}[h!]
 \centering
 \includegraphics[width=0.96\linewidth]{{fig_geometry.pdf}}
-\caption{{Left: Exact quadratic convexity gap $t a^2 + (1-t) b^2 - (ta + (1-t)b)^2 = t(1-t)(a-b)^2$
-on $t \in [0, 1]$. Right: Measured per-stage Lean and search execution latency.}}
+\caption{{{telemetry_fig_caption}}}
 \label{{fig:geometry}}
 \end{{figure}}
 
@@ -248,9 +270,9 @@ evolutionary witness search.
 Metric & Recorded Value \\
 \midrule
 Total Telemetry Events & {total_events} \\
-APOLLO Tactic Cascade Hit Rate & {cascade_rate:.1f}\% \\
-Median REPL / Stage Latency & {med_lat:.1f} ms \\
-Average Proof Compression Ratio & {comp_ratio:.3f} \\
+APOLLO Tactic Cascade Hit Rate & {cascade_str} \\
+Median REPL / Stage Latency & {med_lat_str} \\
+Average Proof Compression Ratio & {comp_ratio_str} \\
 Pruned Dead Branches & {pruned} \\
 Evolutionary Generations (\texttt{{{evo_problem}}}) & {evo_gens} \\
 Best Evolutionary Fitness & {evo_fit_str} \\
@@ -263,7 +285,7 @@ Exact Rational Witness Certified & {evo_cert} \\
 This manuscript, its vector figures, and the accompanying interactive HTML proof explorer
 (\texttt{{explorer.html}}) were generated deterministically from the verified receipt and
 SQLite telemetry ledger without manual transcription. Independent verification is reproducible
-offline via \texttt{{ar-v6 verify}} with \texttt{{LAKE\_NO\_CACHE=true}}.
+offline via \texttt{{autoresearcher verify}} with \texttt{{LAKE\_NO\_CACHE=true}}.
 
 \end{{document}}
 """

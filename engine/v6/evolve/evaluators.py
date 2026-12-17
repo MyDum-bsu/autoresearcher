@@ -16,7 +16,9 @@ Compatibility aliases:
 
 from __future__ import annotations
 
+import json
 import math
+import pathlib
 import random
 from dataclasses import dataclass
 from fractions import Fraction
@@ -815,7 +817,7 @@ class LonelyRunnerEvaluator(BaseEvaluator):
             "free_measure": str(free_measure),
             "counterexample_found": not ok,
             "exact_rational_verified": ok,
-            "certificate_scope": "lean_kernel_complete_witness_check",
+            "certificate_scope": "fixed_integer_distance_witness_only",
         }
         lean_src = emit_lonely_runner_lean_cert(cert) if ok else ""
         # Reward tighter (harder) verified velocity tuples; huge reward if a counterexample were found.
@@ -881,6 +883,54 @@ def _continued_fraction_max_pq(a: int, q: int) -> int:
     return max_pq
 
 
+@lru_cache(maxsize=1)
+def erdos36_registered_upper_bound() -> Fraction:
+    """Load the exact registered Erdos #36 upper record bound from the DND registry."""
+    candidates: list[pathlib.Path] = []
+    for start in (pathlib.Path(__file__).resolve().parent, pathlib.Path.cwd().resolve()):
+        cur = start
+        while True:
+            cand = cur / "research" / "v6" / "do_not_duplicate_2026_12.json"
+            if cand not in candidates:
+                candidates.append(cand)
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    for dnd_path in candidates:
+        if dnd_path.is_file():
+            reg = json.loads(dnd_path.read_text(encoding="utf-8"))
+            for entry in reg.get("entries", []):
+                if entry.get("id") == "dnd-erdos36-dec2026-records":
+                    for rec in entry.get("records", []):
+                        upper = rec.get("upper")
+                        if isinstance(upper, str) and upper.strip():
+                            return Fraction(upper.strip())
+    raise RuntimeError("could not load registered Erdos #36 upper bound from do_not_duplicate_2026_12.json")
+
+
+def _eval_erdos36_max_overlap(scaled: list[Fraction]) -> Fraction:
+    """Compute exact Erdos #36 overlap M(f) = 2 * sup_t int_0^1 f(x)(1 - f(x+t)) dx.
+
+    Since f is piecewise constant on n uniform bins in [0, 1] with mean 1/2
+    (corresponding to A, B partitioning {1..2N} with |A|=|B|=N), the convolution
+    is piecewise linear between grid shifts s/n, so the exact supremum over all
+    real shifts t equals max_s (2/n) * sum_{0 <= i, i+s < n} f_i (1 - f_{i+s}).
+    For constant f == 1/2, M(f) == 1/2; every valid f satisfies M(f) > 0.3806.
+    """
+    n = len(scaled)
+    max_overlap = Fraction(0)
+    for shift in range(-n + 1, n):
+        acc = Fraction(0)
+        for i in range(n):
+            j = i + shift
+            if 0 <= j < n:
+                acc += scaled[i] * (Fraction(1) - scaled[j])
+        val = (2 * acc) / n
+        if val > max_overlap:
+            max_overlap = val
+    return max_overlap
+
+
 SUPPORTED_FORMAL_WITNESS_PROBLEMS = frozenset(
     {
         "fc-erdos-0001",
@@ -939,24 +989,18 @@ class FormalConjectureWitnessEvaluator(BaseEvaluator):
         n = self.dim
         raw = [min(1.0, max(0.0, float(x))) for x in genome[:n]]
         scaled = project_exact_half_mean_step(raw, max_denom=500)
-
-        max_overlap = Fraction(0)
-        for shift in range(-n + 1, n):
-            acc = Fraction(0)
-            for i in range(n):
-                j = i + shift
-                if 0 <= j < n:
-                    acc += scaled[i] * (Fraction(1) - scaled[j])
-            val = acc / n
-            if val > max_overlap:
-                max_overlap = val
+        max_overlap = _eval_erdos36_max_overlap(scaled)
 
         exact_mean = sum(scaled, Fraction(0)) / n
-        certified = (
+        step_valid = (
             len(scaled) == n
             and all(Fraction(0) <= q <= Fraction(1) for q in scaled)
             and exact_mean == Fraction(1, 2)
         )
+        record_upper = erdos36_registered_upper_bound()
+        # SEC-13: certify ONLY when max_overlap strictly improves the registered record bound.
+        strictly_improves_record = step_valid and (max_overlap < record_upper)
+        certified = strictly_improves_record
         cert = {
             "problem": "fc-erdos-0036",
             "bins": n,
@@ -964,6 +1008,9 @@ class FormalConjectureWitnessEvaluator(BaseEvaluator):
             "exact_mean": str(exact_mean),
             "exact_max_overlap": str(max_overlap),
             "max_overlap_float": round(float(max_overlap), 6),
+            "registered_record_upper": str(record_upper),
+            "step_function_valid": step_valid,
+            "strictly_improves_record": strictly_improves_record,
             "lemma_queue": [
                 "step_function_bounds_0_1",
                 "step_function_integral_half",
@@ -973,13 +1020,17 @@ class FormalConjectureWitnessEvaluator(BaseEvaluator):
             "certificate_scope": "lean_rational_mean_check_plus_python_convolution",
         }
         lean_src = emit_erdos36_lean_cert(cert) if certified else ""
-        fitness = round(1.0 - float(max_overlap), 6) if certified else -100.0
+        fitness = round(1.0 - float(max_overlap), 6) if step_valid else -100.0
         return EvalResult(
             fitness=fitness,
             descriptor=(1 if certified else 0, min(9, int(float(max_overlap) * 20))),
             certified=certified,
             rational_cert=cert,
-            metadata={"bound": round(float(max_overlap), 6), "problem_id": "fc-erdos-0036"},
+            metadata={
+                "bound": round(float(max_overlap), 6),
+                "registered_record_upper": round(float(record_upper), 6),
+                "problem_id": "fc-erdos-0036",
+            },
             lean_cert_source=lean_src,
         )
 

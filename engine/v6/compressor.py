@@ -218,6 +218,7 @@ def _receipt_is_strictly_verified(receipt: dict[str, Any], target: str) -> bool:
         receipt.get("status") == "verified"
         and receipt.get("comparator_pass") is True
         and receipt.get("leanchecker_pass") is True
+        and receipt.get("sandbox_enforced") is True
         and receipt.get("sorry_count") == 0
         and receipt.get("target_decl") == target
     )
@@ -303,7 +304,8 @@ def compress_solution(
 ) -> dict[str, Any]:
     """Compress a Lean solution in 3 stages, fail-closed requiring zero-drift verification."""
     if verifier_bin is None:
-        verifier_bin = REPO_ROOT / "bin/ar-v6"
+        preferred = REPO_ROOT / "bin/autoresearcher"
+        verifier_bin = preferred if preferred.is_file() else (REPO_ROOT / "bin/ar-v6")
     t0 = time.perf_counter()
 
     _validate_no_symlinks(challenge_path, "challenge")
@@ -345,6 +347,7 @@ def compress_solution(
                     "problem_id": problem_id or target_decl,
                     "wave": 1,
                     "stage": "grh_compress",
+                    "source": "compress",
                     "lemma_name": target_decl,
                     "sorry_before": 0,
                     "sorry_after": 0,
@@ -436,6 +439,7 @@ def compress_solution(
                 "problem_id": problem_id or target_decl,
                 "wave": 1,
                 "stage": "grh_compress",
+                "source": "compress",
                 "lemma_name": target_decl,
                 "sorry_before": 0,
                 "sorry_after": 0,

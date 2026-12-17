@@ -464,7 +464,12 @@ end V6Cert.RamseyR{r}S{s}N{n}
 
 
 def emit_lonely_runner_lean_cert(cert: dict[str, Any]) -> str:
-    """Emit a Lean 4 rational witness theorem verifying min_i ||t* * v_i|| >= 1/n."""
+    """Emit a Lean 4 rational witness theorem verifying fixed-integer distances |t* * v_i - k_i| >= 1/n.
+
+    Provenance scope: `fixed_integer_distance_witness_only`.
+    Checks each moving speed against its chosen nearest integer k_i at a single witness time t*;
+    does NOT prove universal quantification over all integers k or all velocity tuples.
+    """
     if not cert.get("exact_rational_verified"):
         raise ValueError("refusing to emit Lonely Runner Lean certificate for uncertified instance")
     n = int(cert["n_runners"])
@@ -483,8 +488,10 @@ def emit_lonely_runner_lean_cert(cert: dict[str, Any]) -> str:
     return f"""import Mathlib.Tactic.NormNum
 
 /-! Auto-generated exact rational Lonely Runner witness for n = {n} runners.
-    Certificate scope: lean_kernel_complete_witness_check.
-    Verifies every moving velocity v_i satisfies ||t* * v_i|| >= 1/{n} at t* = {t_star}. -/
+    Certificate scope: fixed_integer_distance_witness_only.
+    Verifies each moving velocity v_i satisfies |t* * v_i - k_i| >= 1/{n} at t* = {t_star}
+    for fixed chosen integers k_i (does NOT prove universal quantification over all integers k
+    or the general Lonely Runner conjecture). -/
 
 namespace V6Cert.LonelyRunnerN{n}
 

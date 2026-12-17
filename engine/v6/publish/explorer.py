@@ -265,9 +265,15 @@ def build_explorer_html(
     total_loc = sum(int(f.get("loc", 0)) for f in sol_files)
 
     tel = telemetry or {}
-    cascade_rate = float(tel.get("tactic_cascade_hit_rate", 0.0)) * 100.0
-    med_latency = float(tel.get("median_repl_latency_ms", float(elapsed_ms)))
-    comp_ratio = float(tel.get("avg_compression_ratio", 1.0))
+    has_telemetry = telemetry is not None and int(tel.get("total_events", 0)) > 0
+    if has_telemetry:
+        cascade_display = f"{float(tel.get('tactic_cascade_hit_rate', 0.0)) * 100.0:.1f}%"
+        med_latency_display = f"{float(tel.get('median_repl_latency_ms', 0.0)):.0f} ms"
+        comp_ratio_display = f"{float(tel.get('avg_compression_ratio', 1.0)):.3f}"
+    else:
+        cascade_display = "n/a"
+        med_latency_display = "n/a"
+        comp_ratio_display = "n/a"
     pruned = int(tel.get("total_pruned_branches", (evolution or {}).get("pruned_branches", 0)))
     if telemetry is not None:
         proved_count = int(tel.get("proved_units", tel.get("proved_lemmas", 0)))
@@ -970,15 +976,15 @@ h2 {{
     <div class="kpi-strip">
       <div class="kpi well">
         <div class="audit-label">APOLLO Cascade Hit Rate</div>
-        <div class="kpi-val">{cascade_rate:.1f}%</div>
+        <div class="kpi-val">{cascade_display}</div>
       </div>
       <div class="kpi well">
         <div class="audit-label">Median REPL Latency</div>
-        <div class="kpi-val">{med_latency:.0f} ms</div>
+        <div class="kpi-val">{med_latency_display}</div>
       </div>
       <div class="kpi well">
         <div class="audit-label">Proof Compression Ratio</div>
-        <div class="kpi-val">{comp_ratio:.3f}</div>
+        <div class="kpi-val">{comp_ratio_display}</div>
       </div>
       <div class="kpi well">
         <div class="audit-label">Pruned Dead Branches</div>
