@@ -120,6 +120,6 @@ def test_readme_and_docs_match_cloudbuild_ci() -> None:
 
     docs = DOCS_PATH.read_text(encoding="utf-8")
     assert "gcloud builds triggers create github" in docs
-    assert "MyDum-bsu" in docs and "autoresearcher" in docs
+    assert "amidrent" in docs and "autoresearcher" in docs
     for pat in FORBIDDEN_HOST_OR_SECRET_RES:
         assert pat.search(docs) is None

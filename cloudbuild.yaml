@@ -1,4 +1,4 @@
-# Google Cloud Build CI pipeline for MyDum-bsu/autoresearcher.
+# Google Cloud Build CI pipeline for amidrent/autoresearcher.
 # Uses the default Cloud Build worker pool (Always Free tier; no custom billable machineType).
 # Trigger setup runbook: docs/CLOUD_BUILD_CI.md
 

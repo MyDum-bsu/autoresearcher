@@ -1,6 +1,6 @@
 # Google Cloud Build CI Setup
 
-`MyDum-bsu/autoresearcher` runs continuous integration on **Google Cloud Build** via the root [`cloudbuild.yaml`](../cloudbuild.yaml) configuration instead of GitHub Actions.
+`amidrent/autoresearcher` runs continuous integration on **Google Cloud Build** via the root [`cloudbuild.yaml`](../cloudbuild.yaml) configuration instead of GitHub Actions.
 
 ## Pipeline Overview
 
@@ -17,14 +17,14 @@
 
 ## Attaching a GitHub Trigger
 
-After connecting the Google Cloud Build GitHub App to `MyDum-bsu/autoresearcher` in your GCP project (`<GCP_PROJECT_ID>`), create push and pull-request triggers pointing at `cloudbuild.yaml`:
+After connecting the Google Cloud Build GitHub App to `amidrent/autoresearcher` in your GCP project (`<GCP_PROJECT_ID>`), create push and pull-request triggers pointing at `cloudbuild.yaml`:
 
 ```sh
 # Push trigger on main
 gcloud builds triggers create github \
   --project="<GCP_PROJECT_ID>" \
   --name="autoresearcher-main-ci" \
-  --repo-owner="MyDum-bsu" \
+  --repo-owner="amidrent" \
   --repo-name="autoresearcher" \
   --branch-pattern="^main$" \
   --build-config="cloudbuild.yaml"
@@ -33,7 +33,7 @@ gcloud builds triggers create github \
 gcloud builds triggers create github \
   --project="<GCP_PROJECT_ID>" \
   --name="autoresearcher-pr-ci" \
-  --repo-owner="MyDum-bsu" \
+  --repo-owner="amidrent" \
   --repo-name="autoresearcher" \
   --pull-request-pattern="^main$" \
   --comment-control="COMMENTS_ENABLED" \
