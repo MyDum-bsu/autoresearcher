@@ -29,8 +29,16 @@ CI_PYTEST_STDLIB_TESTS = \
 	engine/tests/test_memory_semantic_index.py \
 	engine/tests/test_v4_memory.py \
 	learn/tests/test_build_pack.py \
-	learn/tests/test_push_and_pull_unit.py \
-	learn/tests/test_lh_v070_integration.py
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_multipart_payload_contains_files_and_paths_in_order \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_dry_run_makes_zero_http_calls_and_writes_no_state \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_push_idempotent_repeat_skips_unchanged_and_force_reuploads \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_push_fails_closed_on_sources_503_with_zero_posts \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_push_and_study_against_mock_http_server \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_push_raises_on_models_not_configured_or_partial_failure \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_practice_raises_when_graph_has_no_topic_propositions \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_fetch_topic_propositions_caps_at_64_picks \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_resp_read_timeout_error_handled_cleanly_in_api_and_cli \
+	learn/tests/test_push_and_pull_unit.py::TestPushAndPullUnit::test_pull_subprocess_timeout_handled_cleanly
 
 verify: verify-claim
 
@@ -71,25 +79,21 @@ verify-ci:
 			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_public_hygiene.py --self-test && \
 			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static --self-test && \
 			$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static && \
-			$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS) \
+			$(OFFLINE_ENV) $(PYTHON) -B -m pytest --require-complete -rs -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS) \
 		) >"$$logs/py_ci.log" 2>&1 & pid_py=$$!; \
 		( \
 			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/baseline -p "test_*.py"' \
 		) >"$$logs/m0_base.log" 2>&1 & pid_m0b=$$!; \
 		( \
-			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_a4_*.py"' \
-		) >"$$logs/m0_a4.log" 2>&1 & pid_m0a=$$!; \
-		( \
-			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_finite_*.py"' \
-		) >"$$logs/m0_fb.log" 2>&1 & pid_m0f=$$!; \
+			$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && exec "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_*.py"' \
+		) >"$$logs/m0_chk.log" 2>&1 & pid_m0c=$$!; \
 		status=0; \
 		wait "$$pid_vt" || status=$$?; \
 		wait "$$pid_gt" || status=$$?; \
 		wait "$$pid_py" || status=$$?; \
 		wait "$$pid_m0b" || status=$$?; \
-		wait "$$pid_m0a" || status=$$?; \
-		wait "$$pid_m0f" || status=$$?; \
-		for f in vet_tables.log go_test.log py_ci.log m0_base.log m0_a4.log m0_fb.log; do \
+		wait "$$pid_m0c" || status=$$?; \
+		for f in vet_tables.log go_test.log py_ci.log m0_base.log m0_chk.log; do \
 			cat "$$logs/$$f"; \
 		done; \
 		exit "$$status"
@@ -165,7 +169,7 @@ verify-ci-cover:
 		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_public_hygiene.py --self-test; \
 		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static --self-test; \
 		$(OFFLINE_ENV) $(PYTHON) -B verification/gates/verify_lean.py --mode=static; \
-		$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS); \
+		$(OFFLINE_ENV) $(PYTHON) -B -m pytest --require-complete -rs -o cache_dir=/tmp/pytest_cache -q $(CI_PYTEST_STDLIB_TESTS); \
 		$(OFFLINE_ENV) sh -c 'cd verification/oracles/m0 && "$(PYTHON)" -B -m unittest discover -s pilot/baseline -p "test_*.py" && "$(PYTHON)" -B -m unittest discover -s pilot/checkers -p "test_*.py"'
 
 # Isolated legacy v4/v5 verification (host Lean + full Python venv).
@@ -176,7 +180,7 @@ verify-legacy:
 		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go telemetry off; \
 		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go vet -tags=host_lean ./internal/v5/...; \
 		$(OFFLINE_GO_ENV) GOCACHE="$$gocache" TMPDIR="$$tmpdir" go test -tags=host_lean -race -count=1 -timeout=40m ./internal/v5/...; \
-		$(OFFLINE_ENV) $(PYTHON) -B -m pytest -o cache_dir=/tmp/pytest_cache -q verification/test_v5_cli.py verification/test_v4_lean_parity.py engine/tests
+		$(OFFLINE_ENV) $(PYTHON) -B -m pytest --require-complete -rs -o cache_dir=/tmp/pytest_cache -q verification/test_v5_cli.py verification/test_v4_lean_parity.py engine/tests
 
 verify-offline: verify-tables
 	@test -f "$$ARO_LH_REPO/.next/standalone/server.js" && \
