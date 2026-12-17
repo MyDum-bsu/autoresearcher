@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -69,10 +70,14 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	if a.Name == "loogle_mathlib4" {
 		client.Timeout = 30 * time.Second
 	}
-	if req.URL.Host == "api.openalex.org" {
-		if err := a.s.paceOpenAlex(a.ctx); err != nil {
-			return nil, err
-		}
+	switch req.URL.Host {
+	case "api.openalex.org":
+		err = a.s.paceOpenAlex(a.ctx)
+	case "api.semanticscholar.org":
+		err = a.s.paceSemanticScholar(a.ctx)
+	}
+	if err != nil {
+		return nil, err
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -328,19 +333,32 @@ func (s *Sweeper) paceOpenAlex(ctx context.Context) error {
 	if pace <= 0 {
 		pace = 150 * time.Millisecond
 	}
+	return paceRequest(ctx, &s.openAlexMu, &s.nextOpenAlex, pace)
+}
+
+// Semantic Scholar shares one request per second across all API endpoints.
+func (s *Sweeper) paceSemanticScholar(ctx context.Context) error {
+	pace := s.s2Pace
+	if pace <= 0 {
+		pace = 1150 * time.Millisecond
+	}
+	return paceRequest(ctx, &s.s2Mu, &s.nextS2, pace)
+}
+
+func paceRequest(ctx context.Context, mu *sync.Mutex, next *time.Time, pace time.Duration) error {
 	for {
-		s.openAlexMu.Lock()
+		mu.Lock()
 		if err := ctx.Err(); err != nil {
-			s.openAlexMu.Unlock()
+			mu.Unlock()
 			return err
 		}
-		wait := time.Until(s.nextOpenAlex)
+		wait := time.Until(*next)
 		if wait <= 0 {
-			s.nextOpenAlex = time.Now().Add(pace)
-			s.openAlexMu.Unlock()
+			*next = time.Now().Add(pace)
+			mu.Unlock()
 			return nil
 		}
-		s.openAlexMu.Unlock()
+		mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

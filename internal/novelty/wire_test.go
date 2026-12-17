@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,6 +73,78 @@ func TestOpenAlexPacingAcrossAdapters(t *testing.T) {
 		}
 		unused := &Sweeper{}
 		if err := unused.paceOpenAlex(ctx); !errors.Is(err, context.DeadlineExceeded) || !unused.nextOpenAlex.IsZero() {
+			t.Fatal("canceled request consumed a pacing slot")
+		}
+	})
+}
+
+func TestSemanticScholarPacingAcrossEndpoints(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const pace = 1150 * time.Millisecond
+		const papers = "https://api.semanticscholar.org/graph/v1/paper/"
+		var mu sync.Mutex
+		var starts []time.Time
+		s := &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			starts = append(starts, time.Now())
+			mu.Unlock()
+			w := httptest.NewRecorder()
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/graph/v1/paper/first":
+				fmt.Fprint(w, `{"paperId":"first"}`)
+			case r.URL.Query().Get("offset") == "1":
+				fmt.Fprint(w, `{"total":2,"data":[{"paperId":"second"}]}`)
+			default:
+				fmt.Fprint(w, `{"total":2,"next":1,"data":[{"paperId":"first"}]}`)
+			}
+			return w.Result(), nil
+		})}
+		start := time.Now()
+		a := adapter{ctx: t.Context(), s: s, s2Key: "s2-fixture-value", SourceResult: &SourceResult{}}
+		if err := a.semanticScholar("topic"); err != nil {
+			t.Fatal(err)
+		}
+		// semanticScholar samples one page. Request the next explicitly while
+		// another adapter competes for the same host's slot without a key.
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			var page struct {
+				Data []map[string]string `json:"data"`
+			}
+			err := a.getJSON(papers+"search?query=topic&offset=1", nil, &page)
+			if err != nil || len(page.Data) != 1 || page.Data[0]["paperId"] != "second" {
+				t.Error("unexpected second page", page, err)
+			}
+		})
+		wg.Go(func() {
+			b := adapter{ctx: t.Context(), s: s, SourceResult: &SourceResult{}}
+			if _, err := b.request(papers+"first", nil, nil, nil); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		if len(starts) != 3 || !starts[0].Equal(start) || starts[1].Sub(starts[0]) != pace || starts[2].Sub(starts[1]) != pace {
+			t.Fatalf("unexpected request starts: %v", starts)
+		}
+
+		now := time.Now()
+		other := &Sweeper{}
+		if other.paceSemanticScholar(t.Context()) != nil || !time.Now().Equal(now) {
+			t.Fatal("pacing leaked across sweepers")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		if err := s.paceSemanticScholar(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(now) != time.Millisecond {
+			t.Fatal("pacing ignored deadline", err)
+		}
+		if !s.nextS2.Equal(now.Add(pace)) {
+			t.Fatal("timed-out waiter consumed a slot")
+		}
+		unused := &Sweeper{}
+		canceled, stop := context.WithCancel(t.Context())
+		stop()
+		if err := unused.paceSemanticScholar(canceled); !errors.Is(err, context.Canceled) || !unused.nextS2.IsZero() {
 			t.Fatal("canceled request consumed a pacing slot")
 		}
 	})

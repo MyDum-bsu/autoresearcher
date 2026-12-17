@@ -133,6 +133,9 @@ type Sweeper struct {
 	openAlexPace                                    time.Duration // tests only; zero uses production pacing
 	openAlexMu                                      sync.Mutex
 	nextOpenAlex                                    time.Time
+	s2Pace                                          time.Duration // tests only; zero uses production pacing
+	s2Mu                                            sync.Mutex
+	nextS2                                          time.Time
 	mu                                              sync.Mutex
 	cache                                           struct {
 		body []byte
