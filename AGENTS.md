@@ -18,10 +18,14 @@ Only the controller's verified non-`hardened` fast track may shorten this flow: 
 ## Routing and authority
 
 - **Narrow D-88 / D-137:** Exclude OpenAI/Codex ONLY from live offensive red-team, prompt-injection fuzzing, or CVE-exploit harnesses. Ordinary defensive code, `bwrap` Lean sandboxes, isolated builds, and code review ARE fully allowed on OpenAI / `GPT-6.3 Astra`.
-- Launch workers and reviewers strictly via `dfc` or interactive Herdr templates (`hc-space "Autoresearcher" --bg --name <name> --cwd <wt> <pi-astra-persist|codex-astra|codex-astra-ro|devin-ro|neon-worker> "<task>"`). Do not change proxy, routing or cloud settings.
+- Launch workers and reviewers strictly via `dfc` or interactive Herdr templates (`hc-space "Autoresearcher" --bg --name <name> --cwd <wt> <template> "<task>"`). Do not change proxy, routing or cloud settings.
+- Use `pi-astra-persist` as the primary builder, prover and numerical worker. Use `pi-neon-persist` for cross-family proof work and `pi-neon-ro` for independent review and L3 novelty checks. The L3 reviewer must come from a different family than the prover (`codex-astra-ro` for a Neon prover).
+- Reserve `devin-opus-ro` for final SIAM refereeing, spec-drift audits and deadlocks. The production policy (`AllowedRedTeamFamilies: ["google", "openai"]`) blocks Opus before runner launch on routine L3 sweeps.
 - Follow `D-23` / `D-116`: verified green code (L1 + cross-family L2 `APPROVE` + 0-PII/0-secret hygiene) commits locally and promotes cleanly via `cloud-hub`; explicit owner confirmation is required for Hard Red Stops (force-push/history rewrite, destructive deletes, spend-cap overrun, publishing external papers/corpora, or external messages).
 
 ## Scientific evidence
+
+Follow the [seven-stage research pipeline](docs/PIPELINE_V020.md) under `runs/<id>/` (`01_intake` through `07_referee`). Provision external trust with `trust-init`, then check registry health with `novelty-doctor`. Run `novelty-check` on the frozen intake, then `falsify-run` and `admit`. Only a positive live admission permits `proof-run`. Use `pipeline-check` at each handoff, ending with `--through-stage 7` after both reviews.
 
 Use the [roadmap](docs/ROADMAP.md), [domain pack](domains/ogu_aro/), [profiles](pipeline/profiles.json) and [skills](.agents/skills/). Write code, research, guides and factory artifacts in English; reserve Russian for owner chat and optional final translation.
 
