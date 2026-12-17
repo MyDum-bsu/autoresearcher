@@ -9,6 +9,7 @@ screens candidate Lean source for forbidden meta/axiom/unsafe constructs before 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import re
@@ -35,6 +36,8 @@ from engine.v6.sandbox import (
     strip_lean_comments_and_strings,
     terminate_process_group,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -212,8 +215,9 @@ def _drain_pipe(stream: object) -> None:
         return
     try:
         while stream.read(4096):
-            pass
-    except OSError:
+            continue
+    except OSError as exc:
+        logger.debug("LeanLSPClient stderr drain stopped: %s", exc)
         return
 
 
@@ -240,6 +244,12 @@ class LeanLSPClient:
         self._work_dir: pathlib.Path | None = None
         self._stderr_thread: threading.Thread | None = None
         self._req_id = 0
+        self._cleanup_errors: list[str] = []
+
+    def _record_cleanup_error(self, stage: str, exc: BaseException) -> None:
+        detail = f"{stage}: {type(exc).__name__}: {exc}"
+        self._cleanup_errors.append(detail)
+        logger.debug("LeanLSPClient cleanup warning: %s", detail)
 
     def __enter__(self) -> LeanLSPClient:
         self.start()
@@ -431,8 +441,8 @@ class LeanLSPClient:
         finally:
             try:
                 self.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
-            except (OSError, RuntimeError):
-                pass
+            except (OSError, RuntimeError) as exc:
+                self._record_cleanup_error("didClose", exc)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return {
             "file": str(lean_file),
@@ -447,8 +457,8 @@ class LeanLSPClient:
         if self._stage_tmp is not None:
             try:
                 self._stage_tmp.cleanup()
-            except OSError:
-                pass
+            except OSError as exc:
+                self._record_cleanup_error("stage_cleanup", exc)
             self._stage_tmp = None
         self._work_dir = None
 
@@ -456,15 +466,15 @@ class LeanLSPClient:
         if self.proc is not None:
             try:
                 self.notify("exit", {})
-            except (OSError, RuntimeError):
-                pass
+            except (OSError, RuntimeError) as exc:
+                self._record_cleanup_error("exit_notify", exc)
             terminate_process_group(self.proc, timeout=3.0)
             for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
                 if stream is not None:
                     try:
                         stream.close()
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        self._record_cleanup_error("stream_close", exc)
             self.proc = None
         if self._stderr_thread is not None:
             self._stderr_thread.join(timeout=1.0)
@@ -472,7 +482,7 @@ class LeanLSPClient:
         if self._status_fd is not None:
             try:
                 os.close(self._status_fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                self._record_cleanup_error("status_fd_close", exc)
             self._status_fd = None
         self._cleanup_stage()

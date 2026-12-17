@@ -89,13 +89,6 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _repo_rel(path: Path, repo_root: Path) -> str:
-    try:
-        return path.resolve().relative_to(repo_root.resolve()).as_posix()
-    except (OSError, ValueError):
-        return path.name
-
-
 @dataclasses.dataclass(frozen=True)
 class BudgetEntry:
     operation: str

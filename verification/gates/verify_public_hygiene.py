@@ -154,18 +154,27 @@ def _parse_corpus_allowlist(manifest_md: str | None, migration_json: str | None)
     if migration_json:
         try:
             data = json.loads(migration_json)
-            for item in data.get("assets", []):
-                rel = item.get("v2_path", "")
-                digest = item.get("sha256", "")
-                if (
-                    isinstance(rel, str)
-                    and isinstance(digest, str)
-                    and rel.startswith(CORPUS_EMAIL_ALLOW_PREFIX)
-                    and re.fullmatch(r"[0-9a-f]{64}", digest)
-                ):
-                    allowed.setdefault(rel, digest)
-        except (json.JSONDecodeError, AttributeError):
-            pass
+        except json.JSONDecodeError as exc:
+            print(
+                f"warning: ignoring invalid migration manifest JSON ({exc.msg})",
+                file=sys.stderr,
+            )
+            return allowed
+        if isinstance(data, dict):
+            assets = data.get("assets", [])
+            if isinstance(assets, list):
+                for item in assets:
+                    if not isinstance(item, dict):
+                        continue
+                    rel = item.get("v2_path", "")
+                    digest = item.get("sha256", "")
+                    if (
+                        isinstance(rel, str)
+                        and isinstance(digest, str)
+                        and rel.startswith(CORPUS_EMAIL_ALLOW_PREFIX)
+                        and re.fullmatch(r"[0-9a-f]{64}", digest)
+                    ):
+                        allowed.setdefault(rel, digest)
     return allowed
 
 

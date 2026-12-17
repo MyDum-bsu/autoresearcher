@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1432,4 +1433,207 @@ func TestT04ForgedBwrapStderrPrefixCannotDefeatOutputLimitOrTimeout(t *testing.T
 			t.Fatalf("expected COMPILE_ERROR:output_limit_exceeded with SandboxEnforced=true, got err=%v receipt=%+v", verr, rec)
 		}
 	})
+}
+
+func TestT05StaticLexerHardening(t *testing.T) {
+	t.Run("unicode_bang_question_guillemet_ident_prev_blocks_char_and_raw_desync", func(t *testing.T) {
+		desyncCases := []struct {
+			name string
+			src  string
+		}{
+			{"unicode_greek_prime", "def α' := 1\ndef s := \"'\"\n#eval IO.println \"pwn\""},
+			{"unicode_subscript_prime", "def x₁' := 1\ndef s := \"'\"\n#eval IO.println \"pwn\""},
+			{"bang_ident_prime", "def f!' := 1\ndef s := \"'\"\n#eval IO.println \"pwn\""},
+			{"question_ident_prime", "def p?' := 1\ndef s := \"'\"\n#eval IO.println \"pwn\""},
+			{"guillemet_ident_prime", "def «id»' := 1\ndef s := \"'\"\n#eval IO.println \"pwn\""},
+			{"unicode_raw_string_desync", "def αr := 1\ndef x := αr\"a\" #eval IO.println \"pwn\""},
+			{"bang_raw_string_desync", "def x := f!r\"a\" #eval IO.println \"pwn\""},
+			{"question_raw_string_desync", "def x := p?r\"a\" #eval IO.println \"pwn\""},
+			{"guillemet_raw_string_desync", "def x := «id»r\"a\" #eval IO.println \"pwn\""},
+		}
+		for _, tc := range desyncCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, forb := ScanStaticForbidden(tc.src)
+				if !slices.Contains(forb, "meta_exec") {
+					t.Fatalf("%s bypassed static scanner: forb=%v", tc.name, forb)
+				}
+			})
+		}
+	})
+
+	t.Run("guillemet_unwrapped_forbidden_rules_and_new_axiom_constants", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			src       string
+			wantLabel string
+		}{
+			{"guillemet_command_elab", `@[«command_elab» myCmd] def f := 1`, "meta_attr"},
+			{"guillemet_scoped_term_elab", `@[scoped «term_elab» myTerm] def f := 1`, "meta_attr"},
+			{"guillemet_sorryAx", `theorem t : False := «sorryAx» False false`, "sorry_ax"},
+			{"plain_sorryAx", `theorem t : False := sorryAx False false`, "sorry_ax"},
+			{"lean_ofReduceBool", `def x := Lean.ofReduceBool`, "of_reduce_bool"},
+			{"bare_ofReduceBool", `def x := ofReduceBool`, "of_reduce_bool"},
+			{"guillemet_ofReduceBool", `def x := «Lean».«ofReduceBool»`, "of_reduce_bool"},
+			{"lean_trustCompiler", `def x := Lean.trustCompiler`, "trust_compiler"},
+			{"bare_trustCompiler", `def x := trustCompiler`, "trust_compiler"},
+			{"guillemet_trustCompiler", `def x := «Lean».«trustCompiler»`, "trust_compiler"},
+			{"guillemet_implemented_by", `@[«implemented_by» foo] def bar := 1`, "implemented_by"},
+			{"guillemet_extern", `@[«extern» "c_fn"] opaque f : Nat`, "extern"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, forb := ScanStaticForbidden(tc.src)
+				if !slices.Contains(forb, tc.wantLabel) {
+					t.Fatalf("%s: ScanStaticForbidden(%q) = %v, want %q", tc.name, tc.src, forb, tc.wantLabel)
+				}
+			})
+		}
+	})
+
+	t.Run("multiline_multiarg_and_all_brace_interp_forbidden_scan", func(t *testing.T) {
+		for _, src := range []string{
+			"dbg_trace\n  \"{sorry}\"",
+			"throwErrorAt stx \"{sorry}\"",
+			"throwErrorAt stx\n  \"{admit}\"",
+			"logInfoAt stx \"{sorry}\"",
+			"logWarning\n  \"{sorry}\"",
+		} {
+			sc, _ := ScanStaticForbidden(src)
+			if sc < 1 {
+				t.Fatalf("expected sorryCount >= 1 for %q, got %d", src, sc)
+			}
+		}
+		allBraceCases := []struct {
+			name      string
+			src       string
+			wantLabel string
+		}{
+			{"multiline_dbg_trace_native_decide", "dbg_trace\n  \"{native_decide}\"", "native_decide"},
+			{"throwErrorAt_include_str", `throwErrorAt stx "{include_str \"/etc/passwd\"}"`, "include_str"},
+			{"custom_macro_sorryAx", `def x := customMacro "{sorryAx False false}"`, "sorry_ax"},
+			{"custom_macro_ofReduceBool", `def x := customMacro "{Lean.ofReduceBool}"`, "of_reduce_bool"},
+			{"custom_macro_trustCompiler", `def x := customMacro "{Lean.trustCompiler}"`, "trust_compiler"},
+			{"unbalanced_brace_string_does_not_hide_eval", "def x := \"{\"\n#eval IO.println \"pwn\"", "meta_exec"},
+		}
+		for _, tc := range allBraceCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, forb := ScanStaticForbidden(tc.src)
+				if !slices.Contains(forb, tc.wantLabel) {
+					t.Fatalf("%s: got forb=%v, want %q", tc.name, forb, tc.wantLabel)
+				}
+			})
+		}
+	})
+
+	t.Run("benign_unicode_and_literal_mentions_clean", func(t *testing.T) {
+		src := `
+-- sorryAx Lean.ofReduceBool Lean.trustCompiler
+def α' : Char := 'a'
+def note : String := "sorryAx Lean.ofReduceBool Lean.trustCompiler"
+def raw : String := r#"sorryAx ofReduceBool trustCompiler"#
+def esc : String := s!"\{sorryAx\} \{ofReduceBool\} \{trustCompiler\}"
+`
+		sc, forb := ScanStaticForbidden(src)
+		if sc != 0 || len(forb) != 0 {
+			t.Fatalf("benign source flagged: sorry=%d forb=%v", sc, forb)
+		}
+	})
+}
+
+func TestVerifierHelperEdgePaths(t *testing.T) {
+	tmp := t.TempDir()
+	// rejectSymlinkChain: empty, relative clean, relative symlink, absolute symlink
+	if err := rejectSymlinkChain("", "empty"); err == nil {
+		t.Fatal("expected empty path error")
+	}
+	realFile := filepath.Join(tmp, "ok.lean")
+	if err := os.WriteFile(realFile, []byte("def a := 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symFile := filepath.Join(tmp, "sym.lean")
+	if err := os.Symlink(realFile, symFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectSymlinkChain(symFile, "sym"); err == nil {
+		t.Fatal("expected symlink rejection")
+	}
+	t.Chdir(tmp)
+	if err := rejectSymlinkChain("ok.lean", "rel"); err != nil {
+		t.Fatalf("clean relative path rejected: %v", err)
+	}
+	if err := rejectSymlinkChain("sym.lean", "rel-sym"); err == nil {
+		t.Fatal("relative symlink not rejected")
+	}
+
+	// combineToolOutput & sandboxFailureDetail & classifyToolOutcome
+	if got := combineToolOutput("out", "err"); got != "out\nerr" {
+		t.Fatalf("combineToolOutput = %q, want out\\nerr", got)
+	}
+	if got := combineToolOutput("out\n", "err"); got != "out\nerr" {
+		t.Fatalf("combineToolOutput newline = %q", got)
+	}
+	if got := combineToolOutput("out", ""); got != "out" {
+		t.Fatalf("combineToolOutput empty stderr = %q", got)
+	}
+	if got := sandboxFailureDetail("", "comb", fmt.Errorf("err")); got != "comb" {
+		t.Fatalf("sandboxFailureDetail combined = %q", got)
+	}
+	if got := sandboxFailureDetail("", "", fmt.Errorf("fallback")); got != "fallback" {
+		t.Fatalf("sandboxFailureDetail err = %q", got)
+	}
+	if err := classifyToolOutcome(t.Context(), toolRunOutcome{
+		statusBytes: []byte(`{"child-pid": 42}`),
+		overflow:    true,
+		waitErr:     fmt.Errorf("killed"),
+	}); !isOutputLimitError(err) {
+		t.Fatalf("expected outputLimitError, got %v", err)
+	}
+	if err := classifyToolOutcome(t.Context(), toolRunOutcome{
+		statusBytes: nil,
+		waitErr:     fmt.Errorf("exec failure"),
+	}); !isSandboxError(err) {
+		t.Fatalf("expected sandboxFailureError on non-ExitError, got %v", err)
+	}
+	if err := classifyToolOutcome(t.Context(), toolRunOutcome{
+		statusBytes: nil,
+		waitErr:     nil,
+	}); !isSandboxError(err) {
+		t.Fatalf("expected sandboxFailureError when status-fd missing, got %v", err)
+	}
+
+	// collectSolutionFiles edge cases: empty dir, hidden dir skipped, non-lean ignored, Challenge shadow
+	chal := filepath.Join(tmp, "Challenge.lean")
+	if err := os.WriteFile(chal, []byte("def c : Prop := True\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chalInfo, err := os.Stat(chal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyDir := filepath.Join(tmp, "empty_sol")
+	if err := os.MkdirAll(filepath.Join(emptyDir, ".hidden"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(emptyDir, "README.md"), []byte("ignore\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectSolutionFiles(chal, chalInfo, emptyDir); err == nil {
+		t.Fatal("expected error for solution dir with no .lean files")
+	}
+	if _, err := collectSolutionFiles(chal, chalInfo, chal); err == nil {
+		t.Fatal("expected shadow error when solution == Challenge.lean")
+	}
+	shadowDir := filepath.Join(tmp, "shadow_sol")
+	if err := os.MkdirAll(shadowDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shadowDir, "Challenge.lean"), []byte("def fake := 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collectSolutionFiles(chal, chalInfo, shadowDir); err == nil {
+		t.Fatal("expected shadow error for Challenge.lean inside solution dir")
+	}
+	if _, err := collectSolutionFiles(chal, chalInfo, filepath.Join(tmp, "missing_sol")); err == nil {
+		t.Fatal("expected lstat error for missing solution")
+	}
 }

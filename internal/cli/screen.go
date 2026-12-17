@@ -17,133 +17,162 @@ import (
 	"autoresearcher/internal/v6/verifier"
 )
 
-func cmdNoveltyCheck(ctx context.Context, args []string, stdout, stderr io.Writer, cfg runConfig) (int, error) {
+type noveltyCheckOpts struct {
+	db       string
+	track    string
+	keywords string
+	manifest string
+	recheck  string
+	save     string
+	cand     novelty.Candidate
+	config   novelty.Config
+	sweeper  novelty.Sweeper
+	signing  novelty.SigningConfig
+	m        novelty.CandidateManifest
+	profile  string
+}
+
+func registerNoveltyCheckFlags(fs *flag.FlagSet, o *noveltyCheckOpts) {
+	fs.StringVar(&o.db, "db", telemetry.DefaultDB, "SQLite ledger")
+	fs.StringVar(&o.track, "track", "track0", "research track")
+	fs.StringVar(&o.cand.ProblemID, "problem-id", "", "candidate identifier")
+	fs.StringVar(&o.cand.Title, "title", "", "claim title")
+	fs.StringVar(&o.cand.Bound, "bound", "", "exact decimal or fraction")
+	fs.StringVar(&o.cand.Direction, "direction", "", "lower or upper")
+	fs.StringVar(&o.keywords, "keywords", "", "comma-separated arXiv keywords")
+	o.config.Flags(fs, false)
+
+	fs.StringVar(&o.manifest, "manifest", "", "candidate manifest JSON")
+	fs.StringVar(&o.recheck, "recheck", "", "recheck a signed bundle without extending its TTL")
+	fs.StringVar(&o.save, "out", "", "new signed bundle file")
+	fs.StringVar(&o.m.Statement, "statement", "", "private claim statement")
+	fs.BoolVar(&o.m.PublicBenchmark, "public-benchmark", false, "search a public benchmark identifier")
+	registerRepeatableStringFlag(fs, "public-search-terms", &o.m.PublicSearchTerms)
+	registerRepeatableStringFlag(fs, "github-repo", &o.m.ExplicitGitHubRepos)
+	registerRepeatableStringFlag(fs, "parent-doi", &o.m.ParentWorkDOIs)
+	fs.StringVar(&o.m.LeanTypeQuery, "lean-type-query", "", "public Mathlib type query")
+	fs.StringVar(&o.sweeper.PublishedIndex, "published-index", "", "local published registry")
+	fs.StringVar(&o.sweeper.ChallengePath, "challenge", "", "frozen Challenge.lean file (required for lean_proof)")
+	fs.StringVar(&o.sweeper.GitHubTokenFile, "github-token-file", "", "0600 token file")
+	fs.StringVar(&o.sweeper.AlphaTokenFile, "alphaxiv-token-file", "", "0600 token file")
+	fs.StringVar(&o.sweeper.OpenAlexKeyFile, "openalex-key-file", "", "0600 OpenAlex API key file outside workspace")
+	fs.StringVar(&o.signing.SweepKey, "sweep-key", "", "trusted sweep signing key file")
+	fs.StringVar(&o.signing.RedTeamKey, "redteam-key", "", "trusted transport signing key file")
+	fs.StringVar(&o.signing.Family, "redteam-family", "", "transport family")
+	fs.StringVar(&o.signing.Runner, "redteam-runner", "", "trusted absolute transport executable")
+	fs.StringVar(&o.signing.PrivateBindingPath, "private-binding", "", "owner-signed private challenge binding envelope JSON")
+	fs.IntVar(&o.signing.TTLHours, "ttl-hours", 0, "clearance TTL (default policy maximum)")
+}
+
+func registerRepeatableStringFlag(fs *flag.FlagSet, name string, dst *[]string) {
+	fs.Func(name, "repeatable public query field", func(s string) error {
+		*dst = append(*dst, s)
+		return nil
+	})
+}
+
+func parseNoveltyCheckOpts(args []string, stderr io.Writer) (*noveltyCheckOpts, error) {
+	o := &noveltyCheckOpts{}
 	fs := flag.NewFlagSet("novelty-check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-
-	var c novelty.Candidate
-	var config novelty.Config
-	var sweeper novelty.Sweeper
-	var signing novelty.SigningConfig
-	var m novelty.CandidateManifest
-	var manifest, recheck, save string
-
-	db := fs.String("db", telemetry.DefaultDB, "SQLite ledger")
-	track := fs.String("track", "track0", "research track")
-	fs.StringVar(&c.ProblemID, "problem-id", "", "candidate identifier")
-	fs.StringVar(&c.Title, "title", "", "claim title")
-	fs.StringVar(&c.Bound, "bound", "", "exact decimal or fraction")
-	fs.StringVar(&c.Direction, "direction", "", "lower or upper")
-	keywords := fs.String("keywords", "", "comma-separated arXiv keywords")
-	config.Flags(fs, false)
-
-	fs.StringVar(&manifest, "manifest", "", "candidate manifest JSON")
-	fs.StringVar(&recheck, "recheck", "", "recheck a signed bundle without extending its TTL")
-	fs.StringVar(&save, "out", "", "new signed bundle file")
-	fs.StringVar(&m.Statement, "statement", "", "private claim statement")
-	fs.BoolVar(&m.PublicBenchmark, "public-benchmark", false, "search a public benchmark identifier")
-	for name, list := range map[string]*[]string{
-		"public-search-terms": &m.PublicSearchTerms,
-		"github-repo":         &m.ExplicitGitHubRepos,
-		"parent-doi":          &m.ParentWorkDOIs,
-	} {
-		listPtr := list
-		fs.Func(name, "repeatable public query field", func(s string) error {
-			*listPtr = append(*listPtr, s)
-			return nil
-		})
-	}
-	fs.StringVar(&m.LeanTypeQuery, "lean-type-query", "", "public Mathlib type query")
-	fs.StringVar(&sweeper.PublishedIndex, "published-index", "", "local published registry")
-	fs.StringVar(&sweeper.ChallengePath, "challenge", "", "frozen Challenge.lean file (required for lean_proof)")
-	fs.StringVar(&sweeper.GitHubTokenFile, "github-token-file", "", "0600 token file")
-	fs.StringVar(&sweeper.AlphaTokenFile, "alphaxiv-token-file", "", "0600 token file")
-	fs.StringVar(&sweeper.OpenAlexKeyFile, "openalex-key-file", "", "0600 OpenAlex API key file outside workspace")
-	fs.StringVar(&signing.SweepKey, "sweep-key", "", "trusted sweep signing key file")
-	fs.StringVar(&signing.RedTeamKey, "redteam-key", "", "trusted transport signing key file")
-	fs.StringVar(&signing.Family, "redteam-family", "", "transport family")
-	fs.StringVar(&signing.Runner, "redteam-runner", "", "trusted absolute transport executable")
-	fs.StringVar(&signing.PrivateBindingPath, "private-binding", "", "owner-signed private challenge binding envelope JSON")
-	fs.IntVar(&signing.TTLHours, "ttl-hours", 0, "clearance TTL (default policy maximum)")
-
+	registerNoveltyCheckFlags(fs, o)
 	if err := validateFlagArgs(fs, args); err != nil {
-		return 1, err
+		return nil, err
 	}
 	if err := fs.Parse(args); err != nil {
-		return 1, err
+		return nil, err
 	}
-	if err := resolveCandidateInput(fs, &c, track, &m, manifest, recheck); err != nil {
-		return 1, err
+	if err := resolveCandidateInput(fs, o); err != nil {
+		return nil, err
 	}
-	profile, err := resolveDomainProfile(*track, config.Domain, m.DomainProfile)
+	profile, err := resolveDomainProfile(o.track, o.config.Domain, o.m.DomainProfile)
+	if err != nil {
+		return nil, err
+	}
+	if o.cand.ProblemID == "" || o.track == "" {
+		return nil, errors.New("provide a problem ID and track")
+	}
+	if o.keywords != "" {
+		o.cand.Keywords = strings.Split(o.keywords, ",")
+	}
+	o.profile = profile
+	if o.manifest == "" && o.recheck == "" {
+		populateManifestFromCandidate(&o.m, o.cand, o.track, profile)
+	}
+	return o, nil
+}
+
+func loadOptionalPolicy(path string) (novelty.Policy, error) {
+	if path == "" {
+		return novelty.Policy{}, nil
+	}
+	return novelty.LoadPolicy(path)
+}
+
+func runNoveltyRecheck(ctx context.Context, o *noveltyCheckOpts, policy novelty.Policy, stdout io.Writer) (int, error) {
+	b, err := novelty.LoadBundle(o.recheck)
+	if err != nil || b.Manifest.Digest() != o.m.Digest() {
+		return 1, errors.New("RECHECK_REQUIRES_NEW_REDTEAM")
+	}
+	rep, err := novelty.Recheck(ctx, &o.sweeper, b, policy, o.config.ProverFamily)
 	if err != nil {
 		return 1, err
 	}
-	if c.ProblemID == "" || *track == "" {
-		return 1, errors.New("provide a problem ID and track")
-	}
-	if *keywords != "" {
-		c.Keywords = strings.Split(*keywords, ",")
-	}
+	return 0, writeJSONLine(stdout, rep)
+}
 
-	s, err := telemetry.Open(*db)
+func executeNoveltySweep(ctx context.Context, o *noveltyCheckOpts, policy novelty.Policy) (novelty.Report, novelty.ClearanceBundle, error) {
+	if o.signing.SweepKey == "" && o.signing.Runner == "" && o.save == "" {
+		return o.sweeper.Sweep(ctx, o.m, policy), novelty.ClearanceBundle{}, nil
+	}
+	bundle, rep, err := novelty.RunSweep(ctx, &o.sweeper, o.m, policy, o.signing)
+	if err != nil {
+		return rep, bundle, err
+	}
+	if o.save != "" {
+		if err := writeBundleExclusive(o.save, bundle); err != nil {
+			return rep, bundle, err
+		}
+	}
+	return rep, bundle, nil
+}
+
+func cmdNoveltyCheck(ctx context.Context, args []string, cfg runConfig) (int, error) {
+	o, err := parseNoveltyCheckOpts(args, cfg.stderr)
+	if err != nil {
+		return 1, err
+	}
+	s, err := telemetry.Open(o.db)
 	if err != nil {
 		return 1, err
 	}
 	defer s.Close()
 
-	if manifest == "" && recheck == "" {
-		populateManifestFromCandidate(&m, c, *track, profile)
-	}
+	o.sweeper.Offline = o.config.Offline
+	o.sweeper.Transport = cfg.transport
+	o.signing.ProverFamily = o.config.ProverFamily
 
-	sweeper.Offline = config.Offline
-	sweeper.Transport = cfg.transport
-	signing.ProverFamily = config.ProverFamily
-
-	var policy novelty.Policy
-	if config.PolicyPath != "" {
-		policy, err = novelty.LoadPolicy(config.PolicyPath)
-		if err != nil {
-			return 1, err
-		}
-	}
-	if recheck != "" {
-		b, err := novelty.LoadBundle(recheck)
-		if err != nil || b.Manifest.Digest() != m.Digest() {
-			return 1, errors.New("RECHECK_REQUIRES_NEW_REDTEAM")
-		}
-		rep, err := novelty.Recheck(ctx, &sweeper, b, policy, config.ProverFamily)
-		if err != nil {
-			return 1, err
-		}
-		return 0, writeJSONLine(stdout, rep)
-	}
-
-	var rep novelty.Report
-	var bundle novelty.ClearanceBundle
-	if signing.SweepKey != "" || signing.Runner != "" || save != "" {
-		bundle, rep, err = novelty.RunSweep(ctx, &sweeper, m, policy, signing)
-		if err != nil {
-			return 1, err
-		}
-		if save != "" {
-			if err := writeBundleExclusive(save, bundle); err != nil {
-				return 1, err
-			}
-		}
-	} else {
-		rep = sweeper.Sweep(ctx, m, policy)
-	}
-
-	// SEC-16: fail closed (exit 2) on NEEDS_MANUAL_LIT_CHECK even without --clearance-policy.
-	v, code := classifyNoveltyExit(rep, bundle)
-	if _, err := s.RecordGate(*track, c.ProblemID, v, config.Offline); err != nil {
+	policy, err := loadOptionalPolicy(o.config.PolicyPath)
+	if err != nil {
 		return 1, err
 	}
-	if len(bundle.SweepSignature) > 0 && save == "" {
-		return code, writeJSONLine(stdout, bundle)
+	if o.recheck != "" {
+		return runNoveltyRecheck(ctx, o, policy, cfg.stdout)
 	}
-	return code, writeJSONLine(stdout, rep)
+
+	rep, bundle, err := executeNoveltySweep(ctx, o, policy)
+	if err != nil {
+		return 1, err
+	}
+	// SEC-16: fail closed (exit 2) on NEEDS_MANUAL_LIT_CHECK even without --clearance-policy.
+	v, code := classifyNoveltyExit(rep, bundle)
+	if _, err := s.RecordGate(o.track, o.cand.ProblemID, v, o.config.Offline); err != nil {
+		return 1, err
+	}
+	if len(bundle.SweepSignature) > 0 && o.save == "" {
+		return code, writeJSONLine(cfg.stdout, bundle)
+	}
+	return code, writeJSONLine(cfg.stdout, rep)
 }
 
 func classifyNoveltyExit(rep novelty.Report, bundle novelty.ClearanceBundle) (novelty.NoveltyVerdict, int) {
@@ -181,72 +210,118 @@ func writeBundleExclusive(save string, bundle novelty.ClearanceBundle) error {
 	return errors.Join(err, f.Close())
 }
 
-func cmdVerify(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+type verifyCLIOpts struct {
+	db       string
+	telDB    string
+	runID    string
+	track    string
+	keywords string
+	cand     novelty.Candidate
+	opts     verifier.Options
+	usage    telemetry.Usage
+	config   novelty.Config
+}
 
-	var c novelty.Candidate
-	var opts verifier.Options
-	var u telemetry.Usage
-	var config novelty.Config
+func registerVerifyFlags(fs *flag.FlagSet, o *verifyCLIOpts) {
+	fs.StringVar(&o.db, "db", "", "optional candidate SQLite ledger")
+	fs.StringVar(&o.telDB, "telemetry-db", "", "optional lemma_events SQLite telemetry DB")
+	fs.StringVar(&o.runID, "run-id", "verify-run", "telemetry run ID")
+	fs.StringVar(&o.track, "track", "track0", "research track")
+	fs.StringVar(&o.cand.ProblemID, "problem-id", "", "candidate identifier")
+	fs.StringVar(&o.cand.Title, "title", "", "claim title")
+	fs.StringVar(&o.cand.Bound, "bound", "", "exact decimal or fraction")
+	fs.StringVar(&o.cand.Direction, "direction", "", "lower or upper")
+	fs.StringVar(&o.keywords, "keywords", "", "comma-separated arXiv keywords")
+	o.config.Flags(fs, true)
 
-	db := fs.String("db", "", "optional candidate SQLite ledger")
-	telDB := fs.String("telemetry-db", "", "optional lemma_events SQLite telemetry DB")
-	runID := fs.String("run-id", "verify-run", "telemetry run ID")
-	track := fs.String("track", "track0", "research track")
-	fs.StringVar(&c.ProblemID, "problem-id", "", "candidate identifier")
-	fs.StringVar(&c.Title, "title", "", "claim title")
-	fs.StringVar(&c.Bound, "bound", "", "exact decimal or fraction")
-	fs.StringVar(&c.Direction, "direction", "", "lower or upper")
-	keywords := fs.String("keywords", "", "comma-separated arXiv keywords")
-	config.Flags(fs, true)
+	fs.StringVar(&o.opts.ChallengePath, "challenge", "", "path to immutable Challenge.lean")
+	fs.StringVar(&o.opts.ChallengeDecl, "challenge-decl", "", "optional explicit Challenge specification declaration name")
+	fs.StringVar(&o.opts.SolutionPath, "solution", "", "path to Solution directory or .lean file")
+	fs.StringVar(&o.opts.TargetDecl, "target", "", "target theorem declaration name")
+	fs.StringVar(&o.opts.ReceiptPath, "receipt", "", "output path for audit-receipt.json")
+	fs.StringVar(&o.opts.LeanRoot, "lean-root", "", "optional path to verification/lean")
+	fs.IntVar(&o.usage.TokensIn, "tokens-in", 0, "input tokens")
+	fs.IntVar(&o.usage.TokensOut, "tokens-out", 0, "output tokens")
+	fs.Float64Var(&o.usage.CostUSD, "cost-usd", 0, "candidate cost")
+}
 
-	fs.StringVar(&opts.ChallengePath, "challenge", "", "path to immutable Challenge.lean")
-	fs.StringVar(&opts.ChallengeDecl, "challenge-decl", "", "optional explicit Challenge specification declaration name")
-	fs.StringVar(&opts.SolutionPath, "solution", "", "path to Solution directory or .lean file")
-	fs.StringVar(&opts.TargetDecl, "target", "", "target theorem declaration name")
-	fs.StringVar(&opts.ReceiptPath, "receipt", "", "output path for audit-receipt.json")
-	fs.StringVar(&opts.LeanRoot, "lean-root", "", "optional path to verification/lean")
-	fs.IntVar(&u.TokensIn, "tokens-in", 0, "input tokens")
-	fs.IntVar(&u.TokensOut, "tokens-out", 0, "output tokens")
-	fs.Float64Var(&u.CostUSD, "cost-usd", 0, "candidate cost")
-
-	if err := validateFlagArgs(fs, args); err != nil {
-		return 1, err
-	}
-	if err := fs.Parse(args); err != nil {
-		return 2, err
-	}
-	for _, arg := range fs.Args() {
+func rejectTrailingFlags(positional []string) error {
+	for _, arg := range positional {
 		if strings.HasPrefix(arg, "-") {
-			return 1, fmt.Errorf("flags such as %q must appear before positional claim text", arg)
+			return fmt.Errorf("flags such as %q must appear before positional claim text", arg)
 		}
 	}
-	if c.ProblemID == "" && fs.NArg() > 0 {
-		c.ProblemID = strings.Join(fs.Args(), " ")
+	return nil
+}
+
+func validateVerifyUsage(opts verifier.Options, u telemetry.Usage) error {
+	if opts.ChallengePath == "" || opts.SolutionPath == "" || opts.TargetDecl == "" {
+		return errors.New("verify requires --challenge, --solution, --target and nonnegative usage")
+	}
+	if u.TokensIn < 0 || u.TokensOut < 0 || u.CostUSD < 0 || math.IsNaN(u.CostUSD) || math.IsInf(u.CostUSD, 0) {
+		return errors.New("verify requires --challenge, --solution, --target and nonnegative usage")
+	}
+	return nil
+}
+
+func parseVerifyOpts(args []string, stderr io.Writer) (verifyCLIOpts, int, error) {
+	var o verifyCLIOpts
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	registerVerifyFlags(fs, &o)
+	if err := validateFlagArgs(fs, args); err != nil {
+		return o, 1, err
+	}
+	if err := fs.Parse(args); err != nil {
+		return o, 2, err
+	}
+	if err := rejectTrailingFlags(fs.Args()); err != nil {
+		return o, 1, err
+	}
+	if o.cand.ProblemID == "" && fs.NArg() > 0 {
+		o.cand.ProblemID = strings.Join(fs.Args(), " ")
 	} else if fs.NArg() != 0 {
-		return 1, errors.New("unexpected positional claim")
+		return o, 1, errors.New("unexpected positional claim")
 	}
+	if err := validateVerifyUsage(o.opts, o.usage); err != nil {
+		return o, 1, err
+	}
+	if o.keywords != "" {
+		o.cand.Keywords = strings.Split(o.keywords, ",")
+	}
+	if err := validateVerifyPaths(o.db, o.telDB, o.opts); err != nil {
+		return o, 1, err
+	}
+	o.opts.Clearance = o.config
+	o.opts.Track = o.track
+	o.opts.ProblemID = o.cand.ProblemID
+	return o, 0, nil
+}
 
-	if opts.ChallengePath == "" || opts.SolutionPath == "" || opts.TargetDecl == "" ||
-		u.TokensIn < 0 || u.TokensOut < 0 || u.CostUSD < 0 || math.IsNaN(u.CostUSD) || math.IsInf(u.CostUSD, 0) {
-		return 1, errors.New("verify requires --challenge, --solution, --target and nonnegative usage")
+func cmdVerify(ctx context.Context, args []string, cfg runConfig) (int, error) {
+	o, code, err := parseVerifyOpts(args, cfg.stderr)
+	if code != 0 {
+		return code, err
 	}
-	if *keywords != "" {
-		c.Keywords = strings.Split(*keywords, ",")
+	if o.db != "" {
+		return runVerifyWithCandidateDB(ctx, verifyDBReq{
+			dbPath:    o.db,
+			telDBPath: o.telDB,
+			runID:     o.runID,
+			cand:      o.cand,
+			opts:      o.opts,
+			usage:     o.usage,
+			stdout:    cfg.stdout,
+		})
 	}
-	if err := validateVerifyPaths(*db, *telDB, opts); err != nil {
-		return 1, err
-	}
-
-	opts.Clearance = config
-	opts.Track = *track
-	opts.ProblemID = c.ProblemID
-
-	if *db != "" {
-		return runVerifyWithCandidateDB(ctx, *db, *telDB, *runID, c, opts, u, stdout)
-	}
-	return runVerifyDirect(ctx, *telDB, *runID, c.ProblemID, opts, stdout, stderr)
+	return runVerifyDirect(ctx, verifyDirectReq{
+		telDBPath: o.telDB,
+		runID:     o.runID,
+		problemID: o.cand.ProblemID,
+		opts:      o.opts,
+		stdout:    cfg.stdout,
+		stderr:    cfg.stderr,
+	})
 }
 
 func validateVerifyPaths(dbPath, telDBPath string, opts verifier.Options) error {
@@ -273,73 +348,78 @@ func validateVerifyPaths(dbPath, telDBPath string, opts verifier.Options) error 
 	return nil
 }
 
-func runVerifyWithCandidateDB(
-	ctx context.Context,
-	dbPath, telDBPath, runID string,
-	c novelty.Candidate,
-	opts verifier.Options,
-	u telemetry.Usage,
-	stdout io.Writer,
-) (int, error) {
-	profile, err := novelty.Profile(opts.Track, opts.Clearance.Domain)
-	if err != nil {
-		return 1, err
-	}
-	if c.ProblemID == "" || opts.Track == "" {
-		return 1, errors.New("provide a problem ID and track")
-	}
-	s, err := telemetry.Open(dbPath)
-	if err != nil {
-		return 1, err
-	}
-	defer s.Close()
+type verifyDBReq struct {
+	dbPath    string
+	telDBPath string
+	runID     string
+	cand      novelty.Candidate
+	opts      verifier.Options
+	usage     telemetry.Usage
+	stdout    io.Writer
+}
 
-	var m novelty.CandidateManifest
-	populateManifestFromCandidate(&m, c, opts.Track, profile)
+func recordBlockedVerifyGate(s *telemetry.Store, req verifyDBReq, m novelty.CandidateManifest, preErr error) (int, error) {
+	v := novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: preErr.Error()}
+	if local, e := novelty.Layer1(m, ""); e == nil && (local.Verdict == novelty.Weaker || local.Verdict == novelty.Duplicate) {
+		v = local
+	}
+	g, e := s.RecordGate(req.opts.Track, req.cand.ProblemID, v, req.opts.Clearance.Offline)
+	if e != nil {
+		return 1, e
+	}
+	return 2, writeJSONLine(req.stdout, g)
+}
 
-	auth, err := opts.Preflight(ctx)
-	if err != nil {
-		v := novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: err.Error()}
-		if local, e := novelty.Layer1(m, ""); e == nil && (local.Verdict == novelty.Weaker || local.Verdict == novelty.Duplicate) {
-			v = local
-		}
-		g, e := s.RecordGate(opts.Track, c.ProblemID, v, opts.Clearance.Offline)
-		if e != nil {
-			return 1, e
-		}
-		return 2, writeJSONLine(stdout, g)
+func runVerifyArchiveWithDB(ctx context.Context, s *telemetry.Store, req verifyDBReq) (int, error) {
+	rec, verifyErr := verifier.Verify(ctx, req.opts)
+	if e := s.RecordReplay(req.opts.Track, req.cand.ProblemID, rec); e != nil {
+		return 1, e
 	}
-	if auth.Archive() {
-		rec, verifyErr := verifier.Verify(ctx, opts)
-		if e := s.RecordReplay(opts.Track, c.ProblemID, rec); e != nil {
-			return 1, e
+	if req.telDBPath != "" {
+		err := logVerifyLemmaEvent(ctx, verifyTelemetryInput{
+			telDBPath: req.telDBPath,
+			runID:     req.runID,
+			track:     req.opts.Track,
+			problemID: req.cand.ProblemID,
+			target:    req.opts.TargetDecl,
+			isArchive: true,
+			rec:       rec,
+		})
+		if err != nil {
+			return 1, err
 		}
-		if telDBPath != "" {
-			if terr := logVerifyLemmaEvent(ctx, telDBPath, runID, opts.Track, c.ProblemID, opts.TargetDecl, true, rec); terr != nil {
-				return 1, terr
-			}
-		}
-		if verifyErr != nil {
-			return 1, verifyErr
-		}
-		return 0, writeJSONLine(stdout, map[string]any{"outcome": "archive_replay", "receipt": rec})
 	}
-	gate, err := s.RecordGate(opts.Track, c.ProblemID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
+	if verifyErr != nil {
+		return 1, verifyErr
+	}
+	return 0, writeJSONLine(req.stdout, map[string]any{"outcome": "archive_replay", "receipt": rec})
+}
+
+func runVerifyStandardWithDB(ctx context.Context, s *telemetry.Store, req verifyDBReq) (int, error) {
+	gate, err := s.RecordGate(req.opts.Track, req.cand.ProblemID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
 	if err != nil {
 		return 1, err
 	}
-	rec, verifyErr := verifier.Verify(ctx, opts)
-	u.SorryBefore = rec.SorryCount
-	if err := s.RecordVerification(gate, rec, u); err != nil {
+	rec, verifyErr := verifier.Verify(ctx, req.opts)
+	req.usage.SorryBefore = rec.SorryCount
+	if err := s.RecordVerification(gate, rec, req.usage); err != nil {
 		return 1, err
 	}
-	if telDBPath != "" {
-		isArchive := rec.Outcome == "archive_replay"
-		if terr := logVerifyLemmaEvent(ctx, telDBPath, runID, opts.Track, c.ProblemID, opts.TargetDecl, isArchive, rec); terr != nil {
-			return 1, fmt.Errorf("verify telemetry error: %w", terr)
+	if req.telDBPath != "" {
+		err := logVerifyLemmaEvent(ctx, verifyTelemetryInput{
+			telDBPath: req.telDBPath,
+			runID:     req.runID,
+			track:     req.opts.Track,
+			problemID: req.cand.ProblemID,
+			target:    req.opts.TargetDecl,
+			isArchive: rec.Outcome == "archive_replay",
+			rec:       rec,
+		})
+		if err != nil {
+			return 1, fmt.Errorf("verify telemetry error: %w", err)
 		}
 	}
-	if err := writeJSONLine(stdout, map[string]any{"gate": gate, "receipt": rec}); err != nil {
+	if err := writeJSONLine(req.stdout, map[string]any{"gate": gate, "receipt": rec}); err != nil {
 		return 1, err
 	}
 	if rec.Status != "verified" || verifyErr != nil {
@@ -348,34 +428,72 @@ func runVerifyWithCandidateDB(
 	return 0, nil
 }
 
-func runVerifyDirect(
-	ctx context.Context,
-	telDBPath, runID, problemID string,
-	opts verifier.Options,
-	stdout, stderr io.Writer,
-) (int, error) {
-	auth, err := opts.Preflight(ctx)
+func runVerifyWithCandidateDB(ctx context.Context, req verifyDBReq) (int, error) {
+	profile, err := novelty.Profile(req.opts.Track, req.opts.Clearance.Domain)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		return 1, err
+	}
+	if req.cand.ProblemID == "" || req.opts.Track == "" {
+		return 1, errors.New("provide a problem ID and track")
+	}
+	s, err := telemetry.Open(req.dbPath)
+	if err != nil {
+		return 1, err
+	}
+	defer s.Close()
+
+	var m novelty.CandidateManifest
+	populateManifestFromCandidate(&m, req.cand, req.opts.Track, profile)
+
+	auth, err := req.opts.Preflight(ctx)
+	if err != nil {
+		return recordBlockedVerifyGate(s, req, m, err)
+	}
+	if auth.Archive() {
+		return runVerifyArchiveWithDB(ctx, s, req)
+	}
+	return runVerifyStandardWithDB(ctx, s, req)
+}
+
+type verifyDirectReq struct {
+	telDBPath string
+	runID     string
+	problemID string
+	opts      verifier.Options
+	stdout    io.Writer
+	stderr    io.Writer
+}
+
+func runVerifyDirect(ctx context.Context, req verifyDirectReq) (int, error) {
+	auth, err := req.opts.Preflight(ctx)
+	if err != nil {
+		fmt.Fprintln(req.stderr, err)
 		return 2, nil
 	}
-	rec, verifyErr := verifier.Verify(ctx, opts)
+	rec, verifyErr := verifier.Verify(ctx, req.opts)
 	if strings.HasPrefix(rec.FailureCode, "BLOCKED_") {
-		_ = printJSON(stdout, rec)
+		_ = printJSON(req.stdout, rec)
 		return 2, nil
 	}
 	var telErr error
-	if telDBPath != "" {
-		pid := problemID
+	if req.telDBPath != "" {
+		pid := req.problemID
 		if pid == "" {
-			pid = opts.TargetDecl
+			pid = req.opts.TargetDecl
 		}
-		isArchive := auth.Archive() || rec.Outcome == "archive_replay"
-		telErr = logVerifyLemmaEvent(ctx, telDBPath, runID, opts.Track, pid, opts.TargetDecl, isArchive, rec)
+		telErr = logVerifyLemmaEvent(ctx, verifyTelemetryInput{
+			telDBPath: req.telDBPath,
+			runID:     req.runID,
+			track:     req.opts.Track,
+			problemID: pid,
+			target:    req.opts.TargetDecl,
+			isArchive: auth.Archive() || rec.Outcome == "archive_replay",
+			rec:       rec,
+		})
 	}
-	_ = printJSON(stdout, rec)
+	_ = printJSON(req.stdout, rec)
 	if telErr != nil {
-		fmt.Fprintf(stderr, "verify telemetry error: %v\n", telErr)
+		fmt.Fprintf(req.stderr, "verify telemetry error: %v\n", telErr)
 		return 1, nil
 	}
 	if verifyErr != nil || rec.Status != "verified" {
@@ -384,45 +502,48 @@ func runVerifyDirect(
 	return 0, nil
 }
 
-func logVerifyLemmaEvent(
-	ctx context.Context,
-	telDBPath, runID, track, problemID, target string,
-	isArchive bool,
-	rec verifier.Receipt,
-) error {
-	st, err := telemetry.Open(telDBPath)
+type verifyTelemetryInput struct {
+	telDBPath string
+	runID     string
+	track     string
+	problemID string
+	target    string
+	isArchive bool
+	rec       verifier.Receipt
+}
+
+func logVerifyLemmaEvent(ctx context.Context, in verifyTelemetryInput) error {
+	st, err := telemetry.Open(in.telDBPath)
 	if err != nil {
 		return fmt.Errorf("telemetry open failed: %w", err)
 	}
 	defer st.Close()
 
-	stage := "verify"
-	source := "verifier"
-	if isArchive || rec.Outcome == "archive_replay" {
-		stage = "archive_replay"
-		source = "archive_replay"
+	stage, source := "verify", "verifier"
+	if in.isArchive || in.rec.Outcome == "archive_replay" {
+		stage, source = "archive_replay", "archive_replay"
 	}
 	loc := 0
-	for _, f := range rec.SolutionFiles {
+	for _, f := range in.rec.SolutionFiles {
 		loc += f.LOC
 	}
-	verified := rec.Status == "verified" && rec.ComparatorPass && rec.LeancheckerPass && rec.SandboxEnforced && rec.SorryCount == 0
+	verified := isVerifiedReceipt(in.rec)
 	_, err = st.LogEvent(ctx, telemetry.Event{
 		Source:         source,
-		RunID:          runID,
-		Track:          track,
-		ProblemID:      problemID,
+		RunID:          in.runID,
+		Track:          in.track,
+		ProblemID:      in.problemID,
 		Wave:           1,
 		Stage:          stage,
-		LemmaName:      target,
-		SorryBefore:    rec.SorryCount,
-		SorryAfter:     rec.SorryCount,
+		LemmaName:      in.target,
+		SorryBefore:    in.rec.SorryCount,
+		SorryAfter:     in.rec.SorryCount,
 		PassAtK:        boolFloat(verified),
-		ReplLatencyMS:  float64(rec.ElapsedMS),
+		ReplLatencyMS:  float64(in.rec.ElapsedMS),
 		ComparatorPass: verified,
 		LOCBefore:      loc,
 		LOCAfter:       loc,
-		Notes:          rec.FailureCode,
+		Notes:          in.rec.FailureCode,
 	})
 	if err != nil {
 		return fmt.Errorf("telemetry log failed: %w", err)
@@ -430,43 +551,47 @@ func logVerifyLemmaEvent(
 	return nil
 }
 
-func resolveCandidateInput(fs *flag.FlagSet, c *novelty.Candidate, track *string, m *novelty.CandidateManifest, manifest, recheck string) error {
-	for _, arg := range fs.Args() {
-		if strings.HasPrefix(arg, "-") {
-			return fmt.Errorf("flags such as %q must appear before positional claim text", arg)
-		}
+func isVerifiedReceipt(rec verifier.Receipt) bool {
+	return rec.Status == "verified" && rec.ComparatorPass && rec.LeancheckerPass && rec.SandboxEnforced && rec.SorryCount == 0
+}
+
+func loadManifestFile(path string, m *novelty.CandidateManifest) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
 	}
-	if c.ProblemID == "" {
-		c.ProblemID = strings.Join(fs.Args(), " ")
+	if err := novelty.Decode(raw, m); err != nil {
+		return err
+	}
+	return m.Validate()
+}
+
+func resolveCandidateInput(fs *flag.FlagSet, o *noveltyCheckOpts) error {
+	if err := rejectTrailingFlags(fs.Args()); err != nil {
+		return err
+	}
+	if o.cand.ProblemID == "" {
+		o.cand.ProblemID = strings.Join(fs.Args(), " ")
 	} else if fs.NArg() != 0 {
 		return errors.New("unexpected positional claim")
 	}
-	if recheck == "" && manifest == "" {
+	if o.recheck == "" && o.manifest == "" {
 		return nil
 	}
-	if c.ProblemID != "" || (manifest != "" && recheck != "") {
+	if o.cand.ProblemID != "" || (o.manifest != "" && o.recheck != "") {
 		return errors.New("use one candidate input")
 	}
-	if recheck != "" {
-		b, err := novelty.LoadBundle(recheck)
+	if o.recheck != "" {
+		b, err := novelty.LoadBundle(o.recheck)
 		if err != nil {
 			return errors.New("RECHECK_REQUIRES_NEW_REDTEAM")
 		}
-		*m = b.Manifest
-	} else {
-		raw, err := os.ReadFile(manifest)
-		if err != nil {
-			return err
-		}
-		if err = novelty.Decode(raw, m); err != nil {
-			return err
-		}
-		if err = m.Validate(); err != nil {
-			return err
-		}
+		o.m = b.Manifest
+	} else if err := loadManifestFile(o.manifest, &o.m); err != nil {
+		return err
 	}
-	c.ProblemID = m.ProblemID
-	*track = m.Track
+	o.cand.ProblemID = o.m.ProblemID
+	o.track = o.m.Track
 	return nil
 }
 
@@ -556,6 +681,25 @@ func pathContains(parent, child string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+func checkHardlinkAgainstTree(outputPath, inAbs string) error {
+	outInfo, err := os.Stat(outputPath)
+	if err != nil {
+		return nil
+	}
+	var linkErr error
+	_ = filepath.WalkDir(inAbs, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && os.SameFile(outInfo, info) {
+			linkErr = fmt.Errorf("output path %q is linked to verifier input %q", outputPath, p)
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return linkErr
+}
+
 func ensureDisjointPath(outputPath, inputPath string) error {
 	if outputPath == "" || inputPath == "" {
 		return nil
@@ -571,66 +715,63 @@ func ensureDisjointPath(outputPath, inputPath string) error {
 	if pathContains(inAbs, outAbs) || pathContains(outAbs, inAbs) {
 		return fmt.Errorf("output path %q overlaps verifier input %q", outputPath, inputPath)
 	}
-	if outInfo, err := os.Stat(outputPath); err == nil {
-		var linkErr error
-		_ = filepath.WalkDir(inAbs, func(p string, d os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			if info, err := d.Info(); err == nil && os.SameFile(outInfo, info) {
-				linkErr = fmt.Errorf("output path %q is linked to verifier input %q", outputPath, p)
-				return filepath.SkipAll
-			}
-			return nil
-		})
-		if linkErr != nil {
-			return linkErr
-		}
+	return checkHardlinkAgainstTree(outputPath, inAbs)
+}
+
+func isNegativeNumberToken(val string) bool {
+	if strings.HasPrefix(val, "--") || len(val) <= 1 {
+		return false
 	}
-	return nil
+	return (val[1] >= '0' && val[1] <= '9') || val[1] == '.'
 }
 
 func looksLikeFlagToken(name, val string) bool {
 	if !strings.HasPrefix(val, "-") || val == "-" {
 		return false
 	}
-	if name == "bound" && !strings.HasPrefix(val, "--") && len(val) > 1 && ((val[1] >= '0' && val[1] <= '9') || val[1] == '.') {
+	if name == "bound" && isNegativeNumberToken(val) {
 		return false
 	}
 	return true
 }
 
-func validateFlagArgs(fs *flag.FlagSet, args []string) error {
+func checkFlagArg(fs *flag.FlagSet, args []string, idx int) (int, error) {
 	type boolFlag interface{ IsBoolFlag() bool }
+	raw := strings.TrimPrefix(strings.TrimPrefix(args[idx], "-"), "-")
+	name, val, hasEq := strings.Cut(raw, "=")
+	f := fs.Lookup(name)
+	if f == nil {
+		return idx, nil
+	}
+	if bf, ok := f.Value.(boolFlag); ok && bf.IsBoolFlag() {
+		return idx, nil
+	}
+	if hasEq {
+		if looksLikeFlagToken(name, val) {
+			return idx, fmt.Errorf("option --%s value %q looks like a flag", name, val)
+		}
+		return idx, nil
+	}
+	if idx+1 < len(args) {
+		if looksLikeFlagToken(name, args[idx+1]) {
+			return idx, fmt.Errorf("option --%s value %q looks like a missing flag argument", name, args[idx+1])
+		}
+		return idx + 1, nil
+	}
+	return idx, nil
+}
+
+func validateFlagArgs(fs *flag.FlagSet, args []string) error {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--" {
+		if a == "--" || !strings.HasPrefix(a, "-") || a == "-" {
 			return nil
 		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			return nil
+		next, err := checkFlagArg(fs, args, i)
+		if err != nil {
+			return err
 		}
-		raw := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
-		name, val, hasEq := strings.Cut(raw, "=")
-		f := fs.Lookup(name)
-		if f == nil {
-			continue
-		}
-		if bf, ok := f.Value.(boolFlag); ok && bf.IsBoolFlag() {
-			continue
-		}
-		if hasEq {
-			if looksLikeFlagToken(name, val) {
-				return fmt.Errorf("option --%s value %q looks like a flag", name, val)
-			}
-			continue
-		}
-		if i+1 < len(args) {
-			if looksLikeFlagToken(name, args[i+1]) {
-				return fmt.Errorf("option --%s value %q looks like a missing flag argument", name, args[i+1])
-			}
-			i++
-		}
+		i = next
 	}
 	return nil
 }

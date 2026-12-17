@@ -18,6 +18,7 @@ import (
 	"autoresearcher/internal/novelty/testdata/testkeys"
 	"autoresearcher/internal/telemetry"
 	"autoresearcher/internal/v6/tracks"
+	"autoresearcher/internal/v6/verifier"
 	"autoresearcher/internal/version"
 )
 
@@ -616,5 +617,519 @@ exit 0
 				t.Fatalf("expected Python canary to run: %v", serr)
 			}
 		})
+	}
+}
+
+func writeStubScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestInProcessPublishCompressRepairHandlers(t *testing.T) {
+	tmp := t.TempDir()
+	chal := filepath.Join(tmp, "Challenge.lean")
+	sol := filepath.Join(tmp, "Solution.lean")
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sol, []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validReceipt := filepath.Join(tmp, "receipt.json")
+	if err := os.WriteFile(validReceipt, []byte(`{"status":"verified","target_decl":"ok_t"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archiveReceipt := filepath.Join(tmp, "archive_receipt.json")
+	if err := os.WriteFile(archiveReceipt, []byte(`{"status":"verified","outcome":"archive_replay","target_decl":"ok_t"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badJSONReceipt := filepath.Join(tmp, "bad.json")
+	if err := os.WriteFile(badJSONReceipt, []byte(`{not-json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyTargetReceipt := filepath.Join(tmp, "notarget.json")
+	if err := os.WriteFile(emptyTargetReceipt, []byte(`{"status":"verified"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkReceipt := filepath.Join(tmp, "link_receipt.json")
+	if err := os.Symlink(validReceipt, symlinkReceipt); err != nil {
+		t.Fatal(err)
+	}
+
+	stubPy := writeStubScript(t, tmp, "stub_py.sh", `case "$*" in
+  *engine.v6.publish.publisher*) printf '{"published":true}\n' ;;
+  *engine.v6.compressor*) printf '{"verified":true,"target_decl":"ok_t"}\n' ;;
+  *engine.v6.apollo_cascade*) printf '{"compiled_ok":true,"sandbox_enforced":true,"input_file":"%s"}\n' "$*" ;;
+  *) printf '{"ok":true}\n' ;;
+esac`)
+	failPy := writeStubScript(t, tmp, "fail_py.sh", `printf 'stub error\n' >&2; exit 1`)
+	unverifiedPy := writeStubScript(t, tmp, "unverified_py.sh", `printf '{"verified":false,"compiled_ok":false,"sandbox_enforced":true}\n'`)
+	fakeVBin := writeStubScript(t, tmp, "fake_vbin.sh", `exit 0`)
+
+	validReq := testkeys.Lean(t, chal, "ok_t", "inproc-valid")
+	validArgs := validReq.Config.VerifyArgs(validReq.Track, validReq.ProblemID)
+
+	// Receipt parser and publish target resolution matrix
+	if _, err := resolvePublishTarget("", ""); err == nil {
+		t.Fatal("expected error when both target and receipt empty")
+	}
+	if got, err := resolvePublishTarget("ok_t", ""); err != nil || got != "ok_t" {
+		t.Fatalf("resolvePublishTarget explicit: got=%q err=%v", got, err)
+	}
+	if got, err := resolvePublishTarget("ok_t", validReceipt); err != nil || got != "ok_t" {
+		t.Fatalf("resolvePublishTarget matching receipt: got=%q err=%v", got, err)
+	}
+	for _, bad := range []string{archiveReceipt, badJSONReceipt, emptyTargetReceipt, symlinkReceipt, filepath.Join(tmp, "missing.json"), tmp} {
+		if _, err := readReceiptTargetDecl(bad); err == nil {
+			t.Fatalf("readReceiptTargetDecl(%s) unexpectedly succeeded", bad)
+		}
+	}
+	if _, err := resolvePublishTarget("other_t", validReceipt); err == nil {
+		t.Fatal("expected mismatch error")
+	}
+
+	// buildPublishPythonArgs covers all optional flags
+	pyArgs := buildPublishPythonArgs(publishFlags{
+		challenge:     chal,
+		solution:      sol,
+		title:         "Test Title",
+		out:           filepath.Join(tmp, "pub_out"),
+		receipt:       validReceipt,
+		target:        "ok_t",
+		challengeDecl: "Challenge.ok_t",
+		telDB:         filepath.Join(tmp, "tel.db"),
+		evoLog:        filepath.Join(tmp, "evo.json"),
+		screenshot:    true,
+	}, fakeVBin)
+	joined := strings.Join(pyArgs, " ")
+	for _, want := range []string{"--receipt", "--target ok_t", "--challenge-decl Challenge.ok_t", "--telemetry-db", "--evolution-log", "--screenshot"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("buildPublishPythonArgs missing %q in %q", want, joined)
+		}
+	}
+	if absOrKeep("") != "" {
+		t.Fatal("absOrKeep empty must return empty")
+	}
+
+	// lockedVerifierExecutable & resolvePublishRuntime default path
+	if _, err := lockedVerifierExecutable(""); err != nil {
+		t.Fatalf("lockedVerifierExecutable self: %v", err)
+	}
+	if _, err := lockedVerifierExecutable(filepath.Join(tmp, "no-such-bin")); err == nil {
+		t.Fatal("expected missing verifier binary error")
+	}
+	if rRoot, pBin, err := resolvePublishRuntime(runConfig{}); err != nil || rRoot == "" || pBin == "" {
+		t.Fatalf("resolvePublishRuntime default: root=%q py=%q err=%v", rRoot, pBin, err)
+	}
+	if _, pBin, err := resolvePublishRuntime(runConfig{pythonBin: stubPy}); err != nil || pBin != stubPy {
+		t.Fatalf("resolvePublishRuntime override python: py=%q err=%v", pBin, err)
+	}
+
+	// In-process cmdPublish positive + failure paths
+	var outBuf, errBuf bytes.Buffer
+	pubArgs := append([]string{
+		"publish", "--challenge", chal, "--solution", sol,
+		"--receipt", validReceipt, "--out", filepath.Join(tmp, "pub1"),
+		"--telemetry-db", filepath.Join(tmp, "tel.db"),
+		"--evolution-log", filepath.Join(tmp, "evo.json"),
+		"--screenshot",
+	}, validArgs...)
+	code, err := runWithConfig(t.Context(), pubArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf,
+		pythonBin: stubPy, verifierBin: fakeVBin, repoRoot: tmp,
+	})
+	if code != 0 || err != nil || !strings.Contains(outBuf.String(), `"published":true`) {
+		t.Fatalf("in-process publish failed: code=%d err=%v out=%q", code, err, outBuf.String())
+	}
+
+	for _, badPub := range [][]string{
+		{"publish", "--unknown-flag"},
+		{"publish", "positional"},
+		{"publish", "--challenge", chal},
+		{"publish", "--challenge", chal, "--solution", sol, "--out", tmp, "--target", "ok_t", "--domain", "general-math"},
+		append([]string{"publish", "--challenge", chal, "--solution", sol, "--out", tmp, "--receipt", archiveReceipt}, validArgs...),
+	} {
+		outBuf.Reset()
+		errBuf.Reset()
+		if c, _ := runWithConfig(t.Context(), badPub, runConfig{stdout: &outBuf, stderr: &errBuf}); c != 2 {
+			t.Fatalf("bad publish %v: code=%d want 2", badPub, c)
+		}
+	}
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), pubArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: failPy, verifierBin: fakeVBin, repoRoot: tmp,
+	}); c != 1 || e == nil {
+		t.Fatalf("expected publish subprocess failure code=1, got code=%d err=%v", c, e)
+	}
+	if c, e := runWithConfig(t.Context(), pubArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: stubPy, verifierBin: filepath.Join(tmp, "missing"), repoRoot: tmp,
+	}); c != 1 || e == nil {
+		t.Fatalf("expected missing verifierBin failure code=1, got code=%d err=%v", c, e)
+	}
+
+	// Archive replay clearance rejected by authorizeCompress and authorizePublish
+	archK := testkeys.New(t)
+	snap, err := novelty.ResolveTargetSnapshot(chal, novelty.Lean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archPath := filepath.Join(tmp, "arch_v3.json")
+	am := novelty.ArchiveManifest{
+		SchemaVersion: 3,
+		Entries:       []novelty.ArchiveEntry{{ChallengeSHA256: snap.Digest(), TargetDecl: "ok_t"}},
+	}
+	testkeys.Write(t, archPath, novelty.ArchiveEnvelope{
+		Manifest:  am,
+		Signature: testkeys.SignArchive(archK.Priv["owner"], am),
+	})
+	archCfg := archK.Config
+	archCfg.ClearancePath = ""
+	archCfg.ReplayArchive = true
+	archCfg.ArchiveManifest = archPath
+	if err := authorizePublish(t.Context(), publishFlags{
+		config: archCfg, track: "track0", problemID: "arch",
+		challenge: chal, target: "ok_t",
+	}); err == nil {
+		t.Fatal("authorizePublish accepted archive replay clearance")
+	}
+	if err := authorizeCompress(t.Context(), compressFlags{
+		config: archCfg, track: "track0", problemID: "arch",
+		challenge: chal, target: "ok_t",
+	}); err == nil {
+		t.Fatal("authorizeCompress accepted archive replay clearance")
+	}
+
+	// In-process cmdCompress positive + unverified + failure paths
+	compArgs := append([]string{
+		"compress", "--challenge", chal, "--solution", sol,
+		"--target", "ok_t", "--out", filepath.Join(tmp, "comp_out"),
+	}, validArgs...)
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), compArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: stubPy, verifierBin: fakeVBin,
+	}); c != 0 || e != nil {
+		t.Fatalf("in-process compress failed: code=%d err=%v out=%q", c, e, outBuf.String())
+	}
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), compArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: unverifiedPy, verifierBin: fakeVBin,
+	}); c != 1 || e != nil {
+		t.Fatalf("unverified compress expected code=1 err=nil, got code=%d err=%v", c, e)
+	}
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), compArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: failPy, verifierBin: fakeVBin,
+	}); c != 1 || e == nil {
+		t.Fatalf("failing compress expected code=1 err!=nil, got code=%d err=%v", c, e)
+	}
+	for _, badComp := range [][]string{
+		{"compress", "--unknown"},
+		{"compress", "pos"},
+		{"compress", "--challenge", chal},
+		{"compress", "--challenge", chal, "--solution", sol, "--target", "ok_t", "--out", tmp, "--domain", "general-math"},
+	} {
+		if c, _ := runWithConfig(t.Context(), badComp, runConfig{stdout: &outBuf, stderr: &errBuf}); c != 2 {
+			t.Fatalf("bad compress %v: code=%d want 2", badComp, c)
+		}
+	}
+
+	// In-process cmdRepair positive + uncompiled + error paths
+	repArgs := append([]string{
+		"repair", "--file", chal, "--target", "ok_t", "--out", filepath.Join(tmp, "repaired.lean"),
+	}, validArgs...)
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), repArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: stubPy,
+	}); c != 0 || e != nil {
+		t.Fatalf("in-process repair failed: code=%d err=%v out=%q", c, e, outBuf.String())
+	}
+	outBuf.Reset()
+	if c, e := runWithConfig(t.Context(), repArgs, runConfig{
+		stdout: &outBuf, stderr: &errBuf, pythonBin: unverifiedPy,
+	}); c != 1 || e != nil {
+		t.Fatalf("uncompiled repair expected code=1 err=nil, got code=%d err=%v", c, e)
+	}
+	for _, badRep := range [][]string{
+		{"repair", "--unknown"},
+		{"repair", "pos"},
+		{"repair", "--file", chal},
+		{"repair", "--file", chal, "--out", filepath.Join(tmp, "r.lean"), "--domain", "general-math"},
+	} {
+		if c, _ := runWithConfig(t.Context(), badRep, runConfig{stdout: &outBuf, stderr: &errBuf}); c != 2 {
+			t.Fatalf("bad repair %v: code=%d want 2", badRep, c)
+		}
+	}
+}
+
+func TestInProcessScreenToolsAndCandidateDB(t *testing.T) {
+	tmp := t.TempDir()
+	var out, errBuf bytes.Buffer
+
+	// Dispatch edge cases (nil writers, unknown subcommand, version flags)
+	if c, e := runWithConfig(t.Context(), nil, runConfig{}); c != 0 || e != nil {
+		t.Fatalf("nil args/writers: code=%d err=%v", c, e)
+	}
+	if c, e := runWithConfig(t.Context(), []string{"no-such-cmd"}, runConfig{stdout: &out, stderr: &errBuf}); c != 2 || e == nil {
+		t.Fatalf("unknown cmd: code=%d err=%v", c, e)
+	}
+	if c, _ := runWithConfig(t.Context(), []string{"version", "extra"}, runConfig{stdout: &out, stderr: &errBuf}); c != 2 {
+		t.Fatalf("version extra: code=%d want 2", c)
+	}
+	if c, _ := runWithConfig(t.Context(), []string{"version", "--offline"}, runConfig{stdout: &out, stderr: &errBuf}); c != 0 {
+		t.Fatalf("version --offline: code=%d want 0", c)
+	}
+
+	// Track subcommands
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"track"}, 2},
+		{[]string{"track", "unknown"}, 2},
+		{[]string{"track", "check-dup"}, 2},
+		{[]string{"track", "check-dup", "wowii-conj-402"}, 2},
+		{[]string{"track", "list"}, 0},
+		{[]string{"track", "list", "--json"}, 0},
+		{[]string{"track", "list", "extra"}, 2},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if c, _ := runWithConfig(t.Context(), tc.args, runConfig{stdout: &out, stderr: &errBuf}); c != tc.want {
+			t.Fatalf("%v: code=%d want %d (out=%q err=%q)", tc.args, c, tc.want, out.String(), errBuf.String())
+		}
+	}
+
+	// Telemetry report & stats & table-check & explore
+	db := filepath.Join(tmp, "ledger.db")
+	if c, e := runWithConfig(t.Context(), []string{
+		"telemetry", "log", "--db", db, "--run-id", "r1", "--track", "track1", "--problem-id", "p1", "--stage", "note",
+	}, runConfig{stdout: &out, stderr: &errBuf}); c != 0 || e != nil {
+		t.Fatalf("telemetry log: code=%d err=%v", c, e)
+	}
+	htmlRep := filepath.Join(tmp, "tel.html")
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"telemetry"}, 2},
+		{[]string{"telemetry", "bad"}, 2},
+		{[]string{"telemetry", "report", "--db", db}, 0},
+		{[]string{"telemetry", "report", "--db", db, "--json", "--html", htmlRep}, 0},
+		{[]string{"telemetry", "report", "--db", db, "--html", db}, 1},
+		{[]string{"telemetry", "report", "--db", db, "extra"}, 2},
+		{[]string{"stats", "--db", db}, 0},
+		{[]string{"stats", "--db", db, "--json", "--markdown", filepath.Join(tmp, "s.md"), "--html", filepath.Join(tmp, "s.html"), "--svg", filepath.Join(tmp, "s.svg")}, 0},
+		{[]string{"stats", "--db", db, "--html", db}, 1},
+		{[]string{"stats", "--db", db, "extra"}, 1},
+		{[]string{"explore"}, 1},
+		{[]string{"explore", "--dir", filepath.Join(tmp, "missing"), "--out", filepath.Join(tmp, "out.html")}, 1},
+		{[]string{"table-check", "extra"}, 1},
+		{[]string{"table-check", "--tex", filepath.Join(tmp, "missing.tex")}, 1},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if c, _ := runWithConfig(t.Context(), tc.args, runConfig{stdout: &out, stderr: &errBuf}); c != tc.want {
+			t.Fatalf("%v: code=%d want %d (err=%q)", tc.args, c, tc.want, errBuf.String())
+		}
+	}
+	repoRoot, err := tracks.FindRepoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), []string{
+		"table-check", "--producer", "star-convex",
+		"--tex", filepath.Join(repoRoot, "internal/tablecheck/testdata/star_convex_p3.tex"),
+		"--label", "tab:pep",
+	}, runConfig{stdout: &out, stderr: &errBuf}); c != 0 || e != nil {
+		t.Fatalf("table-check valid failed: code=%d err=%v", c, e)
+	}
+
+	// Novelty-check helpers: classifyNoveltyExit, manifest loading, recheck error, flag guards
+	for _, tc := range []struct {
+		state   string
+		hasVote bool
+		wantV   novelty.Status
+		wantC   int
+	}{
+		{"DUPLICATE", false, novelty.Duplicate, 2},
+		{"WEAKER_BOUND", false, novelty.Weaker, 2},
+		{novelty.Incomplete, false, novelty.Manual, 2},
+		{novelty.NoHits, false, novelty.Manual, 2},
+		{novelty.NoHits, true, novelty.Pass, 0},
+	} {
+		var b novelty.ClearanceBundle
+		if tc.hasVote {
+			b.VoteSignature = []byte{1}
+		}
+		v, code := classifyNoveltyExit(novelty.Report{State: tc.state}, b)
+		if v.Verdict != tc.wantV || code != tc.wantC {
+			t.Fatalf("classifyNoveltyExit(%q,%v) = (%q,%d), want (%q,%d)", tc.state, tc.hasVote, v.Verdict, code, tc.wantV, tc.wantC)
+		}
+	}
+	manifestPath := filepath.Join(tmp, "manifest.json")
+	m := novelty.CandidateManifest{
+		SchemaVersion:     "ar.candidate.v2",
+		ProblemID:         "m-prob-1",
+		Title:             "Synthetic Manifest",
+		Statement:         "synthetic private claim",
+		Track:             "track1",
+		DomainProfile:     "bsu-control",
+		ExecutionKind:     novelty.Lean,
+		TargetDecl:        "ok_t",
+		ChallengeSHA256:   strings.Repeat("a", 64),
+		CanonicalParams:   map[string]any{},
+		PublicSearchTerms: []string{"robust control"},
+	}
+	rawM, err := novelty.Canonical(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, rawM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), []string{"novelty-check", "--db", db, "--offline", "--manifest", manifestPath}, runConfig{stdout: &out, stderr: &errBuf}); c != 2 || e != nil {
+		t.Fatalf("novelty-check --manifest offline: code=%d err=%v", c, e)
+	}
+	for _, badNC := range [][]string{
+		{"novelty-check", "--db", db, "--manifest", manifestPath, "extra-pos"},
+		{"novelty-check", "--db", db, "--recheck", filepath.Join(tmp, "missing-bundle.json")},
+		{"novelty-check", "--db", db, "--domain", "general-math"},
+		{"novelty-check", "--db", db, "--track", "--offline", "claim"},
+		{"novelty-check", "--db", db, "--track=--offline", "claim"},
+		{"novelty-check", "--db", db, "--bound", "-5", "--offline", "--domain", "general-math", "claim"},
+	} {
+		out.Reset()
+		c, _ := runWithConfig(t.Context(), badNC, runConfig{stdout: &out, stderr: &errBuf})
+		if badNC[len(badNC)-1] == "claim" && badNC[3] == "--bound" {
+			if c != 2 {
+				t.Fatalf("negative bound %v: code=%d want 2", badNC, c)
+			}
+		} else if c != 1 {
+			t.Fatalf("bad novelty-check %v: code=%d want 1", badNC, c)
+		}
+	}
+
+	// Candidate-DB verify flow: blocked weaker claim, standard verified claim, archive replay claim
+	chal := filepath.Join(tmp, "Challenge.lean")
+	solDir := filepath.Join(tmp, "Solution")
+	if err := os.MkdirAll(solDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chal, []byte("namespace Challenge\ndef ok_t : Prop := 1 = 1\nend Challenge\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	solFile := filepath.Join(solDir, "Main.lean")
+	if err := os.WriteFile(solFile, []byte("import Challenge\ntheorem ok_t : 1 = 1 := rfl\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	candDB := filepath.Join(tmp, "cand.db")
+	telDB := filepath.Join(tmp, "cand_tel.db")
+
+	// Path overlap & hardlink rejection
+	hardlinkOut := filepath.Join(tmp, "hl.json")
+	if err := os.Link(solFile, hardlinkOut); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureDisjointPath(hardlinkOut, solDir); err == nil {
+		t.Fatal("ensureDisjointPath allowed hardlink to solution file")
+	}
+	if err := ensureDisjointPath(solFile, solDir); err == nil {
+		t.Fatal("ensureDisjointPath allowed path inside solution dir")
+	}
+
+	// 1. Blocked gate with Layer 1 weaker bound
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), []string{
+		"verify", "--db", candDB, "--domain", "general-math",
+		"--challenge", chal, "--solution", solDir, "--target", "ok_t",
+		"--problem-id", "tau_6", "--bound", "77", "--direction", "upper",
+	}, runConfig{stdout: &out, stderr: &errBuf}); c != 2 || e != nil {
+		t.Fatalf("blocked verify with candDB: code=%d err=%v out=%q", c, e, out.String())
+	}
+
+	// 2. Standard verified run with candidate DB + telemetry DB
+	r := testkeys.Lean(t, chal, "ok_t", "cand-std")
+	stdArgs := append([]string{"verify", "--db", candDB, "--telemetry-db", telDB, "--challenge", chal, "--solution", solDir, "--target", "ok_t"}, r.Config.VerifyArgs(r.Track, r.ProblemID)...)
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), stdArgs, runConfig{stdout: &out, stderr: &errBuf}); c != 0 || e != nil {
+		t.Fatalf("verified candDB run: code=%d err=%v out=%q", c, e, out.String())
+	}
+
+	// 3. Archive replay run with candidate DB + telemetry DB
+	k := testkeys.New(t)
+	snap, err := novelty.ResolveTargetSnapshot(chal, novelty.Lean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archPath := filepath.Join(tmp, "cand_arch.json")
+	am := novelty.ArchiveManifest{
+		SchemaVersion: 3,
+		Entries:       []novelty.ArchiveEntry{{ChallengeSHA256: snap.Digest(), TargetDecl: "ok_t"}},
+	}
+	testkeys.Write(t, archPath, novelty.ArchiveEnvelope{
+		Manifest:  am,
+		Signature: testkeys.SignArchive(k.Priv["owner"], am),
+	})
+	archCfg := k.Config
+	archCfg.ClearancePath = ""
+	archCfg.ReplayArchive = true
+	archCfg.ArchiveManifest = archPath
+	archArgs := append([]string{"verify", "--db", candDB, "--telemetry-db", telDB, "--challenge", chal, "--solution", solDir, "--target", "ok_t"}, archCfg.VerifyArgs("track0", "cand-arch")...)
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), archArgs, runConfig{stdout: &out, stderr: &errBuf}); c != 0 || e != nil {
+		t.Fatalf("archive candDB run: code=%d err=%v out=%q", c, e, out.String())
+	}
+
+	// Direct verify missing clearance & bad usage validation
+	for _, badVer := range [][]string{
+		{"verify", "--challenge", chal, "--solution", solDir, "--target", "ok_t", "--tokens-in", "-1"},
+		{"verify", "--challenge", chal, "--solution", solDir, "--target", "ok_t", "--problem-id", "p1", "extra"},
+		{"verify", "--challenge", chal, "--solution", solDir, "--target", "ok_t", "pos", "--offline"},
+		{"verify", "--challenge", chal, "--solution", solDir, "--target", "ok_t", "--receipt", solFile},
+		{"verify", "--db", candDB, "--challenge", chal, "--solution", solDir, "--target", "ok_t", "--domain", "general-math"},
+	} {
+		out.Reset()
+		if c, _ := runWithConfig(t.Context(), badVer, runConfig{stdout: &out, stderr: &errBuf}); c == 0 {
+			t.Fatalf("bad verify %v unexpectedly succeeded", badVer)
+		}
+	}
+	if isVerifiedReceipt(verifier.Receipt{Status: "rejected"}) {
+		t.Fatal("rejected receipt cannot be verified")
+	}
+
+	// writeBundleExclusive, executeNoveltySweep (--out path), runNoveltyRecheck
+	bundleOut := filepath.Join(tmp, "saved_bundle.json")
+	if err := writeBundleExclusive(bundleOut, novelty.ClearanceBundle{}); err != nil {
+		t.Fatalf("writeBundleExclusive fresh: %v", err)
+	}
+	if err := writeBundleExclusive(bundleOut, novelty.ClearanceBundle{}); err == nil {
+		t.Fatal("writeBundleExclusive overwrote existing file")
+	}
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), []string{
+		"novelty-check", "--db", db, "--offline", "--domain", "general-math",
+		"--out", filepath.Join(tmp, "sweep_out.json"), "sweep-signing-fail",
+	}, runConfig{stdout: &out, stderr: &errBuf}); c != 1 || e == nil {
+		t.Fatalf("expected signing sweep without policy to fail: code=%d err=%v", c, e)
+	}
+	if c, e := runNoveltyRecheck(t.Context(), &noveltyCheckOpts{recheck: filepath.Join(tmp, "no-bundle.json")}, novelty.Policy{}, &out); c != 1 || e == nil {
+		t.Fatalf("expected missing bundle recheck error: code=%d err=%v", c, e)
+	}
+	recheckBundlePath := filepath.Join(tmp, "recheck_valid_bundle.json")
+	kRec := testkeys.New(t)
+	recReq := novelty.Request{Config: kRec.Config, Path: chal, Kind: novelty.Lean, TargetDecl: "ok_t", Track: "track0", ProblemID: "recheck-p"}
+	recBundle := kRec.Issue(t, recReq)
+	testkeys.Write(t, recheckBundlePath, recBundle)
+	out.Reset()
+	if c, e := runWithConfig(t.Context(), []string{
+		"novelty-check", "--db", db, "--offline", "--recheck", recheckBundlePath,
+	}, runConfig{stdout: &out, stderr: &errBuf}); c != 1 || e == nil {
+		t.Fatalf("expected offline recheck without policy to fail: code=%d err=%v", c, e)
 	}
 }

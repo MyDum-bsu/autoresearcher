@@ -96,17 +96,6 @@ def _dimensions_fully_pinned(dimensions: Any) -> bool:
     return all(_is_int_pin(dimensions[key]) for key in present)
 
 
-def _has_generality(claim: Mapping) -> bool:
-    """Generality holds iff the claim is parametric, quantified or structural."""
-    if claim.get("is_parametric"):
-        return True
-    if _nonblank_str(claim.get("parameter_quantification")):
-        return True
-    if _nonblank_str(claim.get("structure_class")):
-        return True
-    return False
-
-
 def _minimal_dimension_valid(value: Any) -> bool:
     if _is_int_pin(value) and value > 0:
         return True

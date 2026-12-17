@@ -207,98 +207,120 @@ func (a *adapter) openReview(q string) error {
 func (a *adapter) repositories(q string) error {
 	switch a.Name {
 	case "hal_api":
-		var p struct {
-			Response struct {
-				Count *int `json:"numFound"`
-				Docs  []struct {
-					Title []string `json:"title_s"`
-					Label string   `json:"label_s"`
-					URI   string   `json:"uri_s"`
-					ID    string   `json:"halId_s"`
-				} `json:"docs"`
-			} `json:"response"`
-		}
-		if err := a.getJSON("https://api.archives-ouvertes.fr/search/", url.Values{"q": {q}, "rows": {"25"}, "wt": {"json"}}, &p); err != nil {
-			return err
-		}
-		r := p.Response
-		if r.Count == nil || r.Docs == nil || len(r.Docs) != min(*r.Count, 25) {
-			return errWire
-		}
-		for _, d := range r.Docs {
-			title := d.Label
-			if len(d.Title) > 0 {
-				title = d.Title[0]
-			}
-			if d.URI == "" && d.ID != "" {
-				d.URI = "https://hal.science/" + url.PathEscape(d.ID)
-			}
-			if a.add(Related, title, d.URI) != nil {
-				return errWire
-			}
-		}
+		return a.halAPI(q)
 	case "mathoverflow_api":
-		var p struct {
-			Items []struct {
-				Title string `json:"title"`
-				Link  string `json:"link"`
-			} `json:"items"`
-			More  *bool `json:"has_more"`
-			Quota *int  `json:"quota_remaining"`
-		}
-		if err := a.getJSON("https://api.stackexchange.com/2.3/search/advanced", url.Values{"order": {"desc"}, "sort": {"relevance"}, "q": {q}, "site": {"mathoverflow"}, "pagesize": {"25"}}, &p); err != nil {
-			return err
-		}
-		if p.Items == nil || p.More == nil || p.Quota == nil || *p.Quota < 0 {
-			return errWire
-		}
-		for _, item := range p.Items {
-			if a.add(Related, item.Title, item.Link) != nil {
-				return errWire
-			}
-		}
-		if *p.More {
-			return errCap
-		}
+		return a.mathOverflowAPI(q)
 	case "zenodo_api":
-		var p struct {
-			Hits struct {
-				Total jsontext.Value `json:"total"`
-				Hits  []struct {
-					Metadata struct {
-						Title string `json:"title"`
-					} `json:"metadata"`
-					Links struct {
-						HTML string `json:"self_html"`
-						Self string `json:"self"`
-					} `json:"links"`
-				} `json:"hits"`
-			} `json:"hits"`
+		return a.zenodoAPI(q)
+	default:
+		return nil
+	}
+}
+
+func (a *adapter) halAPI(q string) error {
+	var p struct {
+		Response struct {
+			Count *int `json:"numFound"`
+			Docs  []struct {
+				Title []string `json:"title_s"`
+				Label string   `json:"label_s"`
+				URI   string   `json:"uri_s"`
+				ID    string   `json:"halId_s"`
+			} `json:"docs"`
+		} `json:"response"`
+	}
+	if err := a.getJSON("https://api.archives-ouvertes.fr/search/", url.Values{"q": {q}, "rows": {"25"}, "wt": {"json"}}, &p); err != nil {
+		return err
+	}
+	r := p.Response
+	if r.Count == nil || r.Docs == nil || len(r.Docs) != min(*r.Count, 25) {
+		return errWire
+	}
+	for _, d := range r.Docs {
+		title := d.Label
+		if len(d.Title) > 0 {
+			title = d.Title[0]
 		}
-		if err := a.getJSON("https://zenodo.org/api/records", url.Values{"q": {q}, "size": {"25"}}, &p); err != nil {
-			return err
+		uri := d.URI
+		if uri == "" && d.ID != "" {
+			uri = "https://hal.science/" + url.PathEscape(d.ID)
 		}
-		var n *int
-		if wireJSON(p.Hits.Total, &n) != nil {
-			var total struct {
-				Value *int `json:"value"`
-			}
-			if wireJSON(p.Hits.Total, &total) != nil {
-				return errWire
-			}
-			n = total.Value
-		}
-		if n == nil || p.Hits.Hits == nil || len(p.Hits.Hits) != min(*n, 25) {
+		if a.add(Related, title, uri) != nil {
 			return errWire
 		}
-		for _, h := range p.Hits.Hits {
-			link := h.Links.HTML
-			if link == "" {
-				link = h.Links.Self
-			}
-			if a.add(Related, h.Metadata.Title, link) != nil {
-				return errWire
-			}
+	}
+	return nil
+}
+
+func (a *adapter) mathOverflowAPI(q string) error {
+	var p struct {
+		Items []struct {
+			Title string `json:"title"`
+			Link  string `json:"link"`
+		} `json:"items"`
+		More  *bool `json:"has_more"`
+		Quota *int  `json:"quota_remaining"`
+	}
+	if err := a.getJSON("https://api.stackexchange.com/2.3/search/advanced", url.Values{"order": {"desc"}, "sort": {"relevance"}, "q": {q}, "site": {"mathoverflow"}, "pagesize": {"25"}}, &p); err != nil {
+		return err
+	}
+	if p.Items == nil || p.More == nil || p.Quota == nil || *p.Quota < 0 {
+		return errWire
+	}
+	for _, item := range p.Items {
+		if a.add(Related, item.Title, item.Link) != nil {
+			return errWire
+		}
+	}
+	if *p.More {
+		return errCap
+	}
+	return nil
+}
+
+func decodeZenodoTotal(raw jsontext.Value) (*int, error) {
+	var n *int
+	if wireJSON(raw, &n) == nil {
+		return n, nil
+	}
+	var total struct {
+		Value *int `json:"value"`
+	}
+	if wireJSON(raw, &total) != nil {
+		return nil, errWire
+	}
+	return total.Value, nil
+}
+
+func (a *adapter) zenodoAPI(q string) error {
+	var p struct {
+		Hits struct {
+			Total jsontext.Value `json:"total"`
+			Hits  []struct {
+				Metadata struct {
+					Title string `json:"title"`
+				} `json:"metadata"`
+				Links struct {
+					HTML string `json:"self_html"`
+					Self string `json:"self"`
+				} `json:"links"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := a.getJSON("https://zenodo.org/api/records", url.Values{"q": {q}, "size": {"25"}}, &p); err != nil {
+		return err
+	}
+	n, err := decodeZenodoTotal(p.Hits.Total)
+	if err != nil || n == nil || p.Hits.Hits == nil || len(p.Hits.Hits) != min(*n, 25) {
+		return errWire
+	}
+	for _, h := range p.Hits.Hits {
+		link := h.Links.HTML
+		if link == "" {
+			link = h.Links.Self
+		}
+		if a.add(Related, h.Metadata.Title, link) != nil {
+			return errWire
 		}
 	}
 	return nil

@@ -87,14 +87,34 @@ func Main(args []string, deprecationNotice string) {
 }
 
 type runConfig struct {
+	stdout      io.Writer
+	stderr      io.Writer
 	transport   http.RoundTripper
 	pythonBin   string
 	verifierBin string
+	repoRoot    string
+}
+
+type commandHandler func(context.Context, []string, runConfig) (int, error)
+
+var subcommands = map[string]commandHandler{
+	"version":       func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
+	"novelty-check": cmdNoveltyCheck,
+	"verify":        cmdVerify,
+	"repair":        cmdRepair,
+	"compress":      cmdCompress,
+	"track":         func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTrack(args, cfg) },
+	"telemetry":     cmdTelemetry,
+	"stats":         func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdStats(args, cfg) },
+	"table-check":   func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTableCheck(args, cfg) },
+	"explore":       func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdExplore(args, cfg) },
+	"publish":       cmdPublish,
+	"loop":          cmdLoop,
 }
 
 // Run executes the unified CLI and writes any operational errors to stderr.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	code, err := runWithConfig(ctx, args, stdout, stderr, runConfig{})
+	code, err := runWithConfig(ctx, args, runConfig{stdout: stdout, stderr: stderr})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		if code == 0 {
@@ -107,51 +127,36 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // RunResult executes the unified CLI with an optional custom HTTP transport
 // (primarily for offline/mocked tests) and returns both exit code and error.
 func RunResult(ctx context.Context, args []string, stdout, stderr io.Writer, transport http.RoundTripper) (int, error) {
-	return runWithConfig(ctx, args, stdout, stderr, runConfig{transport: transport})
+	return runWithConfig(ctx, args, runConfig{stdout: stdout, stderr: stderr, transport: transport})
 }
 
-func runWithConfig(ctx context.Context, args []string, stdout, stderr io.Writer, cfg runConfig) (int, error) {
-	if stdout == nil {
-		stdout = io.Discard
+func isHelpFlag(arg string) bool {
+	return arg == "-h" || arg == "--help" || arg == "help"
+}
+
+func isVersionFlag(arg string) bool {
+	return arg == "--version" || arg == "-version"
+}
+
+func runWithConfig(ctx context.Context, args []string, cfg runConfig) (int, error) {
+	if cfg.stdout == nil {
+		cfg.stdout = io.Discard
 	}
-	if stderr == nil {
-		stderr = io.Discard
+	if cfg.stderr == nil {
+		cfg.stderr = io.Discard
 	}
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(stdout, UsageText())
+	if len(args) == 0 || isHelpFlag(args[0]) {
+		fmt.Fprint(cfg.stdout, UsageText())
 		return 0, nil
 	}
-	if args[0] == "--version" || args[0] == "-version" {
-		return cmdVersion(nil, stdout, stderr)
+	if isVersionFlag(args[0]) {
+		return cmdVersion(nil, cfg)
 	}
-	switch args[0] {
-	case "version":
-		return cmdVersion(args[1:], stdout, stderr)
-	case "novelty-check":
-		return cmdNoveltyCheck(ctx, args[1:], stdout, stderr, cfg)
-	case "verify":
-		return cmdVerify(ctx, args[1:], stdout, stderr)
-	case "repair":
-		return cmdRepair(ctx, args[1:], stdout, stderr, cfg)
-	case "compress":
-		return cmdCompress(ctx, args[1:], stdout, stderr, cfg)
-	case "track":
-		return cmdTrack(args[1:], stdout, stderr)
-	case "telemetry":
-		return cmdTelemetry(ctx, args[1:], stdout, stderr)
-	case "stats":
-		return cmdStats(args[1:], stdout, stderr)
-	case "table-check":
-		return cmdTableCheck(args[1:], stdout, stderr)
-	case "explore":
-		return cmdExplore(args[1:], stdout, stderr)
-	case "publish":
-		return cmdPublish(ctx, args[1:], stdout, stderr, cfg)
-	case "loop":
-		return cmdLoop(ctx, args[1:], stdout, stderr)
-	default:
+	handler, ok := subcommands[args[0]]
+	if !ok {
 		return 2, fmt.Errorf("unknown subcommand %q\n%s", args[0], UsageText())
 	}
+	return handler(ctx, args[1:], cfg)
 }
 
 func printJSON(out io.Writer, v any) error {

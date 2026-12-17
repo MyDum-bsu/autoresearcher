@@ -5,22 +5,28 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
-	charLitRe        = regexp.MustCompile(`^'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'`)
-	importLineRe     = regexp.MustCompile(`(?m)^\s*(?:(?:public|private)\s+)?(?:meta\s+)?import\s+(?:all\s+)?([A-Za-z0-9_.]+)`)
-	wordSorryRe      = regexp.MustCompile(`\b(?:sorry|admit)\b`)
-	wordAxiomRe      = regexp.MustCompile(`\baxiom\b`)
-	wordNativeDecRe  = regexp.MustCompile(`\bnative_decide\b`)
-	wordUnsafeRe     = regexp.MustCompile(`\bunsafe\b`)
-	wordPartialRe    = regexp.MustCompile(`\b(?:partial|partial_fixpoint)\b`)
-	wordImplByRe     = regexp.MustCompile(`\bimplemented_by\b`)
-	wordExternRe     = regexp.MustCompile(`\bextern\b`)
-	wordIncludeStrRe = regexp.MustCompile(`\binclude_str\b`)
-	declNameShadowRe = regexp.MustCompile(`(?m)^\s*module\s+Challenge\b`)
-	metaExecRe       = regexp.MustCompile(`\b(?:initialize|builtin_initialize|elab|elab_rules|run_cmd|run_elab|syntax|macro|macro_rules)\b|#eval\b`)
-	metaAttrRe       = regexp.MustCompile(`(?:@|attribute\s*)\[[^\]]*\b(?:command_elab|term_elab|tactic|builtin_command_elab|builtin_term_elab|builtin_tactic|init|builtin_init|macro|builtin_macro)\b[^\]]*\]`)
+	charLitRe          = regexp.MustCompile(`^'(?:\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)|[^'\\\n])'`)
+	importLineRe       = regexp.MustCompile(`(?m)^\s*(?:(?:public|private)\s+)?(?:meta\s+)?import\s+(?:all\s+)?([A-Za-z0-9_.]+)`)
+	wordSorryRe        = regexp.MustCompile(`\b(?:sorry|admit)\b`)
+	wordSorryAxRe      = regexp.MustCompile(`\bsorryAx\b`)
+	wordOfReduceBoolRe = regexp.MustCompile(`\b(?:Lean\.)?ofReduceBool\b`)
+	wordTrustCompRe    = regexp.MustCompile(`\b(?:Lean\.)?trustCompiler\b`)
+	wordAxiomRe        = regexp.MustCompile(`\baxiom\b`)
+	wordNativeDecRe    = regexp.MustCompile(`\bnative_decide\b`)
+	wordUnsafeRe       = regexp.MustCompile(`\bunsafe\b`)
+	wordPartialRe      = regexp.MustCompile(`\b(?:partial|partial_fixpoint)\b`)
+	wordImplByRe       = regexp.MustCompile(`\bimplemented_by\b`)
+	wordExternRe       = regexp.MustCompile(`\bextern\b`)
+	wordIncludeStrRe   = regexp.MustCompile(`\binclude_str\b`)
+	declNameShadowRe   = regexp.MustCompile(`(?m)^\s*module\s+Challenge\b`)
+	metaExecRe         = regexp.MustCompile(`\b(?:initialize|builtin_initialize|elab|elab_rules|run_cmd|run_elab|syntax|macro|macro_rules)\b|#eval\b`)
+	metaAttrRe         = regexp.MustCompile(`(?:@|attribute\s*)\[[^\]]*\b(?:command_elab|term_elab|tactic|builtin_command_elab|builtin_term_elab|builtin_tactic|init|builtin_init|macro|builtin_macro)\b[^\]]*\]`)
+	multiArgInterpRe   = regexp.MustCompile(`\b(?:throwErrorAt|logInfoAt|logWarningAt|logErrorAt|dbg_trace|trace)\b[^;:]*$`)
 )
 
 type staticForbiddenRule struct {
@@ -29,6 +35,9 @@ type staticForbiddenRule struct {
 }
 
 var staticForbiddenRules = []staticForbiddenRule{
+	{label: "sorry_ax", re: wordSorryAxRe},
+	{label: "of_reduce_bool", re: wordOfReduceBoolRe},
+	{label: "trust_compiler", re: wordTrustCompRe},
 	{label: "axiom", re: wordAxiomRe},
 	{label: "native_decide", re: wordNativeDecRe},
 	{label: "unsafe", re: wordUnsafeRe},
@@ -50,25 +59,47 @@ var interpStringPrefixes = []string{
 	"panic!",
 	"throwError",
 	"dbg_trace",
+	"logInfo",
+	"logWarning",
+	"logError",
 }
 
-func isIdentPrev(b byte) bool {
-	if b >= 'a' && b <= 'z' {
+func isIdentPrevRune(r rune) bool {
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
 		return true
 	}
-	if b >= 'A' && b <= 'Z' {
+	switch r {
+	case '_', '\'', '!', '?', '»':
 		return true
 	}
-	if b >= '0' && b <= '9' {
-		return true
+	return unicode.In(r, unicode.Lm, unicode.Lo, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Nl, unicode.No, unicode.So)
+}
+
+func hasIdentPrev(prefix string) bool {
+	if prefix == "" {
+		return false
 	}
-	return b == '_' || b == '\''
+	r, _ := utf8.DecodeLastRuneInString(prefix)
+	return r != utf8.RuneError && isIdentPrevRune(r)
 }
 
 type leanLexer struct {
-	src string
-	pos int
-	out strings.Builder
+	src               string
+	pos               int
+	preserveAllBraces bool
+	unwrapGuillemets  bool
+	out               strings.Builder
+}
+
+func stripLeanSource(text string, preserveAllBraces, unwrapGuillemets bool) string {
+	l := leanLexer{
+		src:               text,
+		preserveAllBraces: preserveAllBraces,
+		unwrapGuillemets:  unwrapGuillemets,
+	}
+	l.out.Grow(len(text))
+	l.stripCode(false)
+	return l.out.String()
 }
 
 // StripLeanCommentsAndStrings removes Lean line comments, nested block comments,
@@ -76,10 +107,7 @@ type leanLexer struct {
 // while preserving newlines and executable `{...}` expressions inside interpolated
 // strings (`s!"..."`, `m!"..."`, `f!"..."`, etc.).
 func StripLeanCommentsAndStrings(text string) string {
-	l := leanLexer{src: text}
-	l.out.Grow(len(text))
-	l.stripCode(false)
-	return l.out.String()
+	return stripLeanSource(text, false, false)
 }
 
 func updateBraceDepth(ch byte, depth *int) bool {
@@ -136,7 +164,7 @@ func (l *leanLexer) tryConsumeToken() bool {
 }
 
 func (l *leanLexer) consumeQuote() {
-	if l.isInterpPrefix() {
+	if l.preserveAllBraces || l.isInterpPrefix() {
 		l.stripInterpString()
 		return
 	}
@@ -170,7 +198,25 @@ func (l *leanLexer) skipLineComment() {
 	}
 }
 
+func (l *leanLexer) unwrapGuillemet() {
+	l.out.WriteByte(' ')
+	l.pos += len("«")
+	for l.pos < len(l.src) {
+		if strings.HasPrefix(l.src[l.pos:], "»") {
+			l.out.WriteByte(' ')
+			l.pos += len("»")
+			return
+		}
+		l.out.WriteByte(l.src[l.pos])
+		l.pos++
+	}
+}
+
 func (l *leanLexer) skipGuillemet() {
+	if l.unwrapGuillemets {
+		l.unwrapGuillemet()
+		return
+	}
 	l.out.WriteString("«")
 	l.pos += len("«")
 	for l.pos < len(l.src) {
@@ -190,7 +236,7 @@ func (l *leanLexer) trySkipCharLit() bool {
 	if l.src[l.pos] != '\'' {
 		return false
 	}
-	if l.pos > 0 && isIdentPrev(l.src[l.pos-1]) {
+	if hasIdentPrev(l.src[:l.pos]) {
 		return false
 	}
 	loc := charLitRe.FindStringIndex(l.src[l.pos:])
@@ -206,7 +252,7 @@ func (l *leanLexer) matchRawStringHeader() (hashes int, ok bool) {
 	if l.src[l.pos] != 'r' {
 		return 0, false
 	}
-	if l.pos > 0 && isIdentPrev(l.src[l.pos-1]) {
+	if hasIdentPrev(l.src[:l.pos]) {
 		return 0, false
 	}
 	j := l.pos + 1
@@ -273,18 +319,36 @@ func (l *leanLexer) skipString() {
 	}
 }
 
-func (l *leanLexer) isInterpPrefix() bool {
-	trimmed := strings.TrimRight(l.out.String(), " \t")
+func utf8TailWindow(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
+
+func matchesInterpPrefix(trimmed string) bool {
 	for _, pfx := range interpStringPrefixes {
 		if !strings.HasSuffix(trimmed, pfx) {
 			continue
 		}
 		start := len(trimmed) - len(pfx)
-		if start == 0 || !isIdentPrev(trimmed[start-1]) {
+		if !hasIdentPrev(trimmed[:start]) {
 			return true
 		}
 	}
-	return false
+	return multiArgInterpRe.MatchString(utf8TailWindow(trimmed, 96))
+}
+
+func (l *leanLexer) isInterpPrefix() bool {
+	trimmed := strings.TrimRight(l.out.String(), " \t\n\r")
+	if trimmed == "" {
+		return false
+	}
+	return matchesInterpPrefix(trimmed)
 }
 
 func (l *leanLexer) stripInterpString() {
@@ -330,11 +394,16 @@ func ParseImports(src string) []string {
 
 // ScanStaticForbidden inspects comment/string-stripped Lean source for sorry/admit
 // and forbidden meta-level, axiom, or partial constructs before compilation.
+// Forbidden rules are evaluated over the union of prefix-aware and all-brace
+// guillemet-unwrapped passes so neither unbalanced plain quotes nor multiline/multi-arg
+// interpolation macros or guillemet-escaped identifiers can bypass static screening.
 func ScanStaticForbidden(src string) (sorryCount int, forbidden []string) {
-	clean := StripLeanCommentsAndStrings(src)
-	sorryCount = len(wordSorryRe.FindAllString(clean, -1))
+	cleanPrefix := stripLeanSource(src, false, false)
+	sorryCount = len(wordSorryRe.FindAllString(cleanPrefix, -1))
+	pass1 := stripLeanSource(src, false, true)
+	pass2 := stripLeanSource(src, true, true)
 	for _, rule := range staticForbiddenRules {
-		if rule.re.MatchString(clean) {
+		if rule.re.MatchString(pass1) || rule.re.MatchString(pass2) {
 			forbidden = append(forbidden, rule.label)
 		}
 	}

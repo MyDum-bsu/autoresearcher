@@ -82,14 +82,43 @@ type Summary struct {
 	Waves          []WaveResult `json:"waves"`
 }
 
-// Run executes the infinite/bounded track discovery loop with fail-closed DND gating
-// and graceful stop-file pausing.
-func Run(ctx context.Context, opts Options) (Summary, error) {
+type loopRunner struct {
+	opts         Options
+	reg          *tracks.DNDRegistry
+	openProblems []tracks.Problem
+	store        *telemetry.Store
+	repoRoot     string
+	pyBin        string
+	outDir       string
+}
+
+type waveExec struct {
+	wave         int
+	prob         tracks.Problem
+	strategy     string
+	t0           time.Time
+	computeStart time.Time
+	wr           WaveResult
+	req          novelty.Request
+	evalBundle   *EvaluatorBundle
+	authorized   novelty.Authorized
+	gate         telemetry.Gate
+	waveDir      string
+}
+
+type evolvePaths struct {
+	evOut    string
+	leanCert string
+}
+
+var validCatalogIDRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+func normalizeLoopOptions(opts *Options) error {
 	if opts.Clearance.Offline {
-		return Summary{}, errors.New("offline: runners disabled")
+		return errors.New("offline: runners disabled")
 	}
 	if opts.Track == "" {
-		return Summary{}, errors.New("--track is required (track1..track5)")
+		return errors.New("--track is required (track1..track5)")
 	}
 	if !opts.Infinite && opts.MaxWaves <= 0 {
 		opts.MaxWaves = 1
@@ -97,21 +126,27 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 	if opts.RunID == "" {
 		opts.RunID = fmt.Sprintf("loop-%s-%d", opts.Track, time.Now().UTC().Unix())
 	}
+	if !opts.DryRun && opts.TelemetryDB == "" {
+		opts.TelemetryDB = telemetry.DefaultDB
+	}
+	return nil
+}
 
+func loadOpenTrackProblems(opts Options) (*tracks.DNDRegistry, []tracks.Problem, error) {
 	reg, err := tracks.LoadDNDRegistry("")
 	if err != nil {
-		return Summary{}, err
+		return nil, nil, err
 	}
 	cat := opts.catalog
 	if cat == nil {
 		cat, err = tracks.LoadCatalog("")
-	}
-	if err != nil {
-		return Summary{}, err
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	tp, err := cat.GetTrack(opts.Track)
 	if err != nil {
-		return Summary{}, err
+		return nil, nil, err
 	}
 	var openProblems []tracks.Problem
 	for _, p := range tp.Problems {
@@ -120,7 +155,7 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		}
 	}
 	if len(openProblems) == 0 {
-		return Summary{}, fmt.Errorf("track %s has no open problems", opts.Track)
+		return nil, nil, fmt.Errorf("track %s has no open problems", opts.Track)
 	}
 	sort.SliceStable(openProblems, func(i, j int) bool {
 		if openProblems[i].Priority != openProblems[j].Priority {
@@ -128,302 +163,397 @@ func Run(ctx context.Context, opts Options) (Summary, error) {
 		}
 		return openProblems[i].ID < openProblems[j].ID
 	})
+	return reg, openProblems, nil
+}
 
-	if !opts.DryRun && opts.TelemetryDB == "" {
-		opts.TelemetryDB = telemetry.DefaultDB
-	}
-	var store *telemetry.Store
-	if opts.TelemetryDB != "" {
-		store, err = telemetry.Open(opts.TelemetryDB)
-		if err != nil {
-			return Summary{}, err
-		}
-		defer store.Close()
-		// Python runners execute from the repository root, not the caller's cwd.
-		opts.TelemetryDB = store.DBPath
-	}
-
-	repoRoot, pyBin, err := tactics.FindRepoRootAndPython()
+func resolveLoopDirs(opts Options) (repoRoot, pyBin, outDir string, err error) {
+	repoRoot, pyBin, err = tactics.FindRepoRootAndPython()
 	if err != nil {
-		return Summary{}, err
+		return "", "", "", err
 	}
 	if opts.repoRoot != "" {
 		repoRoot = opts.repoRoot
 	}
-	outDir := opts.OutDir
+	outDir = opts.OutDir
 	if outDir != "" {
 		outDir, err = filepath.Abs(outDir)
 		if err != nil {
-			return Summary{}, err
+			return "", "", "", err
 		}
 	}
 	if outDir == "" {
 		outDir = filepath.Join(repoRoot, "out", "loops", opts.Track)
 	}
+	return repoRoot, pyBin, outDir, nil
+}
 
-	sum := Summary{
-		RunID:  opts.RunID,
-		Track:  opts.Track,
-		DryRun: opts.DryRun,
-		Waves:  []WaveResult{},
+func initLoopRunner(opts Options) (*loopRunner, error) {
+	if err := normalizeLoopOptions(&opts); err != nil {
+		return nil, err
 	}
-
-	for wave := 1; opts.Infinite || wave <= opts.MaxWaves; wave++ {
-		if ctx.Err() != nil {
-			return sum, ctx.Err()
+	reg, openProblems, err := loadOpenTrackProblems(opts)
+	if err != nil {
+		return nil, err
+	}
+	var store *telemetry.Store
+	if opts.TelemetryDB != "" {
+		store, err = telemetry.Open(opts.TelemetryDB)
+		if err != nil {
+			return nil, err
 		}
-		if opts.StopFile != "" {
-			if _, serr := os.Stat(opts.StopFile); serr == nil {
-				sum.StoppedByFile = true
-				return sum, nil
-			}
+		// Python runners execute from the repository root, not the caller's cwd.
+		opts.TelemetryDB = store.DBPath
+	}
+	repoRoot, pyBin, outDir, err := resolveLoopDirs(opts)
+	if err != nil {
+		if store != nil {
+			_ = store.Close()
 		}
+		return nil, err
+	}
+	return &loopRunner{
+		opts:         opts,
+		reg:          reg,
+		openProblems: openProblems,
+		store:        store,
+		repoRoot:     repoRoot,
+		pyBin:        pyBin,
+		outDir:       outDir,
+	}, nil
+}
 
-		prob := openProblems[(wave-1)%len(openProblems)]
-		t0 := time.Now()
+func (r *loopRunner) close() {
+	if r.store != nil {
+		_ = r.store.Close()
+	}
+}
 
-		strategy := prob.Strategy
-		if strategy == "" {
-			if prob.Evaluator == "lean_proof_search" {
-				strategy = "lean_proof_search"
-			} else {
-				strategy = "evolutionary_witness"
-			}
+func (r *loopRunner) checkStop(ctx context.Context) (stoppedByFile bool, err error) {
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if r.opts.StopFile != "" {
+		if _, serr := os.Stat(r.opts.StopFile); serr == nil {
+			return true, nil
 		}
+	}
+	return false, nil
+}
 
-		wr := WaveResult{
+func resolveWaveStrategy(prob tracks.Problem) string {
+	if prob.Strategy != "" {
+		return prob.Strategy
+	}
+	if prob.Evaluator == "lean_proof_search" {
+		return "lean_proof_search"
+	}
+	return "evolutionary_witness"
+}
+
+func (r *loopRunner) runDryWave(ctx context.Context, w *waveExec) (WaveResult, error) {
+	w.wr.Status = "dry_run_ok"
+	w.wr.ElapsedMS = time.Since(w.t0).Milliseconds()
+	if r.store != nil {
+		// P1-10: dry-run MUST NOT log a proved unit or set comparator_pass=true!
+		_, lerr := r.store.LogEvent(ctx, telemetry.Event{
+			RunID:          r.opts.RunID,
+			Track:          r.opts.Track,
+			ProblemID:      w.prob.ID,
+			Wave:           w.wave,
+			Stage:          "loop_dry_run",
+			Source:         "loop",
+			LemmaName:      w.prob.ID,
+			PassAtK:        0.0,
+			ReplLatencyMS:  float64(w.wr.ElapsedMS),
+			ComparatorPass: false,
+			Notes:          "dnd=clear strategy=" + w.strategy + " evaluator=" + w.prob.Evaluator,
+		})
+		if lerr != nil {
+			return w.wr, lerr
+		}
+	}
+	return w.wr, nil
+}
+
+func (r *loopRunner) authorizeAndPrepareWave(ctx context.Context, w *waveExec) error {
+	req, evalBundle, err := waveRequestWithBundle(r.repoRoot, r.opts, w.prob, w.wave)
+	if err != nil {
+		return err
+	}
+	authorized, err := novelty.RequireClearance(ctx, req)
+	if err != nil {
+		_, logErr := r.store.RecordGate(r.opts.Track, w.prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: "blocked clearance"}, r.opts.Clearance.Offline)
+		return errors.Join(err, logErr)
+	}
+	gate, err := r.store.RecordGate(r.opts.Track, w.prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.computeStart = time.Now()
+	if err := os.MkdirAll(r.outDir, 0o700); err != nil {
+		return err
+	}
+	waveDir, err := os.MkdirTemp(r.outDir, fmt.Sprintf("wave_%03d_%s-", w.wave, w.prob.ID))
+	if err != nil {
+		return err
+	}
+	w.req = req
+	w.evalBundle = evalBundle
+	w.authorized = authorized
+	w.gate = gate
+	w.waveDir = waveDir
+	return nil
+}
+
+func writeProofSearchArtifact(waveDir string, doc map[string]any) error {
+	rawRes, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(waveDir, "lean_proof_search_result.json"), append(rawRes, '\n'), 0o644)
+}
+
+func (r *loopRunner) runLeanProofSearchWave(ctx context.Context, w *waveExec) (WaveResult, error) {
+	repairedLean := filepath.Join(w.waveDir, "Repaired.lean")
+	repairRes, repairErr := tactics.Repair(ctx, tactics.RepairOptions{
+		File:           w.req.Path,
+		Clearance:      w.req.Config,
+		Snapshot:       w.authorized.Snapshot(),
+		TargetDecl:     w.req.TargetDecl,
+		MaterializeDir: w.waveDir,
+		Out:            repairedLean,
+		TelemetryDB:    r.opts.TelemetryDB,
+		RunID:          r.opts.RunID,
+		Track:          r.opts.Track,
+		ProblemID:      w.prob.ID,
+		Wave:           w.wave,
+		Stage:          "lean_proof_search",
+	})
+	if repairErr != nil && repairRes.InputFile == "" {
+		return w.wr, fmt.Errorf("wave %d lean_proof_search apollo failed: %w", w.wave, repairErr)
+	}
+	targetLean := repairRes.InputFile
+	if repairRes.SorryBefore > 0 && repairRes.TacticCascadeAttempts == 0 {
+		return w.wr, fmt.Errorf("wave %d lean_proof_search apollo recorded 0 tactic attempts on %d sorry holes",
+			w.wave, repairRes.SorryBefore)
+	}
+	status := "lean_proof_search_executed"
+	if repairRes.CompiledOK && repairRes.SorryAfter == 0 {
+		status = "lean_proof_search_candidate_ready"
+	}
+	resultDoc := map[string]any{
+		"schema_version":          "ar-v6.proof_search.v2",
+		"problem_id":              w.prob.ID,
+		"problem_title":           w.prob.Title,
+		"formal_conjectures_ref":  w.prob.FormalConjecturesRef,
+		"strategy":                "lean_proof_search",
+		"numerical_probe_invoked": false,
+		"apollo_executed":         true,
+		"target_lean":             targetLean,
+		"repaired_lean":           repairedLean,
+		"apollo_result":           repairRes,
+		"comparator_pass":         false,
+		"certified":               false,
+		"status":                  status,
+	}
+	if err := writeProofSearchArtifact(w.waveDir, resultDoc); err != nil {
+		return w.wr, err
+	}
+	w.wr.Status = status
+	w.wr.EvaluatorCertified = false
+	w.wr.KernelVerified = false
+	w.wr.TacticCascadeAttempts = repairRes.TacticCascadeAttempts
+	w.wr.TacticCascadeHits = repairRes.TacticCascadeHits
+	w.wr.SorryBefore = repairRes.SorryBefore
+	w.wr.SorryAfter = repairRes.SorryAfter
+	w.wr.ApolloTargetFile = targetLean
+	w.wr.ApolloOutputFile = repairedLean
+	// Account for orchestration in addition to the latency already
+	// recorded in lemma_events, without counting that latency twice.
+	if err := r.store.RecordSearch(w.gate, overhead(w.computeStart, repairRes.ReplLatencyMS), status == "lean_proof_search_executed"); err != nil {
+		return w.wr, err
+	}
+	w.wr.ElapsedMS = time.Since(w.t0).Milliseconds()
+	return w.wr, nil
+}
+
+func (r *loopRunner) buildEvolutionArgs(w *waveExec, mat *MaterializedBundle, paths evolvePaths) ([]string, error) {
+	params := w.req.Params
+	args := []string{
+		"-B", "-c", loadEvaluator,
+		mat.LeanCertEmit,
+		mat.IslandArchive,
+		mat.Evaluators,
+		mat.Runner,
+		"--problem", w.prob.Evaluator,
+		"--dim", fmt.Sprint(params["problemDim"]),
+		"--generations", fmt.Sprint(params["generations"]),
+		"--pop-size", fmt.Sprint(params["pop_size"]),
+		"--islands", fmt.Sprint(params["islands"]),
+		"--seed", fmt.Sprint(params["seed"]),
+		"--wave", fmt.Sprint(w.wave),
+		"--out", paths.evOut,
+		"--emit-lean", paths.leanCert,
+		"--run-id", r.opts.RunID,
+		"--track", r.opts.Track,
+		"--problem-id", w.prob.ID,
+	}
+	rawParams, err := novelty.Canonical(params["params"])
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--params-json", string(rawParams))
+	if r.opts.TelemetryDB != "" {
+		args = append(args, "--telemetry-db", r.opts.TelemetryDB)
+	}
+	return args, nil
+}
+
+func isKernelVerifiedCert(rec verifier.Receipt) bool {
+	return rec.Status == "verified" && rec.ComparatorPass && rec.LeancheckerPass && rec.SandboxEnforced && rec.SorryCount == 0 && rec.Outcome != "archive_replay"
+}
+
+func (r *loopRunner) maybeVerifyEvolutionCert(ctx context.Context, w *waveExec, leanCert string, bestCertified bool) (string, bool) {
+	st, err := os.Stat(leanCert)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", false
+	}
+	if !bestCertified || r.opts.CertVerify == nil {
+		return leanCert, false
+	}
+	rec, vErr := verifier.Verify(ctx, verifier.Options{
+		Clearance:     r.opts.CertVerify.Clearance,
+		Track:         r.opts.Track,
+		ProblemID:     w.prob.ID,
+		ChallengePath: r.opts.CertVerify.ChallengePath,
+		SolutionPath:  leanCert,
+		TargetDecl:    r.opts.CertVerify.TargetDecl,
+		ChallengeDecl: r.opts.CertVerify.ChallengeDecl,
+		ReceiptPath:   filepath.Join(w.waveDir, "cert_audit_receipt.json"),
+		LeanRoot:      r.opts.CertVerify.LeanRoot,
+	})
+	return leanCert, vErr == nil && isKernelVerifiedCert(rec)
+}
+
+func (r *loopRunner) runEvolutionWave(ctx context.Context, w *waveExec) (WaveResult, error) {
+	// Live evolutionary_witness wave: execute problem-specific AlphaEvolve evaluator
+	// using all four composite-hash-pinned immutable modules.
+	if w.prob.Evaluator == "" {
+		return w.wr, fmt.Errorf("problem %s has strategy=%q but missing evaluator", w.prob.ID, w.strategy)
+	}
+	paths := evolvePaths{
+		evOut:    filepath.Join(w.waveDir, "evolve_out.json"),
+		leanCert: filepath.Join(w.waveDir, "Cert.lean"),
+	}
+	matBundle, err := w.evalBundle.Materialize(w.waveDir, w.authorized.Bytes())
+	if err != nil {
+		return w.wr, err
+	}
+	args, err := r.buildEvolutionArgs(w, matBundle, paths)
+	if err != nil {
+		return w.wr, err
+	}
+	if _, err := novelty.RunCommand(ctx, r.repoRoot, r.pyBin, args, nil, nil); err != nil {
+		return w.wr, fmt.Errorf("wave %d evolve failed: %w", w.wave, err)
+	}
+	rawEv, err := os.ReadFile(paths.evOut)
+	if err != nil {
+		return w.wr, err
+	}
+	var parsed struct {
+		ElapsedMS      float64 `json:"elapsed_ms"`
+		BestFitness    float64 `json:"best_fitness"`
+		BestCertified  bool    `json:"best_certified"`
+		PrunedBranches int     `json:"pruned_branches"`
+	}
+	if err := json.Unmarshal(rawEv, &parsed); err != nil {
+		return w.wr, err
+	}
+	w.wr.EvaluatorSHA256 = w.evalBundle.CompositeSHA256
+	w.wr.BestFitness = parsed.BestFitness
+	w.wr.EvaluatorCertified = parsed.BestCertified
+	w.wr.PrunedBranches = parsed.PrunedBranches
+	w.wr.CertPath, w.wr.KernelVerified = r.maybeVerifyEvolutionCert(ctx, w, paths.leanCert, parsed.BestCertified)
+	if err := r.store.RecordSearch(w.gate, overhead(w.computeStart, parsed.ElapsedMS), !w.wr.EvaluatorCertified); err != nil {
+		return w.wr, err
+	}
+	w.wr.ElapsedMS = time.Since(w.t0).Milliseconds()
+	return w.wr, nil
+}
+
+func (r *loopRunner) runWave(ctx context.Context, wave int) (WaveResult, error) {
+	prob := r.openProblems[(wave-1)%len(r.openProblems)]
+	strategy := resolveWaveStrategy(prob)
+	w := &waveExec{
+		wave:     wave,
+		prob:     prob,
+		strategy: strategy,
+		t0:       time.Now(),
+		wr: WaveResult{
 			Wave:         wave,
-			Track:        opts.Track,
+			Track:        r.opts.Track,
 			ProblemID:    prob.ID,
 			ProblemTitle: prob.Title,
 			Strategy:     strategy,
 			Evaluator:    prob.Evaluator,
-			DryRun:       opts.DryRun,
+			DryRun:       r.opts.DryRun,
 			DNDChecked:   true,
 			Status:       "completed",
-		}
+		},
+	}
+	dnd, err := r.reg.CheckDup(prob.ID + " " + prob.Title)
+	if err != nil {
+		return w.wr, err
+	}
+	if dnd.Blocked {
+		return w.wr, fmt.Errorf("HARD STOP: %s matched %s", prob.ID, dnd.EntryID)
+	}
+	if r.opts.DryRun {
+		return r.runDryWave(ctx, w)
+	}
+	if err := r.authorizeAndPrepareWave(ctx, w); err != nil {
+		return w.wr, err
+	}
+	if w.req.Kind == novelty.Lean {
+		return r.runLeanProofSearchWave(ctx, w)
+	}
+	return r.runEvolutionWave(ctx, w)
+}
 
-		dnd, err := reg.CheckDup(prob.ID + " " + prob.Title)
-		if err != nil {
-			return sum, err
-		}
-		if dnd.Blocked {
-			return sum, fmt.Errorf("HARD STOP: %s matched %s", prob.ID, dnd.EntryID)
-		}
-		if opts.DryRun {
-			wr.Status = "dry_run_ok"
-			wr.ElapsedMS = time.Since(t0).Milliseconds()
-			if store != nil {
-				// P1-10: dry-run MUST NOT log a proved unit or set comparator_pass=true!
-				_, lerr := store.LogEvent(ctx, telemetry.Event{
-					RunID:          opts.RunID,
-					Track:          opts.Track,
-					ProblemID:      prob.ID,
-					Wave:           wave,
-					Stage:          "loop_dry_run",
-					Source:         "loop",
-					LemmaName:      prob.ID,
-					PassAtK:        0.0,
-					ReplLatencyMS:  float64(wr.ElapsedMS),
-					ComparatorPass: false,
-					Notes:          "dnd=clear strategy=" + strategy + " evaluator=" + prob.Evaluator,
-				})
-				if lerr != nil {
-					return sum, lerr
-				}
-			}
-			sum.Waves = append(sum.Waves, wr)
-			sum.WavesCompleted = wave
-			continue
-		}
+// Run executes the infinite/bounded track discovery loop with fail-closed DND gating
+// and graceful stop-file pausing.
+func Run(ctx context.Context, opts Options) (Summary, error) {
+	runner, err := initLoopRunner(opts)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer runner.close()
 
-		req, evalBundle, err := waveRequestWithBundle(repoRoot, opts, prob, wave)
+	sum := Summary{
+		RunID:  runner.opts.RunID,
+		Track:  runner.opts.Track,
+		DryRun: runner.opts.DryRun,
+		Waves:  []WaveResult{},
+	}
+	for wave := 1; runner.opts.Infinite || wave <= runner.opts.MaxWaves; wave++ {
+		stopped, err := runner.checkStop(ctx)
 		if err != nil {
 			return sum, err
 		}
-		authorized, err := novelty.RequireClearance(ctx, req)
-		if err != nil {
-			_, logErr := store.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Manual, Reason: "blocked clearance"}, opts.Clearance.Offline)
-			return sum, errors.Join(err, logErr)
+		if stopped {
+			sum.StoppedByFile = true
+			return sum, nil
 		}
-		gate, err := store.RecordGate(opts.Track, prob.ID, novelty.NoveltyVerdict{Verdict: novelty.Pass, Reason: "authenticated clearance"}, false)
-		if err != nil {
-			return sum, err
-		}
-		if err := ctx.Err(); err != nil {
-			return sum, err
-		}
-		computeStart := time.Now()
-		if err := os.MkdirAll(outDir, 0700); err != nil {
-			return sum, err
-		}
-		waveDir, err := os.MkdirTemp(outDir, fmt.Sprintf("wave_%03d_%s-", wave, prob.ID))
+		wr, err := runner.runWave(ctx, wave)
 		if err != nil {
 			return sum, err
 		}
-		if req.Kind == novelty.Lean {
-			targetLean := req.Path
-			repairedLean := filepath.Join(waveDir, "Repaired.lean")
-			repairRes, repairErr := tactics.Repair(ctx, tactics.RepairOptions{
-				File:           targetLean,
-				Clearance:      req.Config,
-				Snapshot:       authorized.Snapshot(),
-				TargetDecl:     req.TargetDecl,
-				MaterializeDir: waveDir,
-				Out:            repairedLean,
-				TelemetryDB:    opts.TelemetryDB,
-				RunID:          opts.RunID,
-				Track:          opts.Track,
-				ProblemID:      prob.ID,
-				Wave:           wave,
-				Stage:          "lean_proof_search",
-			})
-			if repairErr != nil && repairRes.InputFile == "" {
-				return sum, fmt.Errorf("wave %d lean_proof_search apollo failed: %w", wave, repairErr)
-			}
-			targetLean = repairRes.InputFile
-			if repairRes.SorryBefore > 0 && repairRes.TacticCascadeAttempts == 0 {
-				return sum, fmt.Errorf("wave %d lean_proof_search apollo recorded 0 tactic attempts on %d sorry holes",
-					wave, repairRes.SorryBefore)
-			}
-
-			status := "lean_proof_search_executed"
-			if repairRes.CompiledOK && repairRes.SorryAfter == 0 {
-				status = "lean_proof_search_candidate_ready"
-			}
-			resultPath := filepath.Join(waveDir, "lean_proof_search_result.json")
-			resultDoc := map[string]any{
-				"schema_version":          "ar-v6.proof_search.v2",
-				"problem_id":              prob.ID,
-				"problem_title":           prob.Title,
-				"formal_conjectures_ref":  prob.FormalConjecturesRef,
-				"strategy":                "lean_proof_search",
-				"numerical_probe_invoked": false,
-				"apollo_executed":         true,
-				"target_lean":             targetLean,
-				"repaired_lean":           repairedLean,
-				"apollo_result":           repairRes,
-				"comparator_pass":         false,
-				"certified":               false,
-				"status":                  status,
-			}
-			rawRes, merr := json.MarshalIndent(resultDoc, "", "  ")
-			if merr != nil {
-				return sum, merr
-			}
-			if werr := os.WriteFile(resultPath, append(rawRes, '\n'), 0o644); werr != nil {
-				return sum, werr
-			}
-
-			wr.Status = status
-			wr.EvaluatorCertified = false
-			wr.KernelVerified = false
-			wr.TacticCascadeAttempts = repairRes.TacticCascadeAttempts
-			wr.TacticCascadeHits = repairRes.TacticCascadeHits
-			wr.SorryBefore = repairRes.SorryBefore
-			wr.SorryAfter = repairRes.SorryAfter
-			wr.ApolloTargetFile = targetLean
-			wr.ApolloOutputFile = repairedLean
-			// Account for orchestration in addition to the latency already
-			// recorded in lemma_events, without counting that latency twice.
-			if err := store.RecordSearch(gate, overhead(computeStart, repairRes.ReplLatencyMS), status == "lean_proof_search_executed"); err != nil {
-				return sum, err
-			}
-			wr.ElapsedMS = time.Since(t0).Milliseconds()
-			sum.Waves = append(sum.Waves, wr)
-			sum.WavesCompleted = wave
-			continue
-		}
-
-		// Live evolutionary_witness wave: execute problem-specific AlphaEvolve evaluator
-		// using all four composite-hash-pinned immutable modules.
-		evOut := filepath.Join(waveDir, "evolve_out.json")
-		leanCert := filepath.Join(waveDir, "Cert.lean")
-		evalName := prob.Evaluator
-		if evalName == "" {
-			return sum, fmt.Errorf("problem %s has strategy=%q but missing evaluator", prob.ID, strategy)
-		}
-		params := req.Params
-		matBundle, err := evalBundle.Materialize(waveDir, authorized.Bytes())
-		if err != nil {
-			return sum, err
-		}
-		args := []string{
-			"-B", "-c", loadEvaluator,
-			matBundle.LeanCertEmit,
-			matBundle.IslandArchive,
-			matBundle.Evaluators,
-			matBundle.Runner,
-			"--problem", evalName,
-			"--dim", fmt.Sprint(params["problemDim"]),
-			"--generations", fmt.Sprint(params["generations"]),
-			"--pop-size", fmt.Sprint(params["pop_size"]),
-			"--islands", fmt.Sprint(params["islands"]),
-			"--seed", fmt.Sprint(params["seed"]),
-			"--wave", fmt.Sprint(wave),
-			"--out", evOut,
-			"--emit-lean", leanCert,
-			"--run-id", opts.RunID,
-			"--track", opts.Track,
-			"--problem-id", prob.ID,
-		}
-		rawParams, err := novelty.Canonical(params["params"])
-		if err != nil {
-			return sum, err
-		}
-		args = append(args, "--params-json", string(rawParams))
-		if opts.TelemetryDB != "" {
-			args = append(args, "--telemetry-db", opts.TelemetryDB)
-		}
-		if _, err := novelty.RunCommand(ctx, repoRoot, pyBin, args, nil, nil); err != nil {
-			return sum, fmt.Errorf("wave %d evolve failed: %w", wave, err)
-		}
-		rawEv, rerr := os.ReadFile(evOut)
-		if rerr != nil {
-			return sum, rerr
-		}
-		var parsed struct {
-			ElapsedMS      float64 `json:"elapsed_ms"`
-			BestFitness    float64 `json:"best_fitness"`
-			BestCertified  bool    `json:"best_certified"`
-			PrunedBranches int     `json:"pruned_branches"`
-		}
-		if jerr := json.Unmarshal(rawEv, &parsed); jerr != nil {
-			return sum, jerr
-		}
-		wr.EvaluatorSHA256 = evalBundle.CompositeSHA256
-		wr.BestFitness = parsed.BestFitness
-		wr.EvaluatorCertified = parsed.BestCertified
-		wr.KernelVerified = false
-		wr.PrunedBranches = parsed.PrunedBranches
-		if st, serr := os.Stat(leanCert); serr == nil && st.Mode().IsRegular() {
-			wr.CertPath = leanCert
-			if parsed.BestCertified && opts.CertVerify != nil {
-				certReceipt := filepath.Join(waveDir, "cert_audit_receipt.json")
-				rec, vErr := verifier.Verify(ctx, verifier.Options{
-					Clearance:     opts.CertVerify.Clearance,
-					Track:         opts.Track,
-					ProblemID:     prob.ID,
-					ChallengePath: opts.CertVerify.ChallengePath,
-					SolutionPath:  leanCert,
-					TargetDecl:    opts.CertVerify.TargetDecl,
-					ChallengeDecl: opts.CertVerify.ChallengeDecl,
-					ReceiptPath:   certReceipt,
-					LeanRoot:      opts.CertVerify.LeanRoot,
-				})
-				if vErr == nil && rec.Status == "verified" && rec.ComparatorPass && rec.LeancheckerPass && rec.SandboxEnforced && rec.SorryCount == 0 && rec.Outcome != "archive_replay" {
-					wr.KernelVerified = true
-				}
-			}
-		}
-		if err := store.RecordSearch(gate, overhead(computeStart, parsed.ElapsedMS), !wr.EvaluatorCertified); err != nil {
-			return sum, err
-		}
-		wr.ElapsedMS = time.Since(t0).Milliseconds()
 		sum.Waves = append(sum.Waves, wr)
 		sum.WavesCompleted = wave
 	}
-
 	return sum, nil
 }
 
@@ -481,45 +611,43 @@ func waveRequest(root string, opts Options, p tracks.Problem, wave int) (novelty
 	return req, err
 }
 
-func waveRequestWithBundle(root string, opts Options, p tracks.Problem, wave int) (novelty.Request, *EvaluatorBundle, error) {
-	r := novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: p.ID, Title: p.Title, Statement: p.Summary}
-	if !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(p.ID) {
-		return r, nil, errors.New("invalid catalog id")
-	}
-	if st, err := os.Stat(r.Config.ClearancePath); err == nil && st.IsDir() {
-		r.Config.ClearancePath = filepath.Join(r.Config.ClearancePath, fmt.Sprintf("wave_%03d_%s.json", wave, p.ID))
-	}
-	if p.Strategy == "lean_proof_search" || p.Evaluator == "lean_proof_search" {
-		r.Kind = novelty.Lean
-		var paths []string
-		if p.LeanFile != "" {
-			if filepath.IsAbs(p.LeanFile) {
-				paths = append(paths, p.LeanFile)
-			} else {
-				paths = append(paths, filepath.Join(root, p.LeanFile), filepath.Join(root, "verification/lean", p.LeanFile))
-			}
+func candidateLeanPaths(root string, p tracks.Problem) []string {
+	var paths []string
+	if p.LeanFile != "" {
+		if filepath.IsAbs(p.LeanFile) {
+			paths = append(paths, p.LeanFile)
+		} else {
+			paths = append(paths, filepath.Join(root, p.LeanFile), filepath.Join(root, "verification/lean", p.LeanFile))
 		}
-		if p.LeanModule != "" {
-			paths = append(paths, filepath.Join(root, "verification/lean", strings.ReplaceAll(p.LeanModule, ".", "/")+".lean"))
-		}
-		for _, path := range paths {
-			if _, err := os.Lstat(path); os.IsNotExist(err) {
-				continue
-			}
-			snap, err := novelty.ResolveTargetSnapshot(path, r.Kind)
-			if err != nil {
-				return r, nil, err
-			}
-			r.Path = path
-			r.Snapshot = snap
-			r.TargetDecl = snap.Declaration()
-			if r.TargetDecl == "" {
-				return r, nil, novelty.ErrMissingTarget
-			}
-			return r, nil, nil
-		}
-		return r, nil, novelty.ErrMissingTarget
 	}
+	if p.LeanModule != "" {
+		paths = append(paths, filepath.Join(root, "verification/lean", strings.ReplaceAll(p.LeanModule, ".", "/")+".lean"))
+	}
+	return paths
+}
+
+func buildLeanWaveRequest(root string, p tracks.Problem, r novelty.Request) (novelty.Request, error) {
+	r.Kind = novelty.Lean
+	for _, path := range candidateLeanPaths(root, p) {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			continue
+		}
+		snap, err := novelty.ResolveTargetSnapshot(path, r.Kind)
+		if err != nil {
+			return r, err
+		}
+		r.Path = path
+		r.Snapshot = snap
+		r.TargetDecl = snap.Declaration()
+		if r.TargetDecl == "" {
+			return r, novelty.ErrMissingTarget
+		}
+		return r, nil
+	}
+	return r, novelty.ErrMissingTarget
+}
+
+func buildEvolutionWaveRequest(root string, p tracks.Problem, wave int, r novelty.Request) (novelty.Request, *EvaluatorBundle, error) {
 	if p.Evaluator == "" {
 		return r, nil, novelty.ErrMissingTarget
 	}
@@ -533,22 +661,22 @@ func waveRequestWithBundle(root string, opts Options, p tracks.Problem, wave int
 	if p.Params == nil {
 		p.Params = map[string]any{}
 	}
-	r.Params = map[string]any{"params": p.Params}
-	method := p.Strategy
-	if method == "" {
-		method = "evolutionary_witness"
-	}
-	r.Params["strategy"] = method
-	r.Params["method"] = method
+	strategy := resolveWaveStrategy(p)
+	var method any = strategy
 	if v, ok := p.Params["method"]; ok {
-		r.Params["method"] = v
+		method = v
 	}
-	r.Params["problemDim"] = problemDim(p)
-	r.Params["generations"] = 3
-	r.Params["pop_size"] = 8
-	r.Params["islands"] = 3
-	r.Params["seed"] = 20261214 + wave
-	r.Params["evaluator_sha256"] = bundle.CompositeSHA256
+	r.Params = map[string]any{
+		"params":           p.Params,
+		"strategy":         strategy,
+		"method":           method,
+		"problemDim":       problemDim(p),
+		"generations":      3,
+		"pop_size":         8,
+		"islands":          3,
+		"seed":             20261214 + wave,
+		"evaluator_sha256": bundle.CompositeSHA256,
+	}
 	r.Snapshot, err = novelty.ResolveTargetSnapshot(r.Path, r.Kind)
 	if err != nil {
 		return r, nil, err
@@ -557,4 +685,19 @@ func waveRequestWithBundle(root string, opts Options, p tracks.Problem, wave int
 		return r, nil, errors.New("evaluators.py changed during bundle pinning")
 	}
 	return r, bundle, nil
+}
+
+func waveRequestWithBundle(root string, opts Options, p tracks.Problem, wave int) (novelty.Request, *EvaluatorBundle, error) {
+	r := novelty.Request{Config: opts.Clearance, Track: opts.Track, ProblemID: p.ID, Title: p.Title, Statement: p.Summary}
+	if !validCatalogIDRe.MatchString(p.ID) {
+		return r, nil, errors.New("invalid catalog id")
+	}
+	if st, err := os.Stat(r.Config.ClearancePath); err == nil && st.IsDir() {
+		r.Config.ClearancePath = filepath.Join(r.Config.ClearancePath, fmt.Sprintf("wave_%03d_%s.json", wave, p.ID))
+	}
+	if p.Strategy == "lean_proof_search" || p.Evaluator == "lean_proof_search" {
+		req, err := buildLeanWaveRequest(root, p, r)
+		return req, nil, err
+	}
+	return buildEvolutionWaveRequest(root, p, wave, r)
 }
