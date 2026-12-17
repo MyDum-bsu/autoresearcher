@@ -1,0 +1,148 @@
+package novelty
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+)
+
+const fixtureEnv = `# Test-only registry values
+OPENALEX_API_KEY='oa-fixture-key'
+GITHUB_READONLY_TOKEN="github-fixture-value"
+
+SEMANTIC_SCHOLAR_API_KEY=s2-fixture-value
+ALPHAXIV_TOKEN=fixture-secret
+`
+
+func withEnv(t *testing.T, env string, hook intercept) *Sweeper {
+	t.Helper()
+	s := mock(t, hook)
+	s.OpenAlexKeyFile, s.GitHubTokenFile, s.AlphaTokenFile = "", "", ""
+	s.CredentialsEnv = writeTest(t, "credentials.env", env, 0600)
+	return s
+}
+
+func productionPolicy(t *testing.T) Policy {
+	t.Helper()
+	p, _, _ := signing(t)
+	p.RequireAlphaXiv, p.RequireOpenAlexKey = true, true
+	p.RequireSemanticScholar, p.RequireCrossref = true, true
+	p.AllowedRedTeamFamilies = []string{"google", "openai"}
+	p.AllowPrivate = true
+	return p
+}
+
+func TestCredentialSourcesAndPrecedence(t *testing.T) {
+	for _, key := range credentialNames {
+		t.Setenv(key, "ambient-value")
+	}
+	s := &Sweeper{}
+	if c, err := s.loadCredentials(); err != nil || len(c.values) != 0 {
+		t.Fatal("read credentials from ambient environment")
+	}
+	s.CredentialsEnv = writeTest(t, "credentials.env", fixtureEnv, 0600)
+	c, err := s.loadCredentials()
+	if err != nil || c.values[openAlexEnv] != "oa-fixture-key" || c.values[githubEnv] != "github-fixture-value" || c.values[s2Env] != "s2-fixture-value" || c.values[alphaEnv] != "fixture-secret" {
+		t.Fatal("dotenv not loaded correctly", err)
+	}
+	for name, flag := range map[string]*string{openAlexEnv: &s.OpenAlexKeyFile, githubEnv: &s.GitHubTokenFile, s2Env: &s.S2KeyFile, alphaEnv: &s.AlphaTokenFile} {
+		*flag = writeTest(t, "override", "single-value==\n", 0600)
+		got, err := s.loadCredentials()
+		if err != nil || got.values[name] != "single-value==" || !got.contains(c.values[name]) || !got.contains("single-value==") {
+			t.Fatal("override or redaction failed:", name, err)
+		}
+		if err := os.Chmod(*flag, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if s.ValidateCredentials() == nil {
+			t.Fatal("unsafe override downgraded to dotenv", name)
+		}
+		*flag = ""
+	}
+}
+
+func TestCredentialAttacks(t *testing.T) {
+	for _, line := range []string{
+		"not-a-pair", "UNKNOWN=anything", "export OPENALEX_API_KEY=test", "OPENALEX_API_KEY =test",
+		"OPENALEX_API_KEY=", "OPENALEX_API_KEY=''", "OPENALEX_API_KEY='unclosed", `OPENALEX_API_KEY="mismatch'`,
+		"OPENALEX_API_KEY=trailing'", "OPENALEX_API_KEY=abc def", "OPENALEX_API_KEY=abc\tdef",
+		"OPENALEX_API_KEY=abc\x00", "OPENALEX_API_KEY=abc\r", "OPENALEX_API_KEY=abc\x7f",
+		"OPENALEX_API_KEY=abc\xff", "#comment\x01", "OPENALEX_API_KEY=one\nOPENALEX_API_KEY=two",
+	} {
+		s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", line+"\n# sentinel-value", 0600)}
+		if err := s.ValidateCredentials(); err != errCredentials || strings.Contains(err.Error(), "sentinel-value") {
+			t.Fatalf("unsafe parser outcome: %v", err)
+		}
+	}
+	regular := writeTest(t, "credentials.env", fixtureEnv, 0600)
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(regular, link); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias-dir")
+	if err := os.Symlink(filepath.Dir(regular), alias); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hard := writeTest(t, "linked", fixtureEnv, 0600)
+	if err := os.Link(hard, hard+".other"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		link, filepath.Join(alias, "credentials.env"), hard, fifo, t.TempDir(), "auth.go", "../../go.mod",
+		writeTest(t, "public", fixtureEnv, 0644), writeTest(t, "readonly", fixtureEnv, 0400),
+		writeTest(t, "executable", fixtureEnv, 0700), writeTest(t, "empty", "", 0600),
+		writeTest(t, "large", fixtureEnv+"#"+strings.Repeat("x", 64<<10), 0600),
+	} {
+		s := &Sweeper{CredentialsEnv: path}
+		if s.ValidateCredentials() == nil {
+			t.Fatal("unsafe credentials file accepted")
+		}
+	}
+}
+
+func TestProductionMissingCredentials(t *testing.T) {
+	p := productionPolicy(t)
+	m := sample()
+	m.ParentWorkDOIs = []string{"arXiv:2602.16465"}
+	for key, affected := range map[string][]string{
+		openAlexEnv: {"openalex_works", "openalex_arxiv", "openalex_citations"},
+		githubEnv:   {"github_issues", "github_code"},
+		s2Env:       {"semantic_scholar"},
+		alphaEnv:    {"alphaxiv_mcp"},
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "ambient-value")
+			var lines []string
+			for line := range strings.SplitSeq(fixtureEnv, "\n") {
+				if !strings.HasPrefix(line, key+"=") {
+					lines = append(lines, line)
+				}
+			}
+			var calls atomic.Int32
+			s := withEnv(t, strings.Join(lines, "\n"), func(name string, _ http.ResponseWriter, _ *http.Request, _ string) bool {
+				if key == openAlexEnv && strings.HasPrefix(name, "openalex_") || key == alphaEnv && strings.HasPrefix(name, "alphaxiv_") || key == githubEnv && strings.HasPrefix(name, "github_") || key == s2Env && name == "semantic_scholar" {
+					calls.Add(1)
+				}
+				return false
+			})
+			r := s.Sweep(t.Context(), m, p)
+			if r.State != Incomplete || calls.Load() != 0 {
+				t.Fatalf("silent downgrade: %s, calls=%d", r.State, calls.Load())
+			}
+			for _, name := range affected {
+				got := source(t, r, name)
+				if got.EffectiveStatus != "failed" || got.HTTPStatus != 0 || !strings.Contains(got.Reason, "missing") || key == openAlexEnv && got.Reason != "missing openalex api key" {
+					t.Errorf("%s: %s, %s", name, got.EffectiveStatus, got.Reason)
+				}
+			}
+		})
+	}
+}

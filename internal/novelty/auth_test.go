@@ -27,6 +27,35 @@ func control(t *testing.T) (*testkeys.Keys, n.Request, n.ClearanceBundle) {
 	r := n.Request{Config: k.Config, Path: path, ProblemID: "private-id", Track: "track0", TargetDecl: "target", Kind: n.Lean}
 	return k, r, k.Issue(t, r)
 }
+
+// Captured with v0.1.0 (8a7cb57), before adding any optional policy fields.
+// Only the public halves of the ephemeral test authority are retained here.
+func TestFrozenV010(t *testing.T) {
+	const policy = `{"allow_private_statement_to_redteam":false,"alphaxiv_tool_names":[],"max_clock_skew_sec":300,"max_ttl_hours":24,"model_family_map":{"served":"openai"},"owner_pub":"qzG0YDjlgljUTMwsJiwE3HJx659O4Jtezvgm+C+kUYg=","redteam_pubs":{"anthropic":"YRSfiO8cfahVoR/UgO0IDnb8nYddoVNbzoOBlyKNcAI=","google":"RewIERA/siWSfFWk5bzQyqaH9zF1m5A00k4Pr/o4xcU=","openai":"OTgb4Qx4coEkhck3ZB8Y11FsBX+5oFBHHj6bVhm1+10="},"require_alphaxiv":false,"schema_version":2,"sweep_pub":"RPsiWlG811tSXY7iV0OFoskrBuFvHXtDh345ZHQORfo="}`
+	const receipt = `{"checked_at":"2026-01-01T00:00:00Z","evidence_sha256":"962b4b52c2b5bb65cce9ec32cc121a07dce138e0c18ab832f6f4b0619ff18afc","layer1_verdict":"PASS_NOVEL","layer2_state":"COMPLETE_NO_HITS","manifest_sha256":"8a931d0f397fa6610400574a72eb837fb76c98312faf54201fa7fe80d954a96f","policy_sha256":"e6aa11f9efc21bc19ab016e4bc68bc38471c27e3a9173f37b6e979cfd99ad354","required_sources":[` +
+		`{"effective_status":"success","evidence":[],"http_status":200,"query":"public mathematics","source":"arxiv_api"},` +
+		`{"effective_status":"success","evidence":[],"http_status":200,"query":"public mathematics","source":"arxiv_rss"},` +
+		`{"collected_count":0,"effective_status":"success","evidence":[],"http_status":200,"query":"public mathematics","reported_count":0,"source":"openalex_arxiv"},` +
+		`{"collected_count":0,"effective_status":"success","evidence":[],"http_status":200,"query":"public mathematics","reported_count":0,"source":"openalex_works"},` +
+		`{"effective_status":"success","evidence":[],"http_status":200,"query":"public mathematics","source":"zbmath_open"}],"schema_version":2,"ttl_hours":1}`
+	var p n.Policy
+	var s n.SweepReceipt
+	for _, tc := range []struct {
+		raw string
+		dst any
+	}{{policy, &p}, {receipt, &s}} {
+		if err := n.Decode([]byte(tc.raw), tc.dst); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := n.Canonical(tc.dst); err != nil || string(got) != tc.raw {
+			t.Fatalf("v0.1.0 canonical %T changed: %v", tc.dst, err)
+		}
+	}
+	if p.Digest() != s.PolicySHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(receipt))) != "11e84475804d3cdafe65ada063dddcc4c09c979448ccd82ef858025c59e6a41b" {
+		t.Fatal("v0.1.0 signature inputs changed")
+	}
+}
+
 func TestAuthenticatedClearance(t *testing.T) {
 	k, r, b := control(t)
 	now := time.Now().UTC()
@@ -65,7 +94,7 @@ func TestAuthenticatedClearance(t *testing.T) {
 			case "vote before sweep":
 				b.Vote.CheckedAt = now.Add(-time.Minute).Format(time.RFC3339)
 			case "vote future":
-				b.Vote.CheckedAt = now.Add(301 * time.Second).Format(time.RFC3339)
+				b.Vote.CheckedAt = now.Add(10 * time.Minute).Format(time.RFC3339)
 			case "profile downgrade":
 				b.Manifest.DomainProfile = "general-math"
 				resign = false
@@ -116,6 +145,9 @@ func TestAuthenticatedClearance(t *testing.T) {
 			if err := n.VerifyClearance(b, k.P, prover, now); err == nil {
 				t.Fatal("accepted", name)
 			}
+			if name != "expired" && n.VerifyClearanceArchival(b, k.P, prover) == nil {
+				t.Fatal("archival verification accepted", name)
+			}
 		})
 	}
 	r.Config.Domain = "general-math"
@@ -123,6 +155,72 @@ func TestAuthenticatedClearance(t *testing.T) {
 		t.Fatal("accepted weaker domain")
 	}
 }
+func TestArchivalSkipsOnlyExpiry(t *testing.T) {
+	k, r, b := control(t)
+	then := time.Now().UTC().Truncate(time.Second).Add(-3 * time.Hour)
+	b.Sweep.CheckedAt = then.Format(time.RFC3339)
+	b.Vote.CheckedAt = then.Add(time.Minute).Format(time.RFC3339)
+	k.Sign(&b)
+	if err := n.VerifyClearance(b, k.P, "google", then.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.VerifyClearanceArchival(b, k.P, "google"); err != nil {
+		t.Fatal(err)
+	}
+	if n.VerifyClearance(b, k.P, "google", then.Add(time.Hour)) == nil {
+		t.Fatal("live clearance valid at expiration boundary")
+	}
+	testkeys.Write(t, r.Config.ClearancePath, b)
+	if _, err := n.RequireClearance(t.Context(), r); err == nil {
+		t.Fatal("archival clearance authorized live work")
+	}
+	for _, sig := range [][]byte{b.SweepSignature, b.VoteSignature, b.PrivateBindingSignature} {
+		sig[0] ^= 1
+		if n.VerifyClearanceArchival(b, k.P, "google") == nil {
+			t.Fatal("archival clearance accepted a corrupt signature")
+		}
+		sig[0] ^= 1
+	}
+}
+
+func TestPolicyMatrixAndSignedFamily(t *testing.T) {
+	k, r, old := control(t)
+	k.P.RequireAlphaXiv, k.P.RequireSemanticScholar = true, true
+	k.P.RequireOpenAlexKey, k.P.RequireCrossref = true, true
+	k.P.AllowedRedTeamFamilies = []string{"google", "openai"}
+	k.P.ModelFamilyMap["reserved"] = "anthropic"
+	testkeys.Write(t, r.Config.PolicyPath, k.P)
+	p, err := n.LoadPolicy(r.Config.PolicyPath)
+	if err != nil || p.Digest() != k.P.Digest() || !p.RequireSemanticScholar || !p.RequireOpenAlexKey || !p.RequireCrossref || !slices.Equal(p.AllowedRedTeamFamilies, []string{"google", "openai"}) {
+		t.Fatal("failed to load complete policy", err)
+	}
+	reject := func(b n.ClearanceBundle) {
+		t.Helper()
+		if n.VerifyClearance(b, p, "google", time.Now()) == nil || n.VerifyClearanceArchival(b, p, "google") == nil {
+			t.Fatal("unexpected clearance under production policy")
+		}
+	}
+	reject(old)
+	// A fresh signature over the old, incomplete matrix does not suffice.
+	old.Sweep.PolicySHA256, old.Vote.PolicySHA256 = p.Digest(), p.Digest()
+	k.Sign(&old)
+	reject(old)
+	b := k.Issue(t, r)
+	if err := n.VerifyClearance(b, p, "google", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b.Vote.Family, b.Vote.ServedModel = "anthropic", "reserved"
+	k.Sign(&b)
+	reject(b)
+	for _, bad := range [][]string{{"unknown"}, {"openai", "openai"}} {
+		p.AllowedRedTeamFamilies = bad
+		testkeys.Write(t, r.Config.PolicyPath, p)
+		if _, err := n.LoadPolicy(r.Config.PolicyPath); err == nil {
+			t.Fatal("invalid allowlist accepted")
+		}
+	}
+}
+
 func TestSnapshotMutation(t *testing.T) {
 	_, r, b := control(t)
 	s, err := n.ResolveTargetSnapshot(r.Path, r.Kind)

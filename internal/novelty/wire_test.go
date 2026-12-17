@@ -1,16 +1,110 @@
 package novelty
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestOpenAlexPacingAcrossAdapters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var starts []time.Time
+		s := &Sweeper{Transport: providerRT(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			starts = append(starts, time.Now())
+			mu.Unlock()
+			return nil, errors.New("offline fixture")
+		})}
+		var wg sync.WaitGroup
+		for _, name := range []string{"openalex_works", "openalex_arxiv", "openalex_citations"} {
+			wg.Go(func() {
+				m := sample()
+				m.ParentWorkDOIs = []string{"10.1234/abc"}
+				a := adapter{ctx: t.Context(), s: s, m: m, SourceResult: &SourceResult{Name: name}}
+				a.execute(m.PublicSearchTerms)
+			})
+		}
+		wg.Wait()
+		if len(starts) != 3 || starts[1].Sub(starts[0]) != 150*time.Millisecond || starts[2].Sub(starts[1]) != 150*time.Millisecond {
+			t.Fatalf("unexpected request starts: %v", starts)
+		}
+		other := &Sweeper{}
+		start := time.Now()
+		if other.paceOpenAlex(t.Context()) != nil || !time.Now().Equal(start) {
+			t.Fatal("pacing leaked across sweepers")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		if err := s.paceOpenAlex(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("pacing ignored deadline", err)
+		}
+	})
+}
+
+func TestSourceAndLoogleDeadlines(t *testing.T) {
+	for _, name := range []string{"loogle_mathlib4", "hal_api"} {
+		var left time.Duration
+		s := &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
+			deadline, _ := r.Context().Deadline()
+			left = time.Until(deadline)
+			return nil, errors.New("fixture")
+		})}
+		a := adapter{ctx: t.Context(), s: s, m: CandidateManifest{LeanTypeQuery: "Nat -> Nat"}, SourceResult: &SourceResult{Name: name}}
+		a.execute([]string{"topic"})
+		sourceDeadline, _ := a.ctx.Deadline()
+		if d := time.Until(sourceDeadline); d < 44*time.Second || d > 45*time.Second || left < 25*time.Second || left > 45*time.Second {
+			t.Errorf("%s: source deadline %v, HTTP deadline %v", name, d, left)
+		}
+	}
+}
+
+func TestWireRejectsAllCredentialEchoes(t *testing.T) {
+	s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", fixtureEnv, 0600)}
+	keys, err := s.loadCredentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range keys.values {
+		a := newProviderAdapter("crossref_works", 429, "application/json", value, nil)
+		a.keys = keys
+		if raw, err := a.request("https://api.crossref.org/works", nil, nil, nil); err != errWire || raw != nil {
+			t.Errorf("%s body echo allowed", name)
+		}
+		if a.add(Related, value, "https://example.org") != errWire || a.add(Related, "title", "https://example.org/"+value) != errWire || len(a.Evidence) != 0 {
+			t.Errorf("%s decoded evidence echo allowed", name)
+		}
+		a.s.Transport = providerRT(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New(value)
+		})
+		if _, err := a.request("https://api.crossref.org/works", nil, nil, nil); err != errWire {
+			t.Errorf("%s transport error not redacted", name)
+		}
+	}
+}
+
+func TestWirePreservesCustomUserAgent(t *testing.T) {
+	a := &adapter{SourceResult: &SourceResult{}, ctx: t.Context(), s: &Sweeper{Transport: providerRT(func(r *http.Request) (*http.Response, error) {
+		if r.UserAgent() != "provider-agent" {
+			t.Error("overwrote custom user agent")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	})}}
+	if _, err := a.request("https://example.org", nil, nil, http.Header{"User-Agent": {"provider-agent"}}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestWireRejectsRedirectAndUnsafeToken(t *testing.T) {
 	var unexpected atomic.Int32
@@ -63,6 +157,7 @@ func openReviewPage(t *testing.T, w http.ResponseWriter, r *http.Request, offset
 }
 
 func TestOpenReviewCompleteness(t *testing.T) {
+	t.Parallel()
 	m := sample()
 	m.DomainProfile = "optimization"
 	r := mock(t, nil).Sweep(t.Context(), m, Policy{})
@@ -129,6 +224,7 @@ func TestBoundedPagination(t *testing.T) {
 }
 
 func TestZBMathNoResults(t *testing.T) {
+	t.Parallel()
 	m := sample()
 	m.PublicSearchTerms = []string{"Continuous two-stage selection"}
 	for _, mode := range []string{"empty", "end", "html", "generic", "missing", "array", "wrong-status", "wrong-media", "trailing"} {
@@ -217,6 +313,7 @@ func TestZBMathRecentRecord(t *testing.T) {
 }
 
 func TestLoogleResponse(t *testing.T) {
+	t.Parallel()
 	m := sample()
 	m.DomainProfile, m.LeanTypeQuery = "conjectures-graphs", "Nat → Nat"
 	for _, tc := range []struct{ body, want string }{
@@ -371,6 +468,7 @@ func makeOpenAlexPage(count int, startID, n int, nextCursor any) string {
 }
 
 func TestOpenAlexTitlesAndWireCodes(t *testing.T) {
+	t.Parallel()
 	// Non-empty fixture covering trimmed title, null title -> display_name, whitespace title -> display_name, and both empty -> "OpenAlex work W...".
 	rawTitles, err := os.ReadFile("testdata/fixtures/openalex_works_titles.json")
 	if err != nil {
@@ -484,6 +582,7 @@ func TestOpenAlexTitlesAndWireCodes(t *testing.T) {
 }
 
 func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
+	t.Parallel()
 	// 1. Exact 5-page (500-work) clean termination succeeds.
 	t.Run("exact_500_clean_pass", func(t *testing.T) {
 		var pages atomic.Int32
@@ -522,7 +621,7 @@ func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
 		})
 		r := s.Sweep(t.Context(), sample(), Policy{})
 		oa := source(t, r, "openalex_works")
-		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" || pages.Load() != 5 {
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap: refine --public-search-terms" || pages.Load() != 5 {
 			t.Fatalf("expected openalex_pagination_cap after 5 pages: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
 		}
 	})
@@ -538,7 +637,7 @@ func TestOpenAlexPaginationCapAndDrift(t *testing.T) {
 		})
 		r := s.Sweep(t.Context(), sample(), Policy{})
 		oa := source(t, r, "openalex_works")
-		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" {
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap: refine --public-search-terms; reported 501 > cap 500" {
 			t.Fatalf("expected openalex_pagination_cap for count=501: state=%s oa=%+v", r.State, oa)
 		}
 		if oa.ReportedCount == nil || *oa.ReportedCount != 501 {
@@ -614,6 +713,7 @@ func makeOpenAlexOffsetPage(count, page, startID, n int) string {
 }
 
 func TestOpenAlexCitationsCursorP1Probes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body, want string
 	}{
@@ -641,6 +741,7 @@ func TestOpenAlexCitationsCursorP1Probes(t *testing.T) {
 }
 
 func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
+	t.Parallel()
 	// 1. Keyless works() multipage (count=130: page 1=100 + page 2=30) with zero cursor/api_key params.
 	t.Run("works_multipage_130", func(t *testing.T) {
 		var pages atomic.Int32
@@ -708,7 +809,7 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 		s.OpenAlexKeyFile = ""
 		r := s.Sweep(t.Context(), sample(), Policy{})
 		oa := source(t, r, "openalex_works")
-		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" {
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap: refine --public-search-terms; reported 501 > cap 500" {
 			t.Fatalf("expected cap on 501: state=%s oa=%+v", r.State, oa)
 		}
 	})
@@ -730,7 +831,7 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 		s.OpenAlexKeyFile = ""
 		r := s.Sweep(t.Context(), sample(), Policy{})
 		oa := source(t, r, "openalex_works")
-		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap" || pages.Load() != 5 {
+		if r.State != Incomplete || oa.EffectiveStatus != "failed" || oa.Reason != "openalex_pagination_cap: refine --public-search-terms" || pages.Load() != 5 {
 			t.Fatalf("expected cap on page 5 undercollection: state=%s pages=%d oa=%+v", r.State, pages.Load(), oa)
 		}
 	})
@@ -815,7 +916,7 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want string
 	}{
-		{"citations_cap_over_2000", makeOpenAlexOffsetPage(2001, 1, 1, 100), "openalex_pagination_cap"},
+		{"citations_cap_over_2000", makeOpenAlexOffsetPage(2001, 1, 1, 100), "openalex_pagination_cap: refine --public-search-terms; reported 2001 > cap 2000"},
 		{"citations_meta_page_mismatch", makeOpenAlexOffsetPage(1, 2, 1, 1), "openalex_invalid_json"},
 		{"citations_empty_page", makeOpenAlexOffsetPage(3, 1, 1, 0), "openalex_empty_page"},
 		{"citations_count_mismatch", makeOpenAlexOffsetPage(5, 1, 1, 3), "openalex_count_mismatch"},
@@ -841,6 +942,7 @@ func TestOpenAlexKeylessOffsetPagination(t *testing.T) {
 }
 
 func TestOpenAlexKeyFileSecurityAndRedaction(t *testing.T) {
+	t.Parallel()
 	const secretKey = "oa-super-secret-api-key-987654"
 	keyFile := writeTest(t, "oa_key", secretKey+"\n", 0600)
 

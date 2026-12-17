@@ -64,6 +64,15 @@ func (c *Config) Flags(fs *flag.FlagSet, verify bool) {
 	}
 }
 
+// CredentialFlags are local to registry clients, never forwarded to verifiers.
+func (s *Sweeper) CredentialFlags(fs *flag.FlagSet) {
+	fs.StringVar(&s.CredentialsEnv, "credentials-env", "", "external 0600 registry credentials file")
+	fs.StringVar(&s.OpenAlexKeyFile, "openalex-key-file", "", "external 0600 OpenAlex key file")
+	fs.StringVar(&s.GitHubTokenFile, "github-token-file", "", "external 0600 read-only GitHub token file")
+	fs.StringVar(&s.S2KeyFile, "s2-key-file", "", "external 0600 Semantic Scholar key file")
+	fs.StringVar(&s.AlphaTokenFile, "alphaxiv-token-file", "", "external 0600 alphaXiv token file")
+}
+
 // Forward only paths and execution configuration, never material from keys.
 func (c Config) VerifyArgs(track, id string) []string {
 	args := []string{"--domain", c.Domain, "--track", track, "--problem-id", id, "--prover-family", c.ProverFamily}

@@ -1,6 +1,7 @@
 package novelty
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,11 +16,20 @@ var githubURL = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/(issues|pul
 var sorryWord = regexp.MustCompile(`\bsorry\b`)
 
 func (a *adapter) github(q string) error {
+	if a.token == "" {
+		return errors.New("missing GitHub read-only token")
+	}
 	kind := strings.TrimPrefix(a.Name, "github_")
 	family, number := identity(a.m.ProblemID)
 	repos := a.m.ExplicitGitHubRepos
 	if len(repos) == 0 {
 		repos = []string{""}
+		if a.m.ExecutionKind == Lean && !a.m.PublicBenchmark {
+			// Search the public language index and both canonical repositories.
+			// Do not substitute the private title, declaration or problem ID.
+			q += " language:Lean"
+			repos = append(repos, "leanprover-community/mathlib4", "google-deepmind/formal-conjectures")
+		}
 	}
 	var queries []string
 	for _, repo := range repos {

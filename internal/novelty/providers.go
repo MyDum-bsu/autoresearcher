@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/xml"
+	"errors"
 	"html"
 	"io"
+	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -114,6 +116,62 @@ func (a *adapter) rss() error {
 	}
 	return nil
 }
+func (a *adapter) crossref(q string) error {
+	var response struct {
+		Status  string `json:"status"`
+		Message struct {
+			Total *int `json:"total-results"`
+			Items []struct {
+				DOI   string   `json:"DOI"`
+				Title []string `json:"title"`
+			} `json:"items"`
+		} `json:"message"`
+	}
+	params := url.Values{"query": {q}, "rows": {"25"}, "select": {"DOI,title,published,URL"}}
+	if err := a.getJSON("https://api.crossref.org/works", params, &response); err != nil {
+		return err
+	}
+	m := response.Message
+	if response.Status != "" && response.Status != "ok" || m.Total == nil || m.Items == nil || len(m.Items) != min(*m.Total, 25) {
+		return errWire
+	}
+	for _, item := range m.Items {
+		if !doiRef.MatchString(item.DOI) || len(item.Title) == 0 || a.add(Related, item.Title[0], "https://doi.org/"+item.DOI) != nil {
+			return errWire
+		}
+	}
+	a.recordCounts(*m.Total, len(m.Items))
+	return nil
+}
+
+func (a *adapter) semanticScholar(q string) error {
+	if a.s2Key == "" {
+		return errors.New("missing semantic scholar api key")
+	}
+	var response struct {
+		Total *int `json:"total"`
+		Data  []struct {
+			ID    string `json:"paperId"`
+			Title string `json:"title"`
+			URL   string `json:"url"`
+		} `json:"data"`
+	}
+	params := url.Values{"query": {q}, "limit": {"25"}, "fields": {"paperId,title,year,url,externalIds"}}
+	if err := a.getJSON("https://api.semanticscholar.org/graph/v1/paper/search", params, &response); err != nil {
+		return err
+	}
+	if response.Total == nil || response.Data == nil || len(response.Data) != min(*response.Total, 25) {
+		return errWire
+	}
+	for _, paper := range response.Data {
+		if strings.TrimSpace(paper.ID) == "" || a.add(Related, paper.Title, paper.URL) != nil {
+			return errWire
+		}
+	}
+	a.recordCounts(*response.Total, len(response.Data))
+	return nil
+}
+
 func (a *adapter) wordpress(q string) error {
 	var posts []struct {
 		ID    int    `json:"id"`
@@ -356,7 +414,11 @@ func (a *adapter) loogle() error {
 var paperLink = regexp.MustCompile(`<a href="(/php/archive\.phtml\?wshow=paper[^"]+|/eng/[a-z0-9_]+/[0-9]+)">([^<]+)</a>`)
 
 func (a *adapter) mathnet(q string) error {
-	b, err := a.request("https://www.mathnet.ru/php/search.phtml", url.Values{"jrnid": {""}, "wshow": {"search"}, "option_lang": {"eng"}, "search": {q}}, nil, nil)
+	headers := http.Header{
+		"User-Agent": {"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"},
+		"Accept":     {"text/html,application/xhtml+xml"},
+	}
+	b, err := a.request("https://www.mathnet.ru/php/search.phtml", url.Values{"jrnid": {""}, "wshow": {"search"}, "option_lang": {"eng"}, "search": {q}}, nil, headers)
 	if err != nil {
 		return err
 	}

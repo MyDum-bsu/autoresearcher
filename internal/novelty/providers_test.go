@@ -3,6 +3,7 @@ package novelty
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -31,6 +32,114 @@ func newProviderAdapter(name string, status int, contentType, body string, reqEr
 				}, nil
 			}),
 		},
+	}
+}
+
+func TestCrossrefAndSemanticScholar(t *testing.T) {
+	t.Parallel()
+	p := Policy{RequireCrossref: true, RequireSemanticScholar: true}
+	s := withEnv(t, fixtureEnv, func(name string, _ http.ResponseWriter, r *http.Request, _ string) bool {
+		q := r.URL.Query()
+		switch name {
+		case "crossref_works":
+			if r.URL.Path != "/works" || q.Get("rows") != "25" || q.Get("select") != "DOI,title,published,URL" {
+				t.Error("incorrect Crossref search")
+			}
+		case "semantic_scholar":
+			if r.URL.Path != "/graph/v1/paper/search" || q.Get("limit") != "25" || q.Get("fields") != "paperId,title,year,url,externalIds" || r.Header.Get("x-api-key") != "s2-fixture-value" {
+				t.Error("incorrect Semantic Scholar search")
+			}
+		default:
+			return false
+		}
+		if r.Method != http.MethodGet || q.Get("query") != "testing topic" || len(q) != 3 || r.Header.Get("Authorization") != "" || r.UserAgent() != "Autoresearcher/0.2 (+https://github.com/amidrent/autoresearcher)" {
+			t.Error("unexpected query or headers for", name)
+		}
+		return false
+	})
+	r := s.Sweep(t.Context(), sample(), p)
+	if r.State != WithHits {
+		t.Fatal(r.State, r.Reason)
+	}
+	for name, want := range map[string]Evidence{
+		"crossref_works":   {Related, "Related paper", "https://doi.org/10.1234/ABC"},
+		"semantic_scholar": {Related, "Semantic hit", "https://www.semanticscholar.org/paper/abc"},
+	} {
+		got := source(t, r, name)
+		if !covered(got) || got.ReportedCount == nil || *got.ReportedCount != 1 || got.CollectedCount == nil || *got.CollectedCount != 1 || len(got.Evidence) != 1 || got.Evidence[0] != want {
+			t.Error("incorrect counts or evidence for", name)
+		}
+	}
+}
+
+func TestNewProvidersFailClosed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"crossref_works", 429, `{}`},
+		{"crossref_works", 200, `{"message":{"total-results":0,"items":[],"items":[]}}`},
+		{"crossref_works", 200, `{"message":{"total-results":1,"items":[]}}`},
+		{"crossref_works", 200, `{"message":{"total-results":1,"items":[{"DOI":"bad","title":["hit"]}]}}`},
+		{"crossref_works", 200, `{"message":{"total-results":1,"items":[{"DOI":"10.1234/abc","title":["s2-fixture-value"]}]}}`},
+		{"semantic_scholar", 429, `{}`},
+		{"semantic_scholar", 429, `{"error":"s2-fixture-value"}`},
+		{"semantic_scholar", 200, `{"total":0,"data":[],"data":[]}`},
+		{"semantic_scholar", 200, `{"total":1,"data":[]}`},
+		{"semantic_scholar", 200, `{"total":1,"data":[{"paperId":"foo","title":"s2-fixture-\u0076alue","url":"https://example.org/paper"}]}`},
+		{"semantic_scholar", 200, `{"total":1,"data":[{"paperId":"foo","title":"paper","url":"https://example.org/s2-fixture-%76alue"}]}`},
+	} {
+		s := withEnv(t, fixtureEnv, func(name string, w http.ResponseWriter, _ *http.Request, _ string) bool {
+			if name != tc.name {
+				return false
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+			return true
+		})
+		keys, err := s.loadCredentials()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := SourceResult{Name: tc.name}
+		a := adapter{SourceResult: &got, ctx: t.Context(), s: s, keys: keys, m: sample()}
+		a.execute(a.m.PublicSearchTerms)
+		want := errWire
+		if tc.status == 429 && tc.body == `{}` {
+			want = errHTTP
+		}
+		if got.EffectiveStatus != "failed" || got.HTTPStatus != tc.status || got.Reason != want.Error() || len(got.Evidence) != 0 {
+			t.Errorf("unexpected %s failure: HTTP %d, reason %q", tc.name, got.HTTPStatus, got.Reason)
+		}
+		if raw, err := Canonical(got); err != nil || strings.Contains(string(raw), "s2-fixture-value") {
+			t.Error("unserializable or unredacted report")
+		}
+	}
+}
+
+func TestMathNetSearchHeadersAndChallenge(t *testing.T) {
+	t.Parallel()
+	for _, blocked := range []bool{false, true} {
+		s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, _ string) bool {
+			if name != "mathnet_ru" {
+				return false
+			}
+			if !strings.HasPrefix(r.UserAgent(), "Mozilla/5.0") || r.Header.Get("Accept") != "text/html,application/xhtml+xml" {
+				t.Error("mathnet browser headers lost")
+			}
+			if blocked {
+				fmt.Fprint(w, `<form>search</form> <p>Cloudflare CAPTCHA</p>`)
+			}
+			return blocked
+		})
+		m := sample()
+		m.DomainProfile, m.PublicSearchTerms = "bsu-control", []string{"control", "управление"}
+		r := s.Sweep(t.Context(), m, Policy{})
+		if covered(source(t, r, "mathnet_ru")) == blocked || (r.State == Incomplete) != blocked {
+			t.Fatal("unexpected mathnet result", blocked, r.State)
+		}
 	}
 }
 

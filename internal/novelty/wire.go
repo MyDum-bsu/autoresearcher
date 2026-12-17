@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const wireLimit = 2 << 20
@@ -25,8 +27,10 @@ type adapter struct {
 	s           *Sweeper
 	m           CandidateManifest
 	p           Policy
+	keys        credentials
 	token       string
 	openAlexKey string
+	s2Key       string
 	header      http.Header
 	media       string
 }
@@ -51,15 +55,33 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	if headers != nil {
 		req.Header = headers.Clone()
 	}
-	req.Header.Set("User-Agent", "Autoresearcher/6.2")
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Autoresearcher/0.2 (+https://github.com/amidrent/autoresearcher)")
+	}
 	if a.token != "" {
 		req.Header.Set("Authorization", "Bearer "+a.token)
 	}
+	if a.s2Key != "" && req.URL.Host == "api.semanticscholar.org" {
+		req.Header.Set("x-api-key", a.s2Key)
+	}
 	client := http.Client{Transport: a.s.Transport, CheckRedirect: denyRedirect}
+	if a.Name == "loogle_mathlib4" {
+		client.Timeout = 30 * time.Second
+	}
+	if req.URL.Host == "api.openalex.org" {
+		if err := a.s.paceOpenAlex(a.ctx); err != nil {
+			return nil, err
+		}
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		if res != nil {
 			a.HTTPStatus = res.StatusCode
+		}
+		// net/http wraps transport errors with the request URL, which can
+		// contain the OpenAlex key. Never propagate that error or URL.
+		if a.hasSecret(err.Error()) {
+			return nil, errWire
 		}
 		return nil, errors.New("request failed or timed out")
 	}
@@ -74,7 +96,7 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	if len(raw) > wireLimit {
 		return nil, errBodyLimit
 	}
-	if a.token != "" && bytes.Contains(raw, []byte(a.token)) || a.openAlexKey != "" && bytes.Contains(raw, []byte(a.openAlexKey)) {
+	if a.hasSecret(string(raw)) {
 		return nil, errWire
 	}
 	if a.HTTPStatus != 200 {
@@ -82,6 +104,19 @@ func (a *adapter) request(endpoint string, params url.Values, body []byte, heade
 	}
 	return raw, nil
 }
+func (a *adapter) hasSecret(text string) bool {
+	if a.keys.contains(text) {
+		return true
+	}
+	// Also guard adapters invoked directly with a single active credential.
+	for _, secret := range []string{a.token, a.openAlexKey, a.s2Key} {
+		if secret != "" && strings.Contains(text, secret) {
+			return true
+		}
+	}
+	return false
+}
+
 func wireJSON(raw []byte, v any) error {
 	if json.Unmarshal(raw, v, jsontext.AllowDuplicateNames(false)) != nil {
 		return errWire
@@ -101,7 +136,11 @@ func (a *adapter) getJSON(endpoint string, q url.Values, v any) error {
 func (a *adapter) add(class, title, link string) error {
 	title = strings.TrimSpace(title)
 	u, err := url.Parse(link)
-	if title == "" || a.token != "" && strings.Contains(title+link, a.token) || a.openAlexKey != "" && strings.Contains(title+link, a.openAlexKey) || err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+	if err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return errWire
+	}
+	decoded, _ := url.PathUnescape(link)
+	if title == "" || a.hasSecret(title) || a.hasSecret(link) || a.hasSecret(decoded) {
 		return errWire
 	}
 	u.RawQuery = ""
@@ -110,88 +149,54 @@ func (a *adapter) add(class, title, link string) error {
 	a.Evidence = append(a.Evidence, Evidence{class, title, u.String()})
 	return nil
 }
-func (a *adapter) run() error {
-	terms := searchTerms(a.m)
+func (a *adapter) run(terms []string) error {
 	q := strings.Join(terms, " ")
+	if a.keys.contains(q) || a.keys.contains(a.m.LeanTypeQuery) || a.keys.contains(strings.Join(a.m.ParentWorkDOIs, " ")) || a.keys.contains(strings.Join(a.m.ExplicitGitHubRepos, " ")) {
+		return errWire
+	}
 	a.Query = q
-	path := ""
 	switch a.Name {
-	case "github_issues", "github_code":
-		path = a.s.GitHubTokenFile
-	case "alphaxiv_mcp":
-		path = a.s.AlphaTokenFile
-		if path == "" {
-			return errors.New("missing alphaXiv credential")
-		}
 	case "openalex_works", "openalex_arxiv", "openalex_citations":
-		if a.s.OpenAlexKeyFile != "" {
-			if !external(a.s.OpenAlexKeyFile) {
-				return errors.New("untrusted openalex key file")
-			}
-			b, err := readFile(a.s.OpenAlexKeyFile, 512, true, true)
-			if err != nil {
-				return err
-			}
-			key := strings.TrimSpace(string(b))
-			if key == "" || strings.ContainsAny(key, " \n\r\t") {
-				return errors.New("invalid openalex key")
-			}
-			a.openAlexKey = key
+		a.openAlexKey = a.keys.values[openAlexEnv]
+		if a.p.RequireOpenAlexKey && a.openAlexKey == "" {
+			return errors.New("missing openalex api key")
 		}
-	}
-	if path != "" {
-		b, err := readFile(path, 8192, true, true)
-		if err != nil {
-			return err
+		if a.Name == "openalex_citations" {
+			a.Query = strings.Join(a.m.ParentWorkDOIs, " ")
+			return a.citations()
 		}
-		a.token = strings.TrimSpace(string(b))
-		if a.token == "" || strings.ContainsAny(a.token, " \n\r\t") {
-			return errWire
+		if a.Name == "openalex_arxiv" {
+			return a.works(q)
 		}
-	}
-	switch a.Name {
-	case "openalex_citations":
-		a.Query = strings.Join(a.m.ParentWorkDOIs, " ")
-		return a.citations()
+		return a.byLanguage(terms, a.works)
+	case "zbmath_open":
+		return a.byLanguage(terms, a.zbmath)
+	case "mathnet_ru":
+		return a.byLanguage(terms, a.mathnet)
+	case "semantic_scholar":
+		a.s2Key = a.keys.values[s2Env]
+		return a.semanticScholar(q)
+	case "crossref_works":
+		return a.crossref(q)
 	case "arxiv_rss":
 		return a.rss()
 	case "arxiv_api":
 		return a.atom(q)
 	case "github_issues", "github_code":
+		a.token = a.keys.values[githubEnv]
 		return a.github(q)
 	case "erdos_problems_yaml":
 		a.Query = "problems.yaml"
 		return a.erdos()
 	case "alphaxiv_mcp":
+		a.token = a.keys.values[alphaEnv]
+		if a.token == "" {
+			return errors.New("missing alphaXiv credential")
+		}
 		return a.alpha(q)
 	case "loogle_mathlib4":
 		a.Query = a.m.LeanTypeQuery
 		return a.loogle()
-	case "mathnet_ru":
-		return a.mathnet(q)
-	case "openalex_works", "zbmath_open", "openalex_arxiv":
-		queries := []string{q}
-		if a.m.DomainProfile == "bsu-control" && a.Name != "openalex_arxiv" {
-			queries = append([]string(nil), terms...)
-			if !regexp.MustCompile(`\p{Latin}`).MatchString(q) || !regexp.MustCompile(`\p{Cyrillic}`).MatchString(q) || len(queries) < 2 {
-				return errors.New("provide separate Latin and Cyrillic public terms")
-			}
-		}
-		if a.Name == "zbmath_open" {
-			a.Query = strings.Join(queries, "; ")
-		}
-		for _, term := range queries {
-			var err error
-			if a.Name == "zbmath_open" {
-				err = a.zbmath(term)
-			} else {
-				err = a.works(term)
-			}
-			if err != nil {
-				return err
-			}
-		}
-		return nil
 	case "optimization_online":
 		return a.wordpress(q)
 	case "openreview_v2":
@@ -202,6 +207,28 @@ func (a *adapter) run() error {
 	}
 	return errWire
 }
+
+var latinTerm = regexp.MustCompile(`\p{Latin}`)
+var cyrillicTerm = regexp.MustCompile(`\p{Cyrillic}`)
+
+func (a *adapter) byLanguage(terms []string, search func(string) error) error {
+	if a.m.DomainProfile != "bsu-control" {
+		return search(a.Query)
+	}
+	if len(terms) < 2 || !latinTerm.MatchString(a.Query) || !cyrillicTerm.MatchString(a.Query) {
+		return errors.New("provide separate Latin and Cyrillic public terms")
+	}
+	if a.Name != "openalex_works" {
+		a.Query = strings.Join(terms, "; ")
+	}
+	for _, term := range terms {
+		if err := search(term); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func phrase(q string) string {
 	if strings.Contains(q, " ") && !strings.Contains(q, `"`) {
 		return `"` + q + `"`
@@ -257,7 +284,31 @@ type worksPage struct {
 	Results []work `json:"results"`
 }
 
-func (a *adapter) recordOpenAlexCounts(reported, collected int) {
+// Serialize request starts across all OpenAlex adapters and pages, including
+// DOI resolution. Waiting for a slot consumes the same source deadline as I/O.
+func (s *Sweeper) paceOpenAlex(ctx context.Context) error {
+	for {
+		s.openAlexMu.Lock()
+		wait := time.Until(s.nextOpenAlex)
+		if wait <= 0 {
+			s.nextOpenAlex = time.Now().Add(150 * time.Millisecond)
+			s.openAlexMu.Unlock()
+			return ctx.Err()
+		}
+		s.openAlexMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func openAlexOverflow(reported, cap int) error {
+	return fmt.Errorf("%w; reported %d > cap %d", errOpenAlexPaginationCap, reported, cap)
+}
+
+func (a *adapter) recordCounts(reported, collected int) {
 	if a.ReportedCount == nil {
 		r := reported
 		a.ReportedCount = &r
@@ -342,8 +393,24 @@ func (a *adapter) paper(w work) error {
 	if title == "" {
 		title = "OpenAlex work " + id
 	}
-	if err := a.add(Related, title, "https://openalex.org/"+id); err != nil {
-		return errOpenAlexBadID
+	return a.add(Related, title, "https://openalex.org/"+id)
+}
+
+func (a *adapter) collectWorks(p worksPage, reported int, seen map[string]bool) error {
+	if reported > openAlexWorksMaxCount {
+		return openAlexOverflow(reported, openAlexWorksMaxCount)
+	}
+	if len(p.Results) > openAlexWorksPerPage {
+		return errOpenAlexInvalidJSON
+	}
+	for _, w := range p.Results {
+		id := w.id()
+		if !seen[id] {
+			if err := a.paper(w); err != nil {
+				return err
+			}
+			seen[id] = true
+		}
 	}
 	return nil
 }
@@ -360,7 +427,7 @@ func (a *adapter) worksCursor(q string) error {
 	reported := -1
 	defer func() {
 		if reported >= 0 {
-			a.recordOpenAlexCounts(reported, len(seen))
+			a.recordCounts(reported, len(seen))
 		}
 	}()
 	cursor := "*"
@@ -386,23 +453,8 @@ func (a *adapter) worksCursor(q string) error {
 		if reported < 0 || *p.Meta.Count > reported {
 			reported = *p.Meta.Count
 		}
-		if reported > openAlexWorksMaxCount {
-			return errOpenAlexPaginationCap
-		}
-		if len(p.Results) > openAlexWorksPerPage {
-			return errOpenAlexInvalidJSON
-		}
-		for _, w := range p.Results {
-			id := w.id()
-			if id == "" {
-				return errOpenAlexBadID
-			}
-			if !seen[id] {
-				if err := a.paper(w); err != nil {
-					return err
-				}
-				seen[id] = true
-			}
+		if err := a.collectWorks(p, reported, seen); err != nil {
+			return err
 		}
 		next, hasNext, err := parseNextCursor(p.Meta.Next)
 		if err != nil {
@@ -433,7 +485,7 @@ func (a *adapter) worksOffset(q string) error {
 	reported := -1
 	defer func() {
 		if reported >= 0 {
-			a.recordOpenAlexCounts(reported, len(seen))
+			a.recordCounts(reported, len(seen))
 		}
 	}()
 	for pageNum := 1; pageNum <= openAlexWorksMaxPages; pageNum++ {
@@ -457,23 +509,8 @@ func (a *adapter) worksOffset(q string) error {
 		if reported < 0 || *p.Meta.Count > reported {
 			reported = *p.Meta.Count
 		}
-		if reported > openAlexWorksMaxCount {
-			return errOpenAlexPaginationCap
-		}
-		if len(p.Results) > openAlexWorksPerPage {
-			return errOpenAlexInvalidJSON
-		}
-		for _, w := range p.Results {
-			id := w.id()
-			if id == "" {
-				return errOpenAlexBadID
-			}
-			if !seen[id] {
-				if err := a.paper(w); err != nil {
-					return err
-				}
-				seen[id] = true
-			}
+		if err := a.collectWorks(p, reported, seen); err != nil {
+			return err
 		}
 		if pageNum == 1 && len(p.Results) == 0 {
 			if reported > 0 {
@@ -521,12 +558,29 @@ func (a *adapter) citations() error {
 	return nil
 }
 
+func (a *adapter) collectCitations(page worksPage, seen, all map[string]bool) error {
+	if *page.Meta.Count > openAlexCitationsMax {
+		return openAlexOverflow(*page.Meta.Count, openAlexCitationsMax)
+	}
+	for _, w := range page.Results {
+		id := w.id()
+		if !all[id] {
+			if err := a.paper(w); err != nil {
+				return err
+			}
+			all[id] = true
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
 func (a *adapter) citationsCursor(workID string, all map[string]bool, pages *int) error {
 	cursors, seen := map[string]bool{}, map[string]bool{}
 	count := -1
 	defer func() {
 		if count >= 0 {
-			a.recordOpenAlexCounts(count, len(seen))
+			a.recordCounts(count, len(seen))
 		}
 	}()
 	cursor := "*"
@@ -552,21 +606,8 @@ func (a *adapter) citationsCursor(workID string, all map[string]bool, pages *int
 			return errOpenAlexCountMismatch
 		}
 		count = *page.Meta.Count
-		if count > openAlexCitationsMax {
-			return errOpenAlexPaginationCap
-		}
-		for _, w := range page.Results {
-			id := w.id()
-			if id == "" {
-				return errOpenAlexBadID
-			}
-			seen[id] = true
-			if !all[id] {
-				if err := a.paper(w); err != nil {
-					return err
-				}
-				all[id] = true
-			}
+		if err := a.collectCitations(page, seen, all); err != nil {
+			return err
 		}
 		next, hasNext, err := parseNextCursor(page.Meta.Next)
 		if err != nil {
@@ -600,7 +641,7 @@ func (a *adapter) citationsOffset(workID string, all map[string]bool, pages *int
 	count := -1
 	defer func() {
 		if count >= 0 {
-			a.recordOpenAlexCounts(count, len(seen))
+			a.recordCounts(count, len(seen))
 		}
 	}()
 	for parentPage := 1; ; parentPage++ {
@@ -628,21 +669,8 @@ func (a *adapter) citationsOffset(workID string, all map[string]bool, pages *int
 			return errOpenAlexCountMismatch
 		}
 		count = *page.Meta.Count
-		if count > openAlexCitationsMax {
-			return errOpenAlexPaginationCap
-		}
-		for _, w := range page.Results {
-			id := w.id()
-			if id == "" {
-				return errOpenAlexBadID
-			}
-			seen[id] = true
-			if !all[id] {
-				if err := a.paper(w); err != nil {
-					return err
-				}
-				all[id] = true
-			}
+		if err := a.collectCitations(page, seen, all); err != nil {
+			return err
 		}
 		if parentPage == 1 && len(page.Results) == 0 {
 			if count > 0 {

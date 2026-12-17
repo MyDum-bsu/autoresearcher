@@ -44,6 +44,10 @@ func fixtureName(r *http.Request, body []byte) string {
 			return "openalex_arxiv"
 		}
 		return "openalex_works"
+	case "api.crossref.org":
+		return "crossref_works"
+	case "api.semanticscholar.org":
+		return "semantic_scholar"
 	case "api.github.com":
 		return "github_" + filepath.Base(r.URL.Path)
 	case "api.alphaxiv.org":
@@ -100,9 +104,21 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 		if r.Host != "api.openalex.org" && (r.URL.Query().Get("api_key") != "" || strings.Contains(text+string(b), "oa-fixture-key")) {
 			t.Error("openalex key leaked to", name)
 		}
+		if r.Host != "api.semanticscholar.org" && r.Header.Get("x-api-key") != "" {
+			t.Error("Semantic Scholar key leaked to", name)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		raw := strings.ReplaceAll(files[name], "DATE", time.Now().UTC().Format(time.RFC1123Z))
 		switch name {
+		case "github_issues", "github_code":
+			// The legacy hits belong to the explicit repo and benchmark cases.
+			if strings.Contains(r.URL.Query().Get("q"), "language:Lean") {
+				raw = `{"total_count":0,"incomplete_results":false,"items":[]}`
+			}
+		case "crossref_works":
+			raw = `{"status":"ok","message":{"total-results":1,"items":[{"DOI":"10.1234/ABC","title":["Related paper"]}]}}`
+		case "semantic_scholar":
+			raw = `{"total":1,"data":[{"paperId":"abc","title":"Semantic hit","url":"https://www.semanticscholar.org/paper/abc"}]}`
 		case "notify", "alphaxiv_mcp", "alphaxiv_init", "alphaxiv_list":
 			if r.Method != "POST" || r.URL.Path != "/mcp/v1" || r.Header.Get("Authorization") != "Bearer fixture-secret" || !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 				t.Error("bad MCP request")
@@ -135,7 +151,7 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 		case "arxiv_rss", "arxiv_api":
 			w.Header().Set("Content-Type", "application/xml")
 		case "openalex_resolve":
-			if r.URL.Path != "/works/https://doi.org/10.48550/arxiv.2602.16465" || r.URL.Query().Get("select") != openAlexSelectFields {
+			if (r.URL.Path != "/works/https://doi.org/10.48550/arxiv.2602.16465" && r.URL.Path != "/works/https://doi.org/10.1007/s10107-003-0454-y") || r.URL.Query().Get("select") != openAlexSelectFields {
 				t.Error(r.URL.Path, r.URL.Query())
 			}
 		case "openalex_works", "openalex_arxiv", "openalex_citations":
@@ -148,7 +164,7 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 				t.Error("cursor/select", q)
 			}
 		case "loogle_mathlib4":
-			if r.URL.Query().Get("q") != "Nat → Nat" {
+			if q := r.URL.Query().Get("q"); q != "Nat → Nat" && q != "Nat -> Nat" {
 				t.Error("Loogle query")
 			}
 		}
@@ -187,6 +203,7 @@ func source(t *testing.T, r Report, name string) SourceResult {
 	return SourceResult{}
 }
 func TestAllProvidersPrivateEgress(t *testing.T) {
+	t.Parallel()
 	s := mock(t, nil)
 	m := sample()
 	m.ExplicitGitHubRepos = []string{"google-deepmind/formal-conjectures"}
@@ -211,6 +228,7 @@ func TestAllProvidersPrivateEgress(t *testing.T) {
 	}
 }
 func TestGitHubClassifierAndPartialTimeout(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"closed-unmerged", "merged", "removed-sorry", "multiple", "bare-number", "open"} {
 		t.Run(mode, func(t *testing.T) {
 			s := mock(t, func(name string, w http.ResponseWriter, r *http.Request, raw string) bool {
@@ -278,6 +296,7 @@ func TestGitHubSorryBoundary(t *testing.T) {
 }
 
 func TestCursorAndCompleteness(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, body string }{{"openalex_last", `{"meta":{"count":2,"next_cursor":"second=="},"results":[{"id":"W11","title":"last"}]}`}, {"openalex_last", `{"meta":{"count":2,"next_cursor":null},"results":[]}`}, {"openalex_works", `{"meta":{"count":0},"results":[],"results":[]}`}, {"openalex_works", `{"meta":{"count":0},"results":[]} {}`}, {"arxiv_api", "truncated"}, {"arxiv_api", "trailing"}, {"zbmath_open", `{"status":{"status_code":200},"result":[{"identifier":"","title":"empty"}]}`}, {"openreview_v2", `{"count":1,"notes":[]}`}, {"openreview_v2", "overflow"}} {
 		t.Run(test.name, func(t *testing.T) {
 			s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, raw string) bool {
@@ -355,6 +374,7 @@ func TestErdosSubsetAndCache(t *testing.T) {
 	}
 }
 func TestAlphaStateMachine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ body, want string }{{`{"jsonrpc":"2.0","id":3,"error":{"code":-2}}`, Incomplete}, {`{"jsonrpc":"2.0","id":3,"result":{"isError":true,"structuredContent":{"papers":[]}}}`, Incomplete}, {`{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"no hits"}]}}`, Incomplete}, {`{"jsonrpc":"2.0","id":3,"result":{"structuredContent":{"results":null}}}`, Incomplete}, {`{"jsonrpc":"2.0","id":9,"result":{"structuredContent":{"results":[]}}}`, Incomplete}, {`{"jsonrpc":"2.0","id":3,"result":{"structuredContent":{"papers":[{"title":"hit","id":"2601.12345"}]}}}`, WithHits}, {`{"jsonrpc":"2.0","id":3,"result":{"structuredContent":{"papers":[]}}}`, NoHits}} {
 		s := mock(t, func(name string, w http.ResponseWriter, _ *http.Request, raw string) bool {
 			if name != "alphaxiv_mcp" {

@@ -78,7 +78,9 @@ func readFile(path string, limit int64, owner, secret bool) ([]byte, error) {
 	}
 	defer f.Close()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || owner && (st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || st.Mode().Perm()&022 != 0) || secret && st.Mode().Perm() != 0600 {
+	if err != nil || !st.Mode().IsRegular() ||
+		owner && (st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || st.Mode().Perm()&022 != 0) ||
+		secret && (st.Mode() != 0600 || st.Sys().(*syscall.Stat_t).Nlink != 1) {
 		return nil, errors.New("unsafe file owner, type or permissions")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -223,25 +225,37 @@ func (m CandidateManifest) Validate() error {
 }
 
 type Policy struct {
-	SchemaVersion         int               `json:"schema_version"`
-	SweepPub              []byte            `json:"sweep_pub"`
-	OwnerPub              []byte            `json:"owner_pub"`
-	ArchiveManifestSHA256 string            `json:"archive_manifest_sha256,omitempty"`
-	RedTeamPubs           map[string][]byte `json:"redteam_pubs"`
-	ModelFamilyMap        map[string]string `json:"model_family_map"`
-	RequireAlphaXiv       bool              `json:"require_alphaxiv"`
-	AlphaXivToolNames     []string          `json:"alphaxiv_tool_names"`
-	AllowPrivate          bool              `json:"allow_private_statement_to_redteam"`
-	MaxTTLHours           int               `json:"max_ttl_hours"`
-	Skew                  int               `json:"max_clock_skew_sec"`
+	SchemaVersion          int               `json:"schema_version"`
+	SweepPub               []byte            `json:"sweep_pub"`
+	OwnerPub               []byte            `json:"owner_pub"`
+	ArchiveManifestSHA256  string            `json:"archive_manifest_sha256,omitempty"`
+	RedTeamPubs            map[string][]byte `json:"redteam_pubs"`
+	ModelFamilyMap         map[string]string `json:"model_family_map"`
+	RequireAlphaXiv        bool              `json:"require_alphaxiv"`
+	RequireSemanticScholar bool              `json:"require_semantic_scholar,omitzero"`
+	RequireOpenAlexKey     bool              `json:"require_openalex_key,omitzero"`
+	RequireCrossref        bool              `json:"require_crossref,omitzero"`
+	AllowedRedTeamFamilies []string          `json:"allowed_redteam_families,omitzero"`
+	AlphaXivToolNames      []string          `json:"alphaxiv_tool_names"`
+	AllowPrivate           bool              `json:"allow_private_statement_to_redteam"`
+	MaxTTLHours            int               `json:"max_ttl_hours"`
+	Skew                   int               `json:"max_clock_skew_sec"`
 }
 
 func (p Policy) Digest() string                    { return digest(policyDomain, p) }
 func (p Policy) ModelToFamily(model string) string { return p.ModelFamilyMap[model] }
+func (p Policy) allowsRedTeam(family string) bool {
+	return len(p.AllowedRedTeamFamilies) == 0 || slices.Contains(p.AllowedRedTeamFamilies, family)
+}
 func (p Policy) validate() error {
 	keys := p.RedTeamPubs
 	if p.SchemaVersion != 2 || len(keys) != 3 || p.Skew != 300 || p.MaxTTLHours < 1 || p.MaxTTLHours > 24 || p.ArchiveManifestSHA256 != "" && !hashPattern.MatchString(p.ArchiveManifestSHA256) || p.Digest() == "" {
 		return errors.New("invalid policy")
+	}
+	for i, family := range p.AllowedRedTeamFamilies {
+		if keys[family] == nil || slices.Contains(p.AllowedRedTeamFamilies[:i], family) {
+			return errors.New("invalid red-team family allowlist")
+		}
 	}
 	for model, f := range p.ModelFamilyMap {
 		if strings.TrimSpace(model) == "" || keys[f] == nil {
@@ -343,6 +357,16 @@ func authentic(key []byte, domain string, value any, sig []byte) bool {
 	return err == nil && len(key) == 32 && ed25519.Verify(key, append([]byte(domain), raw...), sig)
 }
 func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) error {
+	return verifyClearance(b, p, prover, now, false)
+}
+
+// VerifyClearanceArchival is for read-only replay AFTER the caller has verified
+// owner-signed ArchiveManifest v3 membership. It never authorizes new work.
+func VerifyClearanceArchival(b ClearanceBundle, p Policy, proverFamily string) error {
+	return verifyClearance(b, p, proverFamily, time.Now(), true)
+}
+
+func verifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time, archival bool) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
@@ -356,7 +380,7 @@ func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) 
 	if !authentic(p.SweepPub, sweepDomain, s, b.SweepSignature) || !authentic(p.RedTeamPubs[v.Family], voteDomain, v, b.VoteSignature) {
 		return errors.New("invalid sweep or red-team signature")
 	}
-	if p.RedTeamPubs[prover] == nil || prover == v.Family || p.ModelToFamily(v.ServedModel) != v.Family {
+	if !p.allowsRedTeam(v.Family) || p.RedTeamPubs[prover] == nil || prover == v.Family || p.ModelToFamily(v.ServedModel) != v.Family {
 		return errors.New("untrusted or non-independent transport")
 	}
 	if s.SchemaVersion != 2 || v.SchemaVersion != 2 || s.PolicySHA256 != p.Digest() || v.PolicySHA256 != p.Digest() || s.ManifestSHA256 != b.Manifest.Digest() || v.ManifestSHA256 != s.ManifestSHA256 || v.SweepSHA256 != digest("", s) || v.EvidenceSHA256 != s.EvidenceSHA256 || s.EvidenceSHA256 != digest("", s.Sources) || !hashPattern.MatchString(v.RequestSHA256) || !hashPattern.MatchString(v.ResponseSHA256) {
@@ -364,7 +388,9 @@ func VerifyClearance(b ClearanceBundle, p Policy, prover string, now time.Time) 
 	}
 	st, se := time.Parse(time.RFC3339, s.CheckedAt)
 	vt, ve := time.Parse(time.RFC3339, v.CheckedAt)
-	if se != nil || ve != nil || !strings.HasSuffix(s.CheckedAt, "Z") || !strings.HasSuffix(v.CheckedAt, "Z") || s.TTLHours < 1 || s.TTLHours > p.MaxTTLHours || vt.Before(st) || vt.After(now.Add(time.Duration(p.Skew)*time.Second)) || now.After(st.Add(time.Duration(s.TTLHours)*time.Hour)) {
+	if se != nil || ve != nil || !strings.HasSuffix(s.CheckedAt, "Z") || !strings.HasSuffix(v.CheckedAt, "Z") ||
+		s.TTLHours < 1 || s.TTLHours > p.MaxTTLHours || vt.Before(st) || vt.After(now.Add(time.Duration(p.Skew)*time.Second)) ||
+		(!archival && !now.Before(st.Add(time.Duration(s.TTLHours)*time.Hour))) {
 		return errors.New("expired or invalid chronology")
 	}
 	if s.Layer1Verdict != Pass || v.Verdict != "NO_PRIOR_ART_FOUND" || len(v.KilledByURLs) != 0 || !complete(s.Layer2State) {

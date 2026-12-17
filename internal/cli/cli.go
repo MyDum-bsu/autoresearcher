@@ -54,6 +54,7 @@ func UsageText() string {
 Subcommands:
   version        Print release version and VCS revision
   novelty-check  Screen a candidate claim against DND and literature registries
+  novelty-doctor Validate registry credentials and probe literature sources
   verify         Zero-drift Mathlib 4 Lean verifier (Challenge.lean + Solution/ + leanchecker)
   repair         APOLLO cheap-first tactic repair cascade
   compress       grh-lean 3-stage proof compression with zero-drift re-verification
@@ -98,18 +99,19 @@ type runConfig struct {
 type commandHandler func(context.Context, []string, runConfig) (int, error)
 
 var subcommands = map[string]commandHandler{
-	"version":       func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
-	"novelty-check": cmdNoveltyCheck,
-	"verify":        cmdVerify,
-	"repair":        cmdRepair,
-	"compress":      cmdCompress,
-	"track":         func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTrack(args, cfg) },
-	"telemetry":     cmdTelemetry,
-	"stats":         func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdStats(args, cfg) },
-	"table-check":   func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTableCheck(args, cfg) },
-	"explore":       func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdExplore(args, cfg) },
-	"publish":       cmdPublish,
-	"loop":          cmdLoop,
+	"version":        func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
+	"novelty-check":  cmdNoveltyCheck,
+	"novelty-doctor": cmdNoveltyDoctor,
+	"verify":         cmdVerify,
+	"repair":         cmdRepair,
+	"compress":       cmdCompress,
+	"track":          func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTrack(args, cfg) },
+	"telemetry":      cmdTelemetry,
+	"stats":          func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdStats(args, cfg) },
+	"table-check":    func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTableCheck(args, cfg) },
+	"explore":        func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdExplore(args, cfg) },
+	"publish":        cmdPublish,
+	"loop":           cmdLoop,
 }
 
 // Run executes the unified CLI and writes any operational errors to stderr.

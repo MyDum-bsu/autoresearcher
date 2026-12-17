@@ -123,6 +123,10 @@ func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c 
 	if err := p.validate(); err != nil {
 		return b, Report{State: Incomplete, Reason: err.Error()}, err
 	}
+	if c.Runner != "" && !p.allowsRedTeam(c.Family) {
+		err := errors.New("red-team family not allowed by policy")
+		return b, Report{State: Incomplete, Reason: err.Error()}, err
+	}
 	if err := m.Validate(); err != nil {
 		return b, Report{State: Incomplete, Reason: err.Error()}, err
 	}
@@ -146,9 +150,13 @@ func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c 
 		}
 		challengeBytes = bytes.Clone(snap.data)
 	}
-	rep := s.Sweep(ctx, m, p)
+	rep, keys := s.sweep(ctx, m, p)
 	if !complete(rep.State) || s.Offline {
 		return b, rep, errors.New("sweep not eligible for review")
+	}
+	manifest, err := Canonical(m)
+	if err != nil || keys.contains(string(manifest)) || p.AllowPrivate && keys.contains(string(challengeBytes)) {
+		return b, rep, errWire
 	}
 	key, err := signingKey(c.SweepKey, p.SweepPub)
 	if err != nil {
@@ -213,6 +221,9 @@ func RunSweep(ctx context.Context, s *Sweeper, m CandidateManifest, p Policy, c 
 	}
 	if Decode(output, &result) != nil || p.ModelToFamily(result.Model) != c.Family || result.Summary == "" || result.Verdict != "NO_PRIOR_ART_FOUND" && result.Verdict != "PRIOR_ART_FOUND" && result.Verdict != "INCONCLUSIVE" {
 		return b, rep, errors.New("invalid transport response")
+	}
+	if keys.contains(result.Model) || keys.contains(result.Summary) || slices.ContainsFunc(result.URLs, keys.contains) {
+		return b, rep, errWire
 	}
 	b.Vote = RedTeamVote{2, m.Digest(), p.Digest(), sha(raw), b.Sweep.EvidenceSHA256, sha(input), sha(output), c.Family, result.Model, time.Now().UTC().Format(time.RFC3339), result.Verdict, result.Summary, result.URLs}
 	payload, err := Canonical(b.Vote)

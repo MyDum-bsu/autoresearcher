@@ -440,6 +440,8 @@ func cmdLoop(ctx context.Context, args []string, cfg runConfig) (int, error) {
 
 	var config novelty.Config
 	config.Flags(fs, false)
+	var registry novelty.Sweeper
+	registry.CredentialFlags(fs)
 	track := fs.String("track", "", "track ID (track1..track5)")
 	maxWaves := fs.Int("max-waves", 1, "maximum waves to run")
 	infinite := fs.Bool("infinite", false, "run indefinitely until stop-file or signal")
@@ -456,6 +458,11 @@ func cmdLoop(ctx context.Context, args []string, cfg runConfig) (int, error) {
 	}
 	if config.Offline {
 		return 2, errors.New("offline: runners disabled")
+	}
+	// The loop consumes signed clearances, not raw credentials. Validate any
+	// supplied files here, without forwarding them into the compute process.
+	if err := registry.ValidateCredentials(); err != nil {
+		return 2, err
 	}
 	sum, err := loop.Run(ctx, loop.Options{
 		Clearance:   config,

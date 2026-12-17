@@ -51,7 +51,7 @@ func RequiredSources(m CandidateManifest, p Policy) []string {
 	if len(m.ParentWorkDOIs) > 0 {
 		names = append(names, "openalex_citations")
 	}
-	if m.PublicBenchmark || len(m.ExplicitGitHubRepos) > 0 {
+	if m.ExecutionKind == Lean || m.PublicBenchmark || len(m.ExplicitGitHubRepos) > 0 {
 		names = append(names, "github_issues", "github_code")
 	}
 	switch m.DomainProfile {
@@ -64,6 +64,12 @@ func RequiredSources(m CandidateManifest, p Policy) []string {
 		}
 	case "bsu-control":
 		names = append(names, "mathnet_ru")
+	}
+	if p.RequireCrossref && slices.Contains([]string{"optimization", "bsu-control", "general-math"}, m.DomainProfile) {
+		names = append(names, "crossref_works")
+	}
+	if p.RequireSemanticScholar {
+		names = append(names, "semantic_scholar")
 	}
 	if p.RequireAlphaXiv {
 		names = append(names, "alphaxiv_mcp")
@@ -120,10 +126,12 @@ func classify(local Status, results []SourceResult) (string, string) {
 type Sweeper struct {
 	Offline                                         bool
 	PublishedIndex, GitHubTokenFile, AlphaTokenFile string
-	OpenAlexKeyFile                                 string
+	OpenAlexKeyFile, S2KeyFile, CredentialsEnv      string
 	ChallengePath                                   string
 	Transport                                       http.RoundTripper
 	timeout                                         time.Duration
+	openAlexMu                                      sync.Mutex
+	nextOpenAlex                                    time.Time
 	mu                                              sync.Mutex
 	cache                                           struct {
 		body []byte
@@ -133,6 +141,13 @@ type Sweeper struct {
 }
 
 func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Report {
+	report, _ := s.sweep(ctx, m, p)
+	return report
+}
+
+// The signer must check transport I/O against the very same credentials that
+// were used for the sweep, even if an operator rotates a file in the meantime.
+func (s *Sweeper) sweep(ctx context.Context, m CandidateManifest, p Policy) (Report, credentials) {
 	var local NoveltyVerdict
 	var err error
 	if m.ExecutionKind == Lean || s.ChallengePath != "" {
@@ -157,11 +172,14 @@ func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Repo
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	invalid := m.validateSearch()
+	keys, keyErr := s.loadCredentials()
 	var wg sync.WaitGroup
 	for i, name := range names {
 		rs[i] = SourceResult{Name: name, EffectiveStatus: "failed", Evidence: []Evidence{}}
-		if s.Offline || invalid != nil || local.Verdict != Pass {
+		if keyErr != nil || s.Offline || invalid != nil || local.Verdict != Pass {
 			switch {
+			case keyErr != nil:
+				rs[i].Reason = keyErr.Error()
 			case s.Offline:
 				rs[i].Reason = "offline"
 			case invalid != nil:
@@ -172,34 +190,12 @@ func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Repo
 			continue
 		}
 		wg.Go(func() {
-			timeout := s.timeout
-			if timeout == 0 {
-				timeout = 45 * time.Second
-			}
-			sub, stop := context.WithTimeout(ctx, timeout)
-			defer stop()
-			a := adapter{ctx: sub, s: s, m: m, p: p, SourceResult: &rs[i]}
-			if err := a.run(); err != nil {
-				a.EffectiveStatus = "failed"
-				a.Reason = err.Error()
-			} else if sub.Err() != nil {
-				a.EffectiveStatus = "failed"
-				a.Reason = "source timeout"
-			} else if a.EffectiveStatus == "failed" {
-				a.EffectiveStatus = "success"
-			}
+			a := adapter{ctx: ctx, s: s, m: m, p: p, keys: keys, SourceResult: &rs[i]}
+			a.execute(searchTerms(m))
 		})
 	}
 	wg.Wait()
-	ok := func(name string) bool {
-		return slices.ContainsFunc(rs, func(r SourceResult) bool { return r.Name == name && covered(r) })
-	}
-	for i, r := range rs {
-		if r.Name == "arxiv_api" && r.HTTPStatus == 429 && r.Reason == errHTTP.Error() && ok("openalex_arxiv") && ok("arxiv_rss") {
-			rs[i].EffectiveStatus = "covered_429"
-			rs[i].Reason = ""
-		}
-	}
+	applyArxivFallback(rs)
 	rep.State, rep.Reason = classify(local.Verdict, rs)
 	rep.Sources = rs
 	for _, name := range []string{"github_issues", "github_code", "alphaxiv_mcp"} {
@@ -211,7 +207,48 @@ func (s *Sweeper) Sweep(ctx context.Context, m CandidateManifest, p Policy) Repo
 			rep.Sources = append(rep.Sources, SourceResult{Name: name, EffectiveStatus: status, Evidence: []Evidence{}})
 		}
 	}
-	return rep
+	return rep, keys
+}
+
+// Both the doctor and signed sweeps use the same bounded adapter execution.
+func (a *adapter) execute(terms []string) {
+	timeout := a.s.timeout
+	if timeout == 0 {
+		timeout = 45 * time.Second
+	}
+	sub, stop := context.WithTimeout(a.ctx, timeout)
+	defer stop()
+	a.ctx = sub
+	err := a.run(terms)
+	// Some formats (HTML, JSON escapes) can reconstruct a credential only
+	// after decoding. Do not keep even partial evidence in that case.
+	if a.keys.contains(a.Query) || slices.ContainsFunc(a.Evidence, func(e Evidence) bool {
+		return a.keys.contains(e.Title) || a.keys.contains(e.URL)
+	}) {
+		a.Query, a.Evidence, err = "", nil, errWire
+	}
+	switch {
+	case err != nil:
+		a.EffectiveStatus, a.Reason = "failed", err.Error()
+	case sub.Err() != nil:
+		a.EffectiveStatus, a.Reason = "failed", "source timeout"
+	case a.EffectiveStatus != "validated_cache":
+		a.EffectiveStatus = "success"
+	}
+}
+
+func applyArxivFallback(rs []SourceResult) {
+	direct := func(name string) bool {
+		return slices.ContainsFunc(rs, func(r SourceResult) bool {
+			return r.Name == name && r.HTTPStatus == 200 && r.EffectiveStatus == "success"
+		})
+	}
+	for i, r := range rs {
+		if r.Name == "arxiv_api" && r.HTTPStatus == 429 && r.Reason == errHTTP.Error() && direct("openalex_arxiv") && direct("arxiv_rss") {
+			rs[i].EffectiveStatus = "covered_429"
+			rs[i].Reason = ""
+		}
+	}
 }
 
 type codedError struct {
@@ -231,7 +268,7 @@ var (
 	errOpenAlexBadID         = codedError{code: "openalex_bad_id", base: errWire}
 	errOpenAlexEmptyPage     = codedError{code: "openalex_empty_page", base: errWire}
 	errOpenAlexCountMismatch = codedError{code: "openalex_count_mismatch", base: errWire}
-	errOpenAlexPaginationCap = codedError{code: "openalex_pagination_cap", base: errCap}
+	errOpenAlexPaginationCap = codedError{code: "openalex_pagination_cap: refine --public-search-terms", base: errCap}
 )
 var familyNumber = regexp.MustCompile(`(?:^| )(wowii|writtenonthewallii|written on the wall ii|graphconjecture|graph conjecture|erdos)(?: (?:problem|conj|conjecture|number|no))? ?0*([1-9][0-9]*)\b`)
 
