@@ -109,11 +109,36 @@ func mock(t *testing.T, hook intercept) *Sweeper {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		raw := strings.ReplaceAll(files[name], "DATE", time.Now().UTC().Format(time.RFC1123Z))
+		const emptyGitHubPage = `{"total_count":0,"incomplete_results":false,"items":[]}`
 		switch name {
-		case "github_issues", "github_code":
-			// The legacy hits belong to the explicit repo and benchmark cases.
+		case "github_issues":
+			q := r.URL.Query().Get("q")
+			base, kind, _ := strings.Cut(q, " is:")
+			if strings.Contains(q, "language:") || kind != "issue" && kind != "pull-request" {
+				t.Errorf("invalid GitHub issues query: %q", q)
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			if base != "wowii 402" {
+				raw = emptyGitHubPage
+				break
+			}
+			// The benchmark fixture contains one issue and one PR, now returned separately.
+			var page struct {
+				Items []json.RawMessage `json:"items"`
+			}
+			if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Items) != 2 {
+				t.Error("invalid GitHub benchmark fixture", err)
+				return
+			}
+			item := page.Items[0]
+			if kind == "pull-request" {
+				item = page.Items[1]
+			}
+			raw = fmt.Sprintf(`{"total_count":1,"incomplete_results":false,"items":[%s]}`, item)
+		case "github_code":
 			if strings.Contains(r.URL.Query().Get("q"), "language:Lean") {
-				raw = `{"total_count":0,"incomplete_results":false,"items":[]}`
+				raw = emptyGitHubPage
 			}
 		case "crossref_works":
 			raw = `{"status":"ok","message":{"total-results":1,"items":[{"DOI":"10.1234/ABC","title":["Related paper"]}]}}`
@@ -218,6 +243,10 @@ func TestAllProvidersPrivateEgress(t *testing.T) {
 		r := s.Sweep(t.Context(), m, p)
 		if r.State != WithHits {
 			t.Fatal(domain, r)
+		}
+		base := strings.Join(m.PublicSearchTerms, " ") + " repo:google-deepmind/formal-conjectures"
+		if got := source(t, r, "github_issues").Query; got != base+" is:issue; "+base+" is:pull-request" {
+			t.Errorf("unexpected explicit repository queries: %q", got)
 		}
 		if source(t, r, "github_code").Evidence[0].Class != OpenStatement {
 			t.Fatal("sorry not recognized")

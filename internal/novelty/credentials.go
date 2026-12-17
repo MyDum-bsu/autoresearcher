@@ -31,7 +31,8 @@ type credentials struct {
 }
 
 func (c *credentials) set(name, value string) error {
-	if value == "" || !utf8.ValidString(value) || strings.ContainsAny(value, `"'`) ||
+	// Short placeholders would match ordinary text and DOIs during redaction.
+	if len(value) < 8 || !utf8.ValidString(value) || strings.ContainsAny(value, `"'`) ||
 		strings.IndexFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 		return errCredentials
 	}

@@ -15,30 +15,44 @@ var githubURL = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/(issues|pul
 
 var sorryWord = regexp.MustCompile(`\bsorry\b`)
 
-func (a *adapter) github(q string) error {
-	if a.token == "" {
-		return errors.New("missing GitHub read-only token")
-	}
-	kind := strings.TrimPrefix(a.Name, "github_")
-	family, number := identity(a.m.ProblemID)
+func (a *adapter) githubQueries(kind, q string) []string {
 	repos := a.m.ExplicitGitHubRepos
-	if len(repos) == 0 {
-		repos = []string{""}
-		if a.m.ExecutionKind == Lean && !a.m.PublicBenchmark {
-			// Search the public language index and both canonical repositories.
-			// Do not substitute the private title, declaration or problem ID.
+	defaultLean := len(repos) == 0 && a.m.ExecutionKind == Lean && !a.m.PublicBenchmark
+	if defaultLean {
+		repos = []string{"", "leanprover-community/mathlib4", "google-deepmind/formal-conjectures"}
+		if kind == "code" {
 			q += " language:Lean"
-			repos = append(repos, "leanprover-community/mathlib4", "google-deepmind/formal-conjectures")
 		}
+	} else if len(repos) == 0 {
+		repos = []string{""}
 	}
 	var queries []string
 	for _, repo := range repos {
 		query := q
 		if repo != "" {
 			query += " repo:" + repo
+		} else if defaultLean && kind == "issues" {
+			query += " Lean"
 		}
-		queries = append(queries, query)
-		a.Query = strings.Join(queries, "; ")
+		if kind == "issues" {
+			// Issue search requires a top-level type and rejects language qualifiers.
+			queries = append(queries, query+" is:issue", query+" is:pull-request")
+		} else {
+			queries = append(queries, query)
+		}
+	}
+	return queries
+}
+
+func (a *adapter) github(q string) error {
+	if a.token == "" {
+		return errors.New("missing GitHub read-only token")
+	}
+	kind := strings.TrimPrefix(a.Name, "github_")
+	family, number := identity(a.m.ProblemID)
+	queries := a.githubQueries(kind, q)
+	for i, query := range queries {
+		a.Query = strings.Join(queries[:i+1], "; ")
 		var p struct {
 			Incomplete *bool `json:"incomplete_results"`
 			Count      *int  `json:"total_count"`

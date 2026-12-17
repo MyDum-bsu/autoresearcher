@@ -65,6 +65,16 @@ func TestCredentialSourcesAndPrecedence(t *testing.T) {
 	}
 }
 
+func TestShortCredentialsRejected(t *testing.T) {
+	for _, value := range []string{"-", "0", "none", "test", "1234567"} {
+		c := credentials{values: make(map[string]string)}
+		err := c.parse([]byte(githubEnv + `="` + value + `"`))
+		if err != errCredentials || len(c.values) != 0 || len(c.redact) != 0 {
+			t.Errorf("%d-byte placeholder was not rejected before redaction", len(value))
+		}
+	}
+}
+
 func TestCredentialEncodedVariants(t *testing.T) {
 	s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", "OPENALEX_API_KEY=abc/def==\nGITHUB_READONLY_TOKEN=raw\\backslash\n", 0600)}
 	c, err := s.loadCredentials()
@@ -93,8 +103,8 @@ func TestPublicCredentialBlocksAllRequests(t *testing.T) {
 				}
 			case "type":
 				// Use a syntactically valid Lean name to exercise redaction rather than input validation.
-				m.DomainProfile, m.LeanTypeQuery = "conjectures-graphs", "Nat -> Nat"
-				s.S2KeyFile = writeTest(t, "key", "Nat", 0600)
+				m.DomainProfile, m.LeanTypeQuery = "conjectures-graphs", "Nonempty Nat -> Nat"
+				s.S2KeyFile = writeTest(t, "key", "Nonempty", 0600)
 			case "parent":
 				m.ParentWorkDOIs = []string{"10.1234/s2-fixture-value"}
 			case "repo":
@@ -118,11 +128,11 @@ func TestPublicCredentialBlocksAllRequests(t *testing.T) {
 
 func TestCredentialAttacks(t *testing.T) {
 	for _, line := range []string{
-		"not-a-pair", "UNKNOWN=anything", "export OPENALEX_API_KEY=test", "OPENALEX_API_KEY =test",
+		"not-a-pair", "UNKNOWN=anything", "export OPENALEX_API_KEY=test-key", "OPENALEX_API_KEY =test-key",
 		"OPENALEX_API_KEY=", "OPENALEX_API_KEY=''", "OPENALEX_API_KEY='unclosed", `OPENALEX_API_KEY="mismatch'`,
-		"OPENALEX_API_KEY=trailing'", "OPENALEX_API_KEY=abc def", "OPENALEX_API_KEY=abc\tdef",
-		"OPENALEX_API_KEY=abc\x00", "OPENALEX_API_KEY=abc\r", "OPENALEX_API_KEY=abc\x7f",
-		"OPENALEX_API_KEY=abc\xff", "#comment\x01", "OPENALEX_API_KEY=one\nOPENALEX_API_KEY=two",
+		"OPENALEX_API_KEY=trailing'", "OPENALEX_API_KEY=test key", "OPENALEX_API_KEY=test\tkey",
+		"OPENALEX_API_KEY=test-key\x00", "OPENALEX_API_KEY=test-key\r", "OPENALEX_API_KEY=test-key\x7f",
+		"OPENALEX_API_KEY=test-key\xff", "#comment\x01", "OPENALEX_API_KEY=test-one\nOPENALEX_API_KEY=test-two",
 	} {
 		s := &Sweeper{CredentialsEnv: writeTest(t, "credentials.env", line+"\n# sentinel-value", 0600)}
 		if err := s.ValidateCredentials(); err != errCredentials || strings.Contains(err.Error(), "sentinel-value") {

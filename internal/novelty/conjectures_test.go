@@ -29,13 +29,20 @@ func TestPrivateLeanGitHubSearch(t *testing.T) {
 	if r.State != NoHits {
 		t.Fatalf("unexpected state %s: %s", r.State, r.Reason)
 	}
-	const q = "adaptive robust optimization language:Lean"
-	want := []string{q, q + " repo:leanprover-community/mathlib4", q + " repo:google-deepmind/formal-conjectures"}
+	const q = "adaptive robust optimization"
+	const code = q + " language:Lean"
 	mu.Lock()
 	defer mu.Unlock()
-	for _, name := range []string{"github_issues", "github_code"} {
-		if !slices.Equal(queries[name], want) || source(t, r, name).Query != strings.Join(want, "; ") {
-			t.Errorf("unexpected public repository scopes for %s", name)
+	for name, want := range map[string][]string{
+		"github_code": {code, code + " repo:leanprover-community/mathlib4", code + " repo:google-deepmind/formal-conjectures"},
+		"github_issues": {
+			q + " Lean is:issue", q + " Lean is:pull-request",
+			q + " repo:leanprover-community/mathlib4 is:issue", q + " repo:leanprover-community/mathlib4 is:pull-request",
+			q + " repo:google-deepmind/formal-conjectures is:issue", q + " repo:google-deepmind/formal-conjectures is:pull-request",
+		},
+	} {
+		if got := source(t, r, name).Query; !slices.Equal(queries[name], want) || got != strings.Join(want, "; ") {
+			t.Errorf("%s: sent %q, reported %q, want %q", name, queries[name], got, want)
 		}
 	}
 }
