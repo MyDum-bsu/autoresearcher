@@ -2,8 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAtt
 import { Check, ChevronDown, X } from 'lucide-react'
 import { display } from './safety'
 
-export function Brand() {
-  return <strong className="brand"><svg viewBox="0 0 32 32" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+export function Brand({ dragRegion }: { dragRegion?: 'true' }) {
+  return <strong className="brand" data-tauri-drag-region={dragRegion}><svg viewBox="0 0 32 32" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
     <path d="M2 25 15 3h5L7 25zM12 25l9-14 9 14H16l3-5h4l-2-3-5 8M2 29h28" />
   </svg>Research Studio</strong>
 }

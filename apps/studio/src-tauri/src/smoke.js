@@ -11,10 +11,23 @@ async ({ url, login, password, run_id, pdf_sha256, check_quasar }) => {
     // Exercise the same Server Connect and Sign In forms as a normal launch.
     const server = await wait('input[name=url]')
     const { invoke } = window.__TAURI_INTERNALS__
+    const hit = el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }
     const checkChrome = () => {
       const header = document.querySelector('header.mast[data-tauri-drag-region]')
       check(header?.lastElementChild.matches('.window-controls'))
-      check(header.querySelectorAll('.window-controls button').length === 3)
+      const buttons = [...header.querySelectorAll('.window-controls button')]
+      check(buttons.length === 3 && buttons.every(hit))
+      const edges = [...document.querySelectorAll('.window-edge')]
+      check(edges.length === (header.querySelector('[aria-label="Restore"]') ? 0 : 8))
+      for (const edge of edges) {
+        const direction = edge.dataset.direction.replace(/[a-z]/g, '').toLowerCase()
+        const { width, height } = edge.getBoundingClientRect()
+        check(hit(edge) && getComputedStyle(edge).cursor === `${direction}-resize`)
+        check(direction.length === 2 ? width === 10 && height === 10 : Math.min(width, height) === 5)
+      }
       check(header.querySelector('button[aria-label="Minimize"]') && header.querySelector('button[aria-label="Close window"]'))
       check(!document.querySelector('button[data-tauri-drag-region],input[data-tauri-drag-region],select,.mast [aria-label="Appearance"]'))
     }
@@ -40,11 +53,13 @@ async ({ url, login, password, run_id, pdf_sha256, check_quasar }) => {
     user.form.requestSubmit()
     await wait('button[aria-label="Run controls"]')
     checkChrome()
-    check(document.querySelector('h1[data-tauri-drag-region]'))
+    check(hit(document.querySelector('h1[data-tauri-drag-region="true"]')))
+    check(hit(document.querySelector('.sidebar > .bar[data-tauri-drag-region="true"] .brand[data-tauri-drag-region="true"]')))
     check(!/^owner\s*owner$/i.test(document.querySelector('.account').textContent))
     const toggle = document.querySelector('.window-controls [aria-label="Maximize"], .window-controls [aria-label="Restore"]')
     toggle.click()
     await new Promise(resolve => setTimeout(resolve, 250))
+    checkChrome()
     check(!document.querySelector('.window-controls [role=alert]'))
     toggle.click()
     document.querySelector('button[aria-label="Settings"]').click()

@@ -6,7 +6,7 @@ import { APCAcontrast, sRGBtoY } from 'apca-w3'
 import katex from 'katex'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { isDesktop, RequestError, windowCommand } from '../src/api.ts'
+import { isDesktop, RequestError, resizeDirections, windowCommand } from '../src/api.ts'
 import { paperMacros, renderMath, statementBody } from '../src/math.ts'
 import { layout } from '../src/graph.ts'
 import { code, excerpt, isStale, progress, related, sourcePath, stageNumber } from '../src/model.ts'
@@ -65,16 +65,23 @@ test('frameless main has only the required window permissions; native selectors 
   assert.equal(config.app.windows.find(w => w.label === 'main').decorations, false)
   assert.deepEqual(caps.windows, ['main'])
   assert(caps.local && !caps.remote)
-  const commands = ['start_dragging','minimize','toggle_maximize','close','is_maximized']
-  assert.deepEqual(caps.permissions.filter(p => p.startsWith('core:')).sort(),
-    commands.map(k => `core:window:allow-${k.replaceAll('_', '-')}`).sort())
+  const commands = ['minimize','toggle_maximize','close','is_maximized']
+  assert.deepEqual(caps.permissions.filter(p => p.startsWith('core:')).sort(), [
+    'core:window:allow-start-dragging', 'core:window:allow-start-resize-dragging',
+    ...commands.map(k => `core:window:allow-${k.replaceAll('_', '-')}`),
+  ].sort())
   assert(!isDesktop())
   const calls = []
   try {
-    globalThis.window = { __TAURI_INTERNALS__: { invoke: async command => calls.push(command) } }
+    globalThis.window = { __TAURI_INTERNALS__: { invoke: async (command, payload) => calls.push([command, payload]) } }
     assert(isDesktop())
-    for (const cmd of commands.slice(1)) await windowCommand(cmd)
-    assert.deepEqual(calls, commands.slice(1).map(cmd => `plugin:window|${cmd}`))
+    for (const cmd of commands) await windowCommand(cmd)
+    assert.deepEqual(calls, commands.map(cmd => [`plugin:window|${cmd}`, undefined]))
+    assert.deepEqual(resizeDirections, ['North','South','East','West','NorthEast','NorthWest','SouthEast','SouthWest'])
+    for (const direction of resizeDirections) {
+      await windowCommand('start_resize_dragging', { value: direction })
+      assert.deepEqual(calls.at(-1), ['plugin:window|start_resize_dragging', { value: direction }])
+    }
   } finally { delete globalThis.window }
   const studio = readFileSync('src/Studio.tsx', 'utf8')
   assert.match(studio, /data-tauri-drag-region/)

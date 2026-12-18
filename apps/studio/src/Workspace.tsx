@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { ChevronDown, Expand, PanelRight, ScrollText, Workflow } from 'lucide-react'
 import { useData, useLive } from './live'
 import { code, modes, progress, related, runPath, stages, status, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
@@ -12,6 +12,113 @@ import { Notes } from './Notes'
 import { Controls } from './Owner'
 import { Dialog, Icon, Panel, Pending } from './ui'
 import { display } from './safety'
+
+const initial = { sidebar: 240, inspector: 380, blueprint: .55 }
+const minimum = { sidebar: 180, inspector: 280, blueprint: .25 }
+const labels = { sidebar: 'Resize sidebar', inspector: 'Resize inspector', blueprint: 'Resize blueprint and worklog' }
+type Pane = keyof typeof initial
+
+function usePaneSizes(panels: Panels) {
+  const root = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(window.innerWidth)
+  const [preferred, setPreferred] = useState(initial)
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(root.current!)
+    return () => observer.disconnect()
+  }, [])
+  // Clamp the rendered widths, not the preferences, on window resize. A
+  // collapsed pane consumes none of the space reserved for the other one.
+  const room = Math.max(minimum.sidebar + minimum.inspector, width - 360)
+  const sidebar = Math.min(preferred.sidebar, room - (panels.right ? minimum.inspector : 0))
+  const inspector = Math.min(preferred.inspector, room - (panels.left ? sidebar : 0))
+  const sizes = { sidebar, inspector, blueprint: preferred.blueprint }
+  const maximum = {
+    sidebar: Math.min(420, room - (panels.right ? inspector : 0)),
+    inspector: Math.min(760, room - (panels.left ? sidebar : 0)),
+    blueprint: .80,
+  }
+  function resize(pane: Pane, next: number) {
+    const value = Math.min(maximum[pane], Math.max(minimum[pane], next))
+    if (value === sizes[pane]) return
+    // Pin the other visible pane during a drag, even after a viewport clamp.
+    const base = pane !== 'blueprint' && panels.left && panels.right ? sizes : preferred
+    setPreferred({ ...base, [pane]: value })
+  }
+  function reset(pane: Pane) {
+    const next = { ...preferred, [pane]: initial[pane] }
+    // A reset takes priority over a widened neighbor on small desktops.
+    if (pane !== 'blueprint' && panels.left && panels.right) {
+      const other = pane === 'sidebar' ? 'inspector' : 'sidebar'
+      next[other] = Math.min(next[other], room - initial[pane])
+    }
+    setPreferred(next)
+  }
+  return { root, sizes, maximum, resize, reset }
+}
+
+const PaneContext = createContext<ReturnType<typeof usePaneSizes> | null>(null)
+// Only the separators consume drag state. The (potentially large) Lean and
+// worklog trees can stay mounted without re-rendering on every pointer move.
+export function PaneLayout({ panels, children }: { panels: Panels; children: ReactNode }) {
+  const layout = usePaneSizes(panels)
+  const { sidebar, inspector, blueprint } = layout.sizes
+  const style = {
+    '--sidebar-width': `${sidebar}px`, '--inspector-width': `${inspector}px`,
+    '--blueprint-share': `${blueprint}fr`, '--worklog-share': `${1 - blueprint}fr`,
+  } as CSSProperties
+  return <PaneContext.Provider value={layout}>
+    <div ref={layout.root} className="studio" style={panels.compact ? undefined : style}>{children}</div>
+  </PaneContext.Provider>
+}
+
+export function Splitter({ pane }: { pane: Pane }) {
+  const { sizes, maximum, resize, reset } = useContext(PaneContext)!
+  const row = pane === 'blueprint', sign = pane === 'inspector' ? -1 : 1
+  const value = sizes[pane]
+  const drag = useRef<{ id: number; origin: number; start: number; scale: number } | null>(null)
+  function stop() {
+    if (!drag.current) return
+    drag.current = null
+    delete document.body.dataset.resizing
+  }
+  useEffect(() => {
+    window.addEventListener('blur', stop)
+    return () => { window.removeEventListener('blur', stop); stop() }
+  }, [])
+  function end(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.id === event.pointerId) stop()
+  }
+  const displayValue = (n: number) => row ? Math.round(n * 100) : n
+  return <div className="splitter" role="separator" tabIndex={0} aria-label={labels[pane]}
+    aria-orientation={row ? 'horizontal' : 'vertical'} aria-valuemin={displayValue(minimum[pane])}
+    aria-valuemax={displayValue(maximum[pane])} aria-valuenow={displayValue(value)}
+    aria-valuetext={`${displayValue(value)}${row ? '%' : ' px'}`} onDoubleClick={() => reset(pane)}
+    onKeyDown={event => {
+      const { key } = event
+      const decrease = row ? 'ArrowUp' : 'ArrowLeft', increase = row ? 'ArrowDown' : 'ArrowRight'
+      if (key !== 'Home' && key !== decrease && key !== increase) return
+      event.preventDefault()
+      if (key === 'Home') reset(pane)
+      else resize(pane, value + (key === increase ? 1 : -1) * sign * (row ? .03 : 16))
+    }}
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary || document.body.dataset.resizing) return
+      const handle = event.currentTarget
+      // Measure just the two content tracks, excluding the workspace toolbar.
+      const span = row ? handle.parentElement!.getBoundingClientRect().bottom - handle.previousElementSibling!.getBoundingClientRect().top : 1
+      handle.setPointerCapture(event.pointerId)
+      drag.current = { id: event.pointerId, origin: row ? event.clientY : event.clientX, start: value, scale: sign / Math.max(1, span) }
+      document.body.dataset.resizing = row ? 'row' : 'col'
+    }}
+    onPointerMove={event => {
+      const active = drag.current
+      if (active?.id !== event.pointerId) return
+      const next = active.start + ((row ? event.clientY : event.clientX) - active.origin) * active.scale
+      resize(pane, row ? next : Math.round(next))
+    }}
+    onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} />
+}
 
 interface WorkspaceProps {
   id: string; list: RunList; panels: Panels; choose: (id: string) => void
@@ -124,6 +231,7 @@ export function Workspace(props: WorkspaceProps) {
         </div>
         {mode !== 'Worklog' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
           : lean.nodes.length ? <Blueprint /> : <div className="empty">No indexed declarations yet. Check Lean for available source files.</div>)}
+        {mode === 'Split' && !panels.compact && <Splitter pane="blueprint" />}
         {mode !== 'Graph' && <section className="journal">
           {mode === 'Split' && <div className="bar log-head"><ScrollText /><h2>Worklog</h2><span className="grow" />
             <small>UTC</small><Icon label="Focus worklog" onClick={() => setMode('Worklog')}><Expand /></Icon>
@@ -132,6 +240,7 @@ export function Workspace(props: WorkspaceProps) {
           {history.data ? <Worklog events={history.data} reveal={reveal} /> : <Pending {...history} />}
         </section>}
       </main>
+      {panels.right && !panels.compact && <Splitter pane="inspector" />}
       {panels.right && <Panel compact={panels.compact} close={panels.dismiss} title="Inspector">
         <Inspector close={panels.toggleRight} />
       </Panel>}

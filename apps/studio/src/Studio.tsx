@@ -1,16 +1,17 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronDown, Copy, Inbox, Minus, PanelLeft, PanelRight, Search, SettingsIcon, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
-import { isDesktop, windowCommand } from './api'
+import { isDesktop, resizeDirections, windowCommand, type ResizeDirection } from './api'
 import { useData, useLive } from './live'
 import { code, modes, stageNumber, status, two, type Mode, type Proposal, type RunList, type Summary } from './model'
 import { display } from './safety'
 import { Brand, Dialog, Icon, Panel, Pending } from './ui'
 import { Proposals, Settings, useAppearance, type ServerSettings } from './Dialogs'
-import { Workspace } from './Workspace'
+import { PaneLayout, Splitter, Workspace } from './Workspace'
 
 export type Overlay = 'Account' | 'Settings' | 'Inbox' | 'Run controls' | 'Search' | null
 export type Open = (overlay: Overlay) => void
 const narrow = window.matchMedia('(max-width: 1000px)')
+const dragRegion = isDesktop() ? 'true' : undefined
 
 function usePanels() {
   const [compact, setCompact] = useState(narrow.matches)
@@ -38,7 +39,10 @@ function Sidebar({ runs, selected, choose, panels, open }: {
   const { online } = useLive()
   const tracks = [...new Set(runs.map(r => r.track))]
   return <aside className="sidebar" aria-label="Runs">
-    <div className="bar"><Brand /><span className="grow" /><Icon label="Collapse sidebar" onClick={panels.toggleLeft}><PanelLeft /></Icon></div>
+    <div className="bar" data-tauri-drag-region={dragRegion}>
+      <Brand dragRegion={dragRegion} /><span className="grow" data-tauri-drag-region={dragRegion} />
+      <Icon label="Collapse sidebar" onClick={panels.toggleLeft}><PanelLeft /></Icon>
+    </div>
     <div className="scroll run-list">
       {tracks.map(track => <details key={track} open>
         <summary><ChevronDown />{display(track.replace(/^track(\d+)/i, 'Track $1') || 'Unassigned')}</summary>
@@ -58,6 +62,18 @@ function Sidebar({ runs, selected, choose, panels, open }: {
   </aside>
 }
 
+function WindowResizeEdges({ onError }: { onError: () => void }) {
+  function startResizeDragging(direction: ResizeDirection) {
+    void windowCommand('start_resize_dragging', { value: direction }).catch(onError)
+  }
+  return resizeDirections.map(direction => <span key={direction} className="window-edge" data-direction={direction}
+    aria-hidden="true" onMouseDown={event => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      startResizeDragging(direction)
+    }} />)
+}
+
 function WindowHeader({ children, gateway = false }: { children?: ReactNode; gateway?: boolean }) {
   const [maximized, setMaximized] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -67,7 +83,21 @@ function WindowHeader({ children, gateway = false }: { children?: ReactNode; gat
     void refresh()
     window.addEventListener('resize', refresh)
     window.addEventListener('focus', refresh)
-    return () => { window.removeEventListener('resize', refresh); window.removeEventListener('focus', refresh) }
+    // Catch both title bars before Tauri's document listener. Single clicks
+    // still use native dragging; double clicks use our public permission.
+    function doubleClick(event: MouseEvent) {
+      if (event.detail !== 2 || event.button !== 0 || !(event.target instanceof HTMLElement)) return
+      if (event.target.dataset.tauriDragRegion !== 'true') return
+      event.stopPropagation()
+      event.preventDefault()
+      void run('toggle_maximize')
+    }
+    window.addEventListener('mousedown', doubleClick, true)
+    return () => {
+      window.removeEventListener('mousedown', doubleClick, true)
+      window.removeEventListener('resize', refresh)
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
   async function run(command: 'minimize' | 'toggle_maximize' | 'close') {
     setFailed(false)
@@ -76,25 +106,19 @@ function WindowHeader({ children, gateway = false }: { children?: ReactNode; gat
       if (command === 'toggle_maximize') setMaximized(Boolean(await windowCommand('is_maximized')))
     } catch { setFailed(true) }
   }
-  // Tauri handles single-click dragging. Its built-in double click uses a
-  // separate permission; reuse the public maximize command instead.
-  function doubleClick(event: MouseEvent<HTMLElement>) {
-    if (event.detail !== 2 || event.button !== 0 || !(event.target instanceof HTMLElement)) return
-    if (!event.target.hasAttribute('data-tauri-drag-region')) return
-    event.stopPropagation()
-    event.preventDefault()
-    void run('toggle_maximize')
-  }
   if (!isDesktop()) return <header className="bar mast">{children}</header>
-  return <header className={`bar mast${gateway ? ' gateway-header' : ''}`} data-tauri-drag-region="true" onMouseDown={doubleClick}>
-    {children}
-    <div className="window-controls">
-      {failed && <small role="alert">Window command failed</small>}
-      <Icon label="Minimize" onClick={() => run('minimize')}><Minus /></Icon>
-      <Icon label={maximized ? 'Restore' : 'Maximize'} onClick={() => run('toggle_maximize')}>{maximized ? <Copy /> : <Square />}</Icon>
-      <Icon label="Close window" onClick={() => run('close')}><X /></Icon>
-    </div>
-  </header>
+  return <>
+    <header className={`bar mast${gateway ? ' gateway-header' : ''}`} data-tauri-drag-region="true">
+      {children}
+      <div className="window-controls" data-tauri-drag-region="true">
+        {failed && <small role="alert">Window command failed</small>}
+        <Icon label="Minimize" onClick={() => run('minimize')}><Minus /></Icon>
+        <Icon label={maximized ? 'Restore' : 'Maximize'} onClick={() => run('toggle_maximize')}>{maximized ? <Copy /> : <Square />}</Icon>
+        <Icon label="Close window" onClick={() => run('close')}><X /></Icon>
+      </div>
+    </header>
+    {!maximized && <WindowResizeEdges onError={() => setFailed(true)} />}
+  </>
 }
 
 export function GatewayHeader() {
@@ -109,7 +133,7 @@ function Header({ run, open, panels, count }: { run?: Summary; open: Open; panel
     <button className="run-name" onClick={() => open('Search')} title={display(run?.title || 'Choose run')}>
       <strong>{run ? display(code(run)) : 'Research Studio'}</strong><ChevronDown />
     </button>
-    <h1 data-tauri-drag-region={isDesktop() ? 'true' : undefined}>{display(run?.title ?? '')}</h1>
+    <h1 data-tauri-drag-region={dragRegion}>{display(run?.title ?? '')}</h1>
     <Icon label="Search" onClick={() => open('Search')}><Search /></Icon>
     <Icon label="Inbox" onClick={() => open('Inbox')}><Inbox />{count > 0 && <i className="dot open" />}</Icon>
     {user.role === 'owner' && run && <button className="control" aria-label="Run controls" onClick={() => open('Run controls')}><SlidersHorizontal /><span>Controls</span></button>}
@@ -154,10 +178,11 @@ export function Studio({ server }: { server: ServerSettings }) {
     window.addEventListener('keydown', action)
     return () => window.removeEventListener('keydown', action)
   })
-  return <div className="studio">
+  return <PaneLayout panels={panels}>
     {panels.left && <Panel compact={panels.compact} close={panels.dismiss} title="Runs">
       <Sidebar runs={runs} selected={selected} choose={choose} panels={panels} open={open} />
     </Panel>}
+    {panels.left && !panels.compact && <Splitter pane="sidebar" />}
     <div className="harness">
       <Header run={selected} open={open} panels={panels} count={proposals.data?.filter(p => !p.promoted).length ?? 0} />
       {!list.data ? <Pending {...list} /> : selected ? <Workspace key={selected.id} id={selected.id} list={list.data}
@@ -171,5 +196,5 @@ export function Studio({ server }: { server: ServerSettings }) {
       {proposals.data ? <Proposals items={proposals.data} /> : <Pending {...proposals} />}
     </Dialog>}
     {overlay === 'Search' && !selected && <Dialog title="Search" close={close}><button onClick={() => open('Inbox')}>Inbox</button></Dialog>}
-  </div>
+  </PaneLayout>
 }

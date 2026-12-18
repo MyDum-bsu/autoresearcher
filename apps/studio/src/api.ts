@@ -9,8 +9,13 @@ declare global {
 export function isDesktop() {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
 }
-export function windowCommand(command: 'minimize' | 'toggle_maximize' | 'close' | 'is_maximized') {
-  return window.__TAURI_INTERNALS__!.invoke<boolean | void>(`plugin:window|${command}`)
+export const resizeDirections = ['North', 'South', 'East', 'West', 'NorthEast', 'NorthWest', 'SouthEast', 'SouthWest'] as const
+export type ResizeDirection = typeof resizeDirections[number]
+export function windowCommand(...[command, payload]:
+  | ['minimize' | 'toggle_maximize' | 'close' | 'is_maximized']
+  | ['start_resize_dragging', { value: ResizeDirection }]
+) {
+  return window.__TAURI_INTERNALS__!.invoke<boolean | void>(`plugin:window|${command}`, payload)
 }
 export async function serverConfig() {
   const value = await window.__TAURI_INTERNALS__?.invoke<string | { url: string } | null>('get_server_config')
