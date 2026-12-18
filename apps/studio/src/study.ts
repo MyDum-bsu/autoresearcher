@@ -2,7 +2,8 @@ import { createContext, useContext } from 'react'
 import type { Anchor, Capabilities, Claim, Declaration, LeanIndex, Paper, Run, Tab } from './model'
 
 export type View = {
-  tab: Tab; nodeId?: string; claimId?: string; paper?: Paper; focus?: Claim; anchor?: Anchor; file?: string
+  tab: Tab; nodeId?: string; claimId?: string; paper?: Paper; focus?: Claim; anchor?: Anchor; file?: string; wrap?: boolean
+  intent?: 'Note' | 'Hint' | 'Verdict'
 }
 export interface Study {
   run: Run; lean: LeanIndex; node?: Declaration; claim?: Claim; view: View; caps: Capabilities

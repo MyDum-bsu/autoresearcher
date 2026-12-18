@@ -27,20 +27,22 @@ export function readPreferences(p: StoredPreferences): Preferences {
 
 export const planes = ['well', 'rail', 'canvas', 'panel', 'surface', 'lift', 'hover'] as const
 const fields = [...planes, 'rule', 'line', 'ink', 'muted', 'soft'] as const
-// The specified #85858A is a marker, not text (Lc 35.99 on lift). Raise all
-// channels by five for soft text. Cap the blue channel of line at red + 3.
 const palettes = {
-  dark: ['050506','070708','0A0A0B','0F0F11','141416','1A1A1C','171719','1E1E21','2C2C2F','F2F2EE','B4B4B8','8A8A8F'],
+  dark: ['09090B','0B0B0D','0E0E10','141416','18181A','1E1E20','1B1B1D','222224','303032','ECECE8','C1C1BE','A2A2A5'],
   light: ['EEECE7','F3F1EC','F6F4EF','FAF9F5','F4F2EC','EFECE5','F0EDE7','DEDAD1','C6C2B9','1E1B18','4E5053','66686B'],
 }
 const details = {
   dark: {
-    'grid-dot': 'rgba(255, 255, 255, 0.085)',
-    'syn-kw': '#DFAB9F', 'syn-tactic': '#A3C6AA', 'syn-type': '#A4C1DD', 'syn-op': '#D0BD91', 'syn-num': '#E2AD79',
+    'grid-dot': 'rgba(255, 255, 255, 0.035)', wire: '#626264', marker: '#85858A',
+    verified: '#92D2AE', running: '#E8D59F', warning: '#EFB47C', negative: '#F2B1A6', invalid: '#F0AFC0', hint: '#DCC5A7',
+    'syn-kw': '#EBB7A6', 'syn-tactic': '#9FD6BB', 'syn-type': '#C8D6B1', 'syn-op': '#E9D094', 'syn-num': '#F1C19A',
+    'syn-string': '#D8C8AF', 'syn-comment': '#BDBDBA', 'syn-ref': '#E3DED0', 'syn-hole': '#FFB2A8',
   },
   light: {
-    'grid-dot': 'rgba(30, 27, 24, 0.11)',
-    'syn-kw': '#8A3E3E', 'syn-tactic': '#376347', 'syn-type': '#405C7C', 'syn-op': '#75551B', 'syn-num': '#8D490F',
+    'grid-dot': 'rgba(30, 27, 24, 0.045)', wire: '#928E86', marker: '#85817C',
+    verified: '#236048', running: '#64501D', warning: '#774607', negative: '#8B3D30', invalid: '#892C46', hint: '#634538',
+    'syn-kw': '#873D35', 'syn-tactic': '#285C43', 'syn-type': '#485B29', 'syn-op': '#705218', 'syn-num': '#814316',
+    'syn-string': '#694C35', 'syn-comment': '#626461', 'syn-ref': '#38352D', 'syn-hole': '#8B302A',
   },
 } as const
 const swatches = {
@@ -62,9 +64,16 @@ function accentColor(accent: Appearance['accent'], light: boolean) {
     const color = shift(raw, light ? -delta : delta)
     const [r,g,b] = color.slice(1).match(/../g)!.map(pair => (parseInt(pair, 16) / 255) ** 2.4)
     const y = .2126729 * r + .7151522 * g + .072175 * b
-    if (light ? y <= .14 : y >= .44) return color
+    if (light ? y <= .135 : y >= .455) return color
   }
   return '#' + swatches.neutral[light ? 1 : 0]
+}
+
+// Materialize the sRGB blends so the exact painted backdrops are contrast-testable.
+function mix(base: string, tint: string, amount: number) {
+  const channel = (s: string, i: number) => parseInt(s.slice(i, i + 2), 16)
+  return '#' + [1, 3, 5].map(i => Math.round(channel(base, i) * (1 - amount) + channel(tint, i) * amount)
+    .toString(16).padStart(2, '0')).join('').toUpperCase()
 }
 
 export function tokens(p: Appearance) {
@@ -78,7 +87,13 @@ export function tokens(p: Appearance) {
     const amount = i < planes.length ? surface : i < 9 ? surface + contrast * 12 : ink
     result[key] = shift(palettes[p.preset][i], amount)
   })
-  return { ...result, accent: accentColor(p.accent, light), ...details[p.preset] }
+  const accent = accentColor(p.accent, light)
+  const palette = details[p.preset]
+  return {
+    ...result, accent, ...palette,
+    'code-selected': light ? mix(result.panel, accent, .03) : mix(result.well, accent, .06),
+    'hole-bg': mix(result.well, palette.negative, .12),
+  }
 }
 
 export function applyTheme(p: Appearance) {

@@ -1,16 +1,17 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { ChevronDown, Expand, PanelRight, ScrollText, Workflow } from 'lucide-react'
+import { ChevronDown, Expand, PanelRight } from 'lucide-react'
 import { useData, useLive } from './live'
-import { code, modes, progress, related, runPath, stages, status, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
+import { code, completed, gaps, modes, outcome, outcomeLabel, progress, related, runPath, stages, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
 import { StudyContext, useStudy, type Study, type View } from './study'
 import type { Open, Overlay, Panels } from './Studio'
 import { Blueprint } from './Blueprint'
 import { Worklog } from './Worklog'
-import { Lean, Verify } from './Inspector'
+import { Lean } from './Inspector'
+import { Verify } from './Verify'
 import { Reader } from './Reader'
 import { Notes } from './Notes'
 import { Controls } from './Owner'
-import { Dialog, Icon, Panel, Pending } from './ui'
+import { Dialog, Icon, Panel, Pending, StatusMark } from './ui'
 import { display } from './safety'
 
 const initial = { sidebar: 240, inspector: 380, blueprint: .55 }
@@ -125,23 +126,35 @@ interface WorkspaceProps {
   mode: Mode; setMode: (mode: Mode) => void; overlay: Overlay; open: Open
 }
 
-const meaning = { complete: 'Completed', barrier: 'Blocked · Barrier', partial: 'In progress · Partial', invalid: 'Invalid', missing: 'Not started' }
-function StageRail({ reveal }: { reveal: (index: number) => void }) {
+function Metrics() {
+  const { run, read } = useStudy()
+  const label = progress(run)
+  const barrier = run.stages[3] === 'barrier' && run.files['04_proof/BARRIER_REPORT.md']
+  const proofGaps = run.stages[4] !== 'invalid' && gaps(run.audit?.sorry_count)
+  const limit = run.effective_budget.max_wall_minutes
+  const summary = `${label} · ${completed(run)}/${stages.length} stages with complete evidence`
+  return <div className="metrics" title={summary}>
+    <span className="run-status" aria-label={summary}>
+      {run.running === true && <StatusMark state="running" />}{label}
+      {barrier && <>· <button className="link" onClick={() => read('BARRIER_REPORT.md')}>View barrier</button></>}
+    </span>
+    {proofGaps && <span className="gaps">{proofGaps}</span>}
+    {run.waves_display > 0 && <span>Wave {run.waves_display}</span>}
+    {run.meta?.wall_minutes != null && <span>{run.wall_minutes} min used</span>}
+    {limit > 0 && <span className="next-limit">Next limit: {limit} min</span>}
+  </div>
+}
+function StageRail({ selected, reveal }: { selected?: number; reveal: (index: number) => void }) {
   const { run } = useStudy()
-  const label = status(run)
   return <section className="stage-rail">
-    <nav aria-label="Research stages">{run.stages.map((state, i) => {
-      const caption = `${two(i + 1)} ${stages[i]} · ${meaning[state]}`
-      return <button key={stages[i]} className={state} aria-label={caption} title={caption} onClick={() => reveal(i)}>
-        <i className={`dot ${state}`} /><span>{two(i + 1)}</span><span>{stages[i]}</span>
+    <nav aria-label="Research stages">{stages.map((name, i) => {
+      const state = outcome(run, i)
+      const caption = `${two(i + 1)} ${name} · ${outcomeLabel(run, i)}`
+      return <button key={name} className={state} aria-label={caption} title={caption} aria-pressed={i === selected} onClick={() => reveal(i)}>
+        <StatusMark state={state} /><span>{two(i + 1)}</span><span>{name}</span>
       </button>
     })}</nav>
-    <div className="metrics">
-      <span className="run-status"><i className={`dot ${label.toLowerCase()}`} />{progress(run)}</span>
-      <span>{run.audit?.sorry_count ?? '—'} sorry</span>
-      <span>{run.waves_display > 0 ? `Wave ${run.waves_display}` : 'Wave —'}</span>
-      <span>{run.meta ? run.wall_minutes : '—'} / {run.effective_budget.max_wall_minutes || '—'} min</span>
-    </div>
+    <Metrics />
   </section>
 }
 function Search({ list, open, choose, setMode }: WorkspaceProps) {
@@ -159,6 +172,7 @@ function Search({ list, open, choose, setMode }: WorkspaceProps) {
   ].filter(a => `${a.kind} ${a.name}`.toLowerCase().includes(query.toLowerCase()))
   function pick(i: number) { if (actions[i]) { open(null); actions[i].go() } }
   return <div className="commands">
+    <small>{list.runs.length} runs</small>
     <input type="search" data-focus value={query} aria-label="Search commands" placeholder="Find a run, declaration or command…"
       onChange={e => { setQuery(e.target.value); move(0) }} onKeyDown={e => {
         if (e.key === 'Enter') pick(cursor)
@@ -175,14 +189,26 @@ function Search({ list, open, choose, setMode }: WorkspaceProps) {
 }
 function Inspector({ close }: { close: () => void }) {
   const { view, inspect } = useStudy()
-  return <aside className="inspector" aria-label="Inspector">
+  const [focus, setFocus] = useState(false)
+  useEffect(() => {
+    if (view.tab !== 'Lean') setFocus(false)
+    if (!focus) return
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]:not(.drawer), :popover-open')) return
+      e.preventDefault()
+      setFocus(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [focus, view.tab])
+  return <aside className={`inspector${focus ? ' focused' : ''}`} aria-label="Inspector">
     <div className="bar">
       <nav className="inspector-tabs" aria-label="Inspector tabs">
         {tabs.map(tab => <button key={tab} aria-pressed={tab === view.tab} onClick={() => inspect({ tab })}>{tab}</button>)}
       </nav>
       <Icon label="Collapse inspector" onClick={close}><PanelRight /></Icon>
     </div>
-    {view.tab === 'Lean' && <Lean />}
+    {view.tab === 'Lean' && <Lean focus={focus} toggleFocus={() => setFocus(!focus)} />}
     {view.tab === 'Verify' && <Verify />}
     {view.tab === 'Paper' && <Reader />}
     {view.tab === 'Notes' && <Notes />}
@@ -204,8 +230,7 @@ export function Workspace(props: WorkspaceProps) {
   if (!run) return <Pending {...snapshot} />
   const lean = index.data ?? blank
   const find = (id?: string) => lean.nodes.find(n => n.id === id)
-  const node = find(view.nodeId) ?? lean.nodes.find(n => n.name.endsWith('Iff') && n.file !== 'Challenge.lean')
-    ?? find(run.problem?.target_decl) ?? find(run.problem?.challenge_decl) ?? lean.nodes[0]
+  const node = find(view.nodeId) ?? find(run.problem?.target_decl) ?? find(run.problem?.challenge_decl) ?? lean.nodes[0]
   const links = node ? related(lean.nodes, run.claims, node.id) : []
   const claim = run.claims.find(c => c.tex_label === view.claimId) ?? links[0] ?? run.claims[0]
   function inspect(patch: Partial<View>) {
@@ -217,24 +242,24 @@ export function Workspace(props: WorkspaceProps) {
     leanError: unsafe ? 'Source unavailable: check artifact integrity in Verify.' : index.error,
     jump: nodeId => inspect({ tab: 'Lean', nodeId, claimId: undefined, file: undefined, anchor: undefined }),
     read: (paper, focus) => inspect({ tab: 'Paper', paper, focus }),
-    annotate: (anchor, revision_sha256) => inspect({ tab: 'Notes', anchor: { anchor, revision_sha256 } }),
+    annotate: (anchor, revision_sha256) => inspect({ tab: 'Notes', intent: 'Note', anchor: { anchor, revision_sha256 } }),
   }
+  const switcher = <><span className="grow" />
+    <nav className="modes" aria-label="Workspace view">{modes.map((item, i) => <button key={item} title={`${item} · ${i + 1}`}
+      aria-pressed={item === mode} onClick={() => setMode(item)}>{item}</button>)}</nav></>
   return <StudyContext.Provider value={study}>
-    <StageRail reveal={stage => { if (mode === 'Graph') setMode('Split'); setReveal({ stage }) }} />
+    <StageRail selected={reveal?.stage} reveal={stage => { if (mode === 'Graph') setMode('Split'); setReveal({ stage }) }} />
     <div className="desk">
       <main className={`workspace ${mode.toLowerCase()}`}>
-        <div className="bar tools">
-          {mode === 'Worklog' ? <ScrollText /> : <Workflow />}<h2>{mode === 'Worklog' ? 'Worklog' : 'Blueprint'}</h2>
-          <span className="grow" />
-          <nav className="modes" aria-label="Workspace view">{modes.map((item, i) => <button key={item} title={`${item} · ${i + 1}`}
-            aria-pressed={item === mode} onClick={() => setMode(item)}>{item}</button>)}</nav>
-        </div>
-        {mode !== 'Worklog' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
-          : lean.nodes.length ? <Blueprint /> : <div className="empty">No indexed declarations yet. Check Lean for available source files.</div>)}
+        {mode !== 'Worklog' && lean.nodes.length > 0 ? <Blueprint>{switcher}</Blueprint> : <>
+          <div className="bar tools">{mode === 'Worklog' && <h2>Activity</h2>}{switcher}</div>
+          {mode !== 'Worklog' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
+            : <div className="empty">No indexed declarations yet. Check Lean for available source files.</div>)}
+        </>}
         {mode === 'Split' && !panels.compact && <Splitter pane="blueprint" />}
         {mode !== 'Graph' && <section className="journal">
-          {mode === 'Split' && <div className="bar log-head"><ScrollText /><h2>Worklog</h2><span className="grow" />
-            <small>UTC</small><Icon label="Focus worklog" onClick={() => setMode('Worklog')}><Expand /></Icon>
+          {mode === 'Split' && <div className="bar log-head"><h2>Activity</h2><span className="grow" />
+            <Icon label="Focus worklog" onClick={() => setMode('Worklog')}><Expand /></Icon>
             <Icon label="Collapse worklog" onClick={() => setMode('Graph')}><ChevronDown /></Icon>
           </div>}
           {history.data ? <Worklog events={history.data} reveal={reveal} /> : <Pending {...history} />}

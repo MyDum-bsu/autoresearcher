@@ -1,7 +1,7 @@
 import { theorem, type Declaration } from './model.ts'
 
 export type Scope = 'Overview' | 'Neighbors' | 'All'
-type Vertex = { node: Declaration; label: string; x: number; y: number; width: number; height: number }
+type Vertex = { node: Declaration; label: string; x: number; y: number; width: number; height: number; main: boolean }
 type Edge = { from: Vertex; to: Vertex; path: string }
 
 // The index is in declaration order. Summarize the closing argument and its
@@ -62,20 +62,22 @@ function links(vertices: Vertex[], reduce: boolean) {
   }
   return edges
 }
-export function layout(nodes: Declaration[], goal: Declaration, selected: Declaration, scope: Scope, narrow: boolean) {
-  const visible = scope === 'Overview' ? overview(nodes, goal) : scope === 'All' ? nodes
+export function layout(nodes: Declaration[], goal: Declaration | undefined, selected: Declaration, scope: Scope, narrow: boolean) {
+  const visible = scope === 'Overview' ? overview(nodes, goal ?? selected) : scope === 'All' ? nodes
     : nodes.filter(n => n === selected || selected.deps.includes(n.id) || n.deps.includes(selected.id))
   const rows = rowsFor(visible, scope === 'Overview')
-  const height = narrow ? 48 : 37
-  const step = narrow ? 79 : 81
+  const step = narrow ? 70 : scope === 'Overview' ? 94 : 78
   let width = 0
   const vertices: Vertex[] = []
   rows.forEach((row, i) => {
-    const gap = narrow ? 16 : scope === 'Overview' ? (row.length === 2 ? 92 : 76) : 46
+    const gap = narrow ? 16 : scope === 'Overview' ? (row.length === 2 ? 128 : 100) : 46
     const items: Vertex[] = row.map(node => {
-      const limit = row.length === 1 ? (narrow ? 39 : 48) : (narrow ? (row.length > 2 ? 10 : 16) : 25)
-      const label = node.name.length <= limit ? node.name : `${node.name.slice(0, limit - 4)}…${node.name.slice(-3)}`
-      return { node, label, x: 0, y: i * step + height / 2 + 10, width: Math.max(narrow ? 76 : 108, label.length * 8.1 + (narrow ? 30 : 42)), height }
+      const main = node === goal
+      const limit = main ? (narrow ? 18 : 24) : narrow ? (row.length > 2 ? 10 : 16) : 25
+      const label = node.name.length <= limit ? node.name : `${node.name.slice(0, limit - 5)}…${node.name.slice(-4)}`
+      const height = main ? 42 : theorem(node) ? 32 : 30
+      const width = Math.max(main ? 134 : 88, label.length * 8 + 38)
+      return { node, label, main, x: 0, y: i * step + 33, width, height }
     })
     const span = items.reduce((sum, v) => sum + v.width + gap, -gap)
     width = Math.max(width, span + 22)
@@ -83,5 +85,5 @@ export function layout(nodes: Declaration[], goal: Declaration, selected: Declar
     for (const v of items) { v.x = left + v.width / 2; left += v.width + gap; vertices.push(v) }
   })
   for (const v of vertices) v.x += width / 2
-  return { vertices, edges: links(vertices, scope === 'Overview'), width, height: (rows.length - 1) * step + height + 20 }
+  return { vertices, edges: links(vertices, scope === 'Overview'), width, height: (rows.length - 1) * step + 66 }
 }

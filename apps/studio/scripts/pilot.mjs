@@ -13,7 +13,7 @@ import { request } from 'playwright-core'
 export const pilotID = '2026-12-bsu-t1-noisy-adr'
 export const target = 'Solution.noisy_adr_obstruction_and_chamber_lp'
 export const pdfHash = '417283ad9f8bc0214f1f27cae0bd7b8ab63a86750787df45e48421cf15b668cb'
-export const leak = /\b(?:herdr|bb|ssh|cloud-worker|cloud-hub|hc-space|session_id|worker_template|sandbox_backend)\b|\/home\//i
+export const leak = /\b(?:herdr|bb|ssh|cloud-worker|cloud-hub|hc-space|session_id|worker_template|sandbox_backend|vm_(?:id|name|host|ip|address))\b|\/home\//i
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const repo = fileURLToPath(new URL('../../../', import.meta.url))
 

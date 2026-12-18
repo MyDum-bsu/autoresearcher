@@ -1,3 +1,5 @@
+import type { HintContext, LeanNode, LeanSnapshot, RefereeStatus } from './api.ts'
+
 export type Role = 'owner' | 'advisor'
 export type User = { id: number; login: string; role: Role; disabled: boolean }
 export type Session = { user: User; csrf_token: string }
@@ -7,23 +9,24 @@ export type Stage = 'missing' | 'partial' | 'complete' | 'invalid' | 'barrier'
 export type RunList = { runs: Summary[]; capabilities: Capabilities }
 export interface Summary {
   id: string; title: string; track: string; stages: Stage[]; running: boolean; parent_run_id?: string
+  referee_status?: RefereeStatus
   waves_display: number; wall_minutes: number; sorry_count: number; budget_cap: Budget; effective_budget: Budget
   historical_complete: boolean; integrity_ok: boolean; integrity_issues: string[]; eligible_for_new_compute: boolean
 }
 export type Span = { start: number; end: number }
-export type Declaration = Span & { id: string; name: string; kind: string; file: string; deps: string[] }
+export type Declaration = LeanNode
 export type Claim = Span & { paper_claim_id: string; title: string; tex_label: string; lean_decl: string; audit_receipt_sha256: string }
-export type LeanIndex = { sources: Record<string, string>; nodes: Declaration[]; claims: Claim[] }
+export type LeanIndex = LeanSnapshot & { claims: Claim[] }
 export interface Run extends Summary {
   files: Record<string, string>; fingerprints: Record<number, string>; claims: Claim[]
   problem: { challenge_decl: string; target_decl: string; statement: string } | null
   novelty: { verdict: string; checked_at: string; search: string; comparison: string } | null
   score: { verdict: string; sum: number } | null
   falsify: { checked_points: number; counterexamples_found: number; self_test_refuted: boolean; executed_at: string } | null
-  meta: { status: string } | null
+  meta: { status: string; wall_minutes?: number } | null
   audit: {
     status: string; comparator_pass: boolean; leanchecker_pass: boolean; axioms: string[]; elapsed_ms: number
-    sorry_count: number; lean_version: string; timestamp_utc: string
+    sorry_count?: number; lean_version: string; timestamp_utc: string; solution_files?: { path: string; sha256: string }[]
   } | null
   tables: {
     tables: { label: string; cells: { row_key: string; col: number; expected: string }[] }[]
@@ -37,6 +40,7 @@ export type WorkEvent = {
 }
 export type Hint = {
   hint_id: string; actor_login?: string; body?: string; status: 'queued' | 'delivered' | 'acknowledged'; wave: number; ts_utc: string
+  context?: HintContext
 }
 type Entry = { id: number; actor_id: number; created_at: number; body: string }
 export type Anchor = { anchor: string; revision_sha256: string }
@@ -64,6 +68,10 @@ export const papers = {
   'FORMALIST_AUDIT.md': '07_referee', 'REFEREE_AUDIT.md': '07_referee', 'BARRIER_REPORT.md': '04_proof',
 }
 export type Paper = keyof typeof papers
+export const paperNames: Record<Paper, string> = {
+  'DEFENSE_RU.md': 'Defense brief · RU', 'paper.pdf': 'Manuscript', 'paper.tex': 'Paper source',
+  'FORMALIST_AUDIT.md': 'Formal review', 'REFEREE_AUDIT.md': 'Referee report', 'BARRIER_REPORT.md': 'Proof barrier',
+}
 export const paperPath = (name: Paper) => `${papers[name]}/${name}`
 export const documents = (run: Run) => (Object.keys(papers) as Paper[]).filter(name => run.files[paperPath(name)])
 
@@ -75,34 +83,103 @@ export function code(run: Pick<Summary, 'id'>) {
   return slug.replace(/^(moonshot|wave\w+)-/, '').split('-').map(s => s.length === 2 ? s.toUpperCase() : pretty(s)).join(' ')
 }
 
+export const completed = (run: Summary) => run.stages.filter(s => s === 'complete').length
+const stageLabel = {
+  complete: 'Complete', partial: 'Incomplete', missing: 'No evidence', invalid: 'Integrity conflict', barrier: 'Barrier',
+  review: 'Review recorded', running: 'Computation active', approved: 'Approved', exhausted: 'Budget exhausted',
+}
+export type Outcome = keyof typeof stageLabel
+
+// Review artifacts can be complete without either reviewer endorsing the result.
+export function reviewLabel(review?: RefereeStatus) {
+  if (review?.approved === true) return 'Approved'
+  const verdicts = [review?.formalist_verdict, review?.referee_verdict]
+  if (verdicts.some(v => v === 'REJECT' || v === 'REJECTED')) return 'Rejected'
+  if (verdicts.some(v => v === 'REQUEST_CHANGES' || v === 'NEEDS_REVISION' || v === 'CHANGES_REQUESTED')) return 'Changes requested'
+  if (review?.referee_verdict === 'READY_FOR_ARXIV') return 'Referee recommends submission'
+  return 'Review recorded'
+}
+// The scanner groups a documented obstruction and an exhausted budget under
+// one artifact state. Only the detail payload can distinguish them.
+type StageSnapshot = Summary & Partial<Pick<Run, 'meta' | 'files' | 'falsify'>>
+export function outcome(run: StageSnapshot, index: number): Outcome {
+  const stage = run.stages[index]
+  if (index === 3 && stage === 'barrier' && !run.files?.['04_proof/BARRIER_REPORT.md'] &&
+    (run.meta?.status === 'budget_exhausted' || run.meta?.status === 'exhausted')) return 'exhausted'
+  if (index !== 6 || stage !== 'complete') return stage
+  return run.referee_status?.approved === true ? 'approved' : 'review'
+}
+export function outcomeLabel(run: StageSnapshot, index: number) {
+  const state = outcome(run, index)
+  return state === 'review' ? reviewLabel(run.referee_status) : stageLabel[state]
+}
 export function status(run: Summary) {
   if (!run.integrity_ok) return 'Conflict'
-  if (run.stages.includes('barrier')) return 'Barrier'
-  if (run.running) return 'Running'
-  if (run.stages.includes('partial')) return 'Partial'
+  if (run.stages.includes('barrier')) return 'Blocked'
+  if (run.running === true) return 'Running'
+  if (run.stages.includes('partial')) return 'Incomplete'
+  if (outcome(run, 6) === 'review') return 'Review'
   if (run.historical_complete) return 'Verified'
   return run.stages[2] === 'complete' ? 'Admitted' : 'Pending'
 }
-
-export const stageLabel: Record<Stage, string> = {
-  complete: 'Passed', partial: 'In progress', missing: 'Pending', invalid: 'Invalid', barrier: 'Barrier',
-}
-export function progress(run: Summary) {
+export function progress(run: StageSnapshot) {
   const at = (state: Stage) => stages[run.stages.indexOf(state)]
-  const count = `${run.stages.filter(s => s === 'complete').length}/${stages.length}`
   if (!run.integrity_ok) return at('invalid') ? `Invalid at ${at('invalid')} · Check evidence` : 'Integrity conflict'
-  if (at('barrier')) return `Blocked at ${at('barrier')} · Barrier`
-  if (run.running) return `Running · ${count} passed`
-  if (at('partial')) return `${at('partial')} partial · ${count} passed`
-  if (run.historical_complete) return `Verified · ${count}`
-  if (run.stages[2] === 'complete' && run.stages[3] === 'missing') return 'Awaiting Proof · Admitted'
-  return at('missing') ? `Awaiting ${at('missing')} · ${count} passed` : `${count} passed`
+  if (outcome(run, 3) === 'exhausted') return stageLabel.exhausted
+  if (at('barrier')) return `${at('barrier')} blocked`
+  if (run.running === true) return 'Computation active'
+  if (run.stages[2] === 'partial' && run.falsify === null) return 'Falsification receipt missing'
+  if (at('partial')) return `${at('partial')} incomplete`
+  const review = reviewLabel(run.referee_status)
+  if (outcome(run, 6) === 'review' && review !== 'Referee recommends submission') return review
+  if (run.historical_complete) return 'Kernel verified'
+  if (run.stages[2] === 'complete' && run.stages[3] === 'missing') return 'Awaiting proof · Admitted'
+  return at('missing') ? `Awaiting ${at('missing')}` : `${completed(run)}/${stages.length} stages complete`
+}
+
+export function gaps(count?: number) {
+  if (count == null || !Number.isInteger(count) || count < 0) return ''
+  return count === 0 ? 'No proof gaps' : `${count} proof gap${count === 1 ? '' : 's'}`
+}
+export function receiptPassed(run: Run) {
+  const a = run.audit
+  return run.stages[4] === 'complete' && a?.status === 'verified'
+    && a.comparator_pass === true && a.leanchecker_pass === true && a.sorry_count === 0
+}
+export function verified(run: Run) {
+  return run.integrity_ok && run.historical_complete && receiptPassed(run)
+}
+export function currentSource(run: Run, lean: LeanIndex, file: string) {
+  const digest = lean.file_digests?.[file]
+  const path = sourcePath(file)
+  return digest && digest === run.files[path] && !run.integrity_issues.includes(path) ? digest : undefined
+}
+export function nodeEvidence(run: Run, lean: LeanIndex, node: Declaration) {
+  const digest = currentSource(run, lean, node.file)
+  if (node.has_sorry) return 'Contains sorry'
+  if (!digest) return 'Unverified source'
+  if (outcome(run, 3) === 'barrier') {
+    const target = run.problem?.target_decl
+    if (node.id === target || (node.id === run.problem?.challenge_decl && !lean.nodes.some(n => n.id === target))) return 'Barrier'
+  }
+  if (node.file === 'Challenge.lean' && run.stages[0] === 'complete') return 'Frozen definition'
+  if (verified(run) && run.audit?.solution_files?.some(f => f.path === node.file && f.sha256 === digest)) return 'Included in verified solution'
+  return 'Unverified source'
+}
+export function restartMessage(running: boolean, existing: boolean) {
+  const stop = running === true ? 'Restart will interrupt the active computation. ' : ''
+  return stop + (existing ? 'The current evidence will be preserved. Restart creates a child run requiring a new admission.'
+    : 'The selected stage will start if the intake is still fresh. Otherwise a child run will be created requiring admission.')
 }
 
 // An upstream lemma supports a mapped declaration; it isn't itself a paper claim.
-export function related(nodes: Declaration[], claims: Claim[], id: string) {
+export function consumers(nodes: Declaration[], id: string) {
   const reached = new Set([id])
   for (const node of nodes) if (node.deps.some(dep => reached.has(dep))) reached.add(node.id)
+  return reached
+}
+export function related(nodes: Declaration[], claims: Claim[], id: string) {
+  const reached = consumers(nodes, id)
   // Prefer a topical title only among actual mapped proofs. This affects
   // reading order, never the binding or reachability of a paper claim.
   const terms = id.split('.').at(-1)!.split(/_|(?=[A-Z])/).filter(w => w.length > 3)

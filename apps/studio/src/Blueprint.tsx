@@ -1,17 +1,37 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { Minus, Plus, Scan } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { CircleHelp, Minus, Plus } from 'lucide-react'
 import { layout, type Scope } from './graph'
-import { range, theorem } from './model'
+import { nodeEvidence, range, theorem } from './model'
 import { display } from './safety'
 import { useStudy } from './study'
-import { Icon, Select } from './ui'
+import { Icon, Select, StatusMark } from './ui'
 
 type Point = { x: number; y: number }
 const initial = { x: 0, y: 0, scale: 1 }
-const legend = { complete: 'Verified', partial: 'Open', barrier: 'Barrier' } as const
+const evidence = {
+  'Included in verified solution': 'complete', 'Frozen definition': 'missing',
+  'Unverified source': 'unverified', 'Contains sorry': 'partial', Barrier: 'barrier',
+} as const
 const scopes = [
-  { value: 'Overview', label: 'Overview' }, { value: 'Neighbors', label: 'Selected and neighbors' }, { value: 'All', label: 'All declarations' },
+  { value: 'Overview', label: 'Key steps' }, { value: 'Neighbors', label: 'Neighborhood' }, { value: 'All', label: 'All declarations' },
 ] as const
+function GraphKey({ count }: { count: string }) {
+  const id = useId()
+  return <>
+    <Icon label="Graph key" popoverTarget={id} onClick={e => {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const key = document.getElementById(id)!
+      key.style.top = `${rect.bottom + 4}px`
+      key.style.left = `${Math.max(8, Math.min(innerWidth - 276, rect.left))}px`
+    }}><CircleHelp /></Icon>
+    <div className="graph-key" popover="auto" id={id}>
+      <strong>{count}</strong>
+      <p>Arrows show explicit source references. The Key steps view omits some declarations and edges.</p>
+      <div className="row"><span className="legend definition">Definition</span><span className="legend theorem">Theorem</span></div>
+      {Object.entries(evidence).map(([label, state]) => <span className="legend" key={label}><StatusMark state={state} />{label}</span>)}
+    </div>
+  </>
+}
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 function useCamera() {
   const ref = useRef<SVGSVGElement>(null)
@@ -62,16 +82,16 @@ function useCamera() {
   return { ref, size, view, zoom, dragged, reset, start, move, end }
 }
 
-export function Blueprint() {
+export function Blueprint({ children }: { children: ReactNode }) {
   const { node, lean, run, jump } = useStudy()
   const [scope, setScope] = useState<Scope>('Overview')
   const [hover, setHover] = useState('')
   const camera = useCamera()
   const { view, size, reset } = camera
   const focused = useRef(node?.id)
-  const goal = lean.nodes.find(n => n.id === run.problem?.target_decl) ?? lean.nodes.find(n => n.id === run.problem?.challenge_decl) ?? lean.nodes.at(-1)
+  const goal = lean.nodes.find(n => n.id === run.problem?.target_decl) ?? lean.nodes.find(n => n.id === run.problem?.challenge_decl)
   const narrow = size.width < 500
-  const graph = useMemo(() => node && goal && layout(lean.nodes, goal, node, scope, narrow), [lean, goal, node, scope, narrow])
+  const graph = useMemo(() => node && layout(lean.nodes, goal, node, scope, narrow), [lean, goal, node, scope, narrow])
   useLayoutEffect(() => {
     // Inspector jumps can target declarations omitted from the overview.
     if (!graph || !node || focused.current === node.id) return
@@ -80,19 +100,21 @@ export function Blueprint() {
     reset()
   }, [graph, node, reset])
   if (!graph) return null
-  const fit = Math.min(size.width / graph.width, size.height / graph.height, 1.4)
+  const height = narrow && size.height > 170 ? size.height - 48 : size.height
+  const fit = Math.min(size.width / graph.width, height / graph.height, 1)
   const scale = fit * view.scale
   const x = (size.width - graph.width * scale) / 2 + view.x
-  const y = (size.height - graph.height * scale) / 2 + view.y
+  const y = (height - graph.height * scale) / 2 + view.y
   const transform = `translate(${x} ${y}) scale(${scale})`
   const active = hover || node?.id
-  const stateOf = (id?: string) => id === goal?.id && run.stages[3] === 'barrier' ? 'barrier' : run.historical_complete ? 'complete' : 'partial'
-  const selected = stateOf(node?.id)
-  return <section className="blueprint">
-    <div className="row map-options">
-      <Select<Scope> label="Graph scope" value={scope} options={scopes} onChange={next => { setScope(next); camera.reset() }} />
-      <small>{graph.vertices.length} of {lean.nodes.length}</small>
+  const count = `${graph.vertices.length} shown · ${lean.nodes.length} total`
+  const percent = Math.round(view.scale * 100)
+  return <>
+    <div className="bar tools">
+      <Select<Scope> label="Graph scope" title={count} value={scope} options={scopes} onChange={next => { setScope(next); camera.reset() }} />
+      <GraphKey count={count} />{children}
     </div>
+    <section className="blueprint" aria-label="Blueprint">
     <svg className="map" ref={camera.ref} aria-label="Theorem dependency graph" onPointerDown={camera.start} onPointerMove={camera.move}
       onPointerUp={camera.end} onPointerCancel={camera.end} onPointerLeave={camera.end}>
       <defs>
@@ -111,37 +133,32 @@ export function Blueprint() {
         })}
         {graph.vertices.map(v => {
           const n = v.node
-          const label = display(`${n.id} · ${n.file} ${range(n)}`)
+          const description = nodeEvidence(run, lean, n)
+          const label = display(`${n.id} · ${n.file} ${range(n)} · ${description}`)
           const pick = () => { focused.current = n.id; jump(n.id); if (scope === 'Neighbors') reset() }
-          const state = stateOf(n.id)
-          const isTheorem = theorem(n)
-          return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state}${isTheorem ? '' : ' definition'}`} aria-label={label} aria-pressed={node?.id === n.id}
+          const state = evidence[description]
+          const kind = v.main ? 'target' : theorem(n) ? 'theorem' : 'definition'
+          return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state} ${kind}`} aria-label={label} aria-pressed={node?.id === n.id}
             transform={`translate(${v.x} ${v.y})`} onPointerEnter={() => setHover(n.id)} onPointerLeave={() => setHover('')}
+            onFocus={() => setHover(n.id)} onBlur={() => setHover('')}
             onClick={() => { if (!camera.dragged.current) pick() }} onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() }
             }}>
-            <title>{label} · {legend[state]}</title>
-            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={8} />
-            <circle cx={-v.width / 2 + (narrow ? 12 : 17)} cy="0" r="3.2" />
-            <text textAnchor="middle" x="6" y="4.6">{display(v.label)}</text>
+            <title>{label}</title>
+            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={kind === 'definition' ? 3 : 8} />
+            <g transform={`translate(${-v.width / 2 + 8} -7)`}><StatusMark state={state} /></g>
+            {v.main && <text className="target-caption" textAnchor="middle" x="6" y="-3">{theorem(n) ? 'Main theorem' : 'Main target'}</text>}
+            <text textAnchor="middle" x="6" y={v.main ? 13 : 4.6}>{display(v.label)}</text>
           </g>
         })}
       </g>
     </svg>
-    <div className={`row map-foot${size.width < 635 ? ' compact' : ''}`}>
-      <div className="legends row">
-        <span className="legend definition">Definition</span><span className="legend theorem">Theorem</span>
-        {Object.entries(legend).map(([state, label]) => <span className="legend" key={state}><i className={`dot ${state}`} />{label}</span>)}
-      </div>
-      <span className="node-status" title={`Selected: ${display(node?.id ?? '')} · ${legend[selected]}`}>
-        <i className={`dot ${selected}`} /><strong>{display(node?.name ?? '')}</strong>{legend[selected]}
-      </span>
-      <div className="zoom">
-        <Icon label="Zoom out" onClick={() => camera.zoom(.8)}><Minus /></Icon>
-        <button onClick={camera.reset} title="Reset zoom">{Math.round(view.scale * 100)}%</button>
-        <Icon label="Zoom in" onClick={() => camera.zoom(1.25)}><Plus /></Icon>
-        <Icon label="Fit canvas" onClick={camera.reset}><Scan /></Icon>
-      </div>
+    <div className="zoom">
+      {percent !== 100 && <output>{percent}% of fit</output>}
+      <Icon label="Zoom out" onClick={() => camera.zoom(.8)}><Minus /></Icon>
+      <button onClick={camera.reset} aria-label="Fit canvas">Fit</button>
+      <Icon label="Zoom in" onClick={() => camera.zoom(1.25)}><Plus /></Icon>
     </div>
-  </section>
+    </section>
+  </>
 }

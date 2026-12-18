@@ -2,30 +2,35 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { APCAcontrast, sRGBtoY } from 'apca-w3'
+import { contrast as checkContrast } from './visual.mjs'
 import katex from 'katex'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { isDesktop, RequestError, resizeDirections, windowCommand } from '../src/api.ts'
 import { paperMacros, renderMath, statementBody } from '../src/math.ts'
 import { layout } from '../src/graph.ts'
-import { code, excerpt, isStale, progress, related, sourcePath, stageNumber } from '../src/model.ts'
+import { code, currentSource, excerpt, gaps, isStale, nodeEvidence, outcome, outcomeLabel, progress, related, restartMessage, sourcePath, stageNumber, status, verified } from '../src/model.ts'
 import { display, inlineParts, mathOptions, proxyBase, serverOrigin } from '../src/safety.ts'
 import { accents, contrasts, defaults, planes, presets, readPreferences, tokens } from '../src/theme.ts'
 import { hash, leak, pdfHash, pilotID, target, withPilot } from './pilot.mjs'
 
-const rgb = hex => hex.slice(1).match(/../g).map(s => parseInt(s, 16))
-const limits = { ink: 90, muted: 60, soft: 38, accent: 60 }
+const limits = { ink: 90, muted: 60, soft: 45, accent: 60, semantic: 60, syntax: 60, gutter: 45, plain: 90, filled: 60 }
 
 test('Dark and Light: UI and Lean syntax pass APCA for 180 curated combinations + 120 custom hex extremes', () => {
   assert.deepEqual(defaults, { preset: 'dark', surface_tone: 0, accent: 'neutral', contrast: 'standard', custom_themes: [] })
-  assert.deepEqual(Object.values(tokens(defaults)), [
-    '#050506','#070708','#0A0A0B','#0F0F11','#141416','#1A1A1C','#171719','#1E1E21','#2C2C2F','#F2F2EE','#B4B4B8','#8A8A8F','#D4D4CE',
-    'rgba(255, 255, 255, 0.085)','#DFAB9F','#A3C6AA','#A4C1DD','#D0BD91','#E2AD79',
+  const keys = [...planes,'rule','line','wire','ink','muted','soft','marker','accent','verified','running','warning','negative','invalid','hint',
+    'syn-kw','syn-tactic','syn-type','syn-op','syn-num','syn-string','syn-comment','syn-ref','syn-hole']
+  const dark = tokens(defaults), light = tokens({ ...defaults, preset: 'light' })
+  assert.deepEqual(keys.map(k => dark[k]), [
+    '#09090B','#0B0B0D','#0E0E10','#141416','#18181A','#1E1E20','#1B1B1D','#222224','#303032','#626264',
+    '#ECECE8','#C1C1BE','#A2A2A5','#85858A','#D4D4CE','#92D2AE','#E8D59F','#EFB47C','#F2B1A6','#F0AFC0','#DCC5A7',
+    '#EBB7A6','#9FD6BB','#C8D6B1','#E9D094','#F1C19A','#D8C8AF','#BDBDBA','#E3DED0','#FFB2A8',
   ])
-  const light = tokens({ ...defaults, preset: 'light' })
-  assert.deepEqual(['well','rail','canvas','panel','ink','muted','soft','accent'].map(k => light[k]),
-    ['#EEECE7','#F3F1EC','#F6F4EF','#FAF9F5','#1E1B18','#4E5053','#66686B','#2E2D2A'])
+  assert.deepEqual(keys.map(k => light[k]), [
+    '#EEECE7','#F3F1EC','#F6F4EF','#FAF9F5','#F4F2EC','#EFECE5','#F0EDE7','#DEDAD1','#C6C2B9','#928E86',
+    '#1E1B18','#4E5053','#66686B','#85817C','#2E2D2A','#236048','#64501D','#774607','#8B3D30','#892C46','#634538',
+    '#873D35','#285C43','#485B29','#705218','#814316','#694C35','#626461','#38352D','#8B302A',
+  ])
   assert.deepEqual(Object.keys(presets), ['dark','light'])
   for (const preset of ['orca-obsidian','graphite','high-contrast','warm-paper']) {
     const normalized = readPreferences({ preset, surface_tone: 0, accent: 'emerald', contrast: 'standard' })
@@ -34,29 +39,29 @@ test('Dark and Light: UI and Lean syntax pass APCA for 180 curated combinations 
   assert.deepEqual(accents, ['neutral','stone','ochre','slate','terracotta','sage'])
   const colors = [...accents, '#000000', '#ffffff', '#123AbC', '#AC7C30']
   let count = 0
+  const minima = {}
   for (const preset of Object.keys(presets)) for (const accent of colors) for (const contrast of contrasts) {
     for (let surface_tone = -2; surface_tone <= 2; surface_tone++) {
       const palette = tokens({ preset, accent, contrast, surface_tone })
       count++
-      if (preset === 'dark') for (const key of [...planes, 'line', 'rule']) {
-        const [r,,b] = rgb(palette[key])
-        assert(Math.abs(r - b) <= 3, `${key}: blue cast`)
-      }
-      assert.equal(palette['grid-dot'], preset === 'dark' ? 'rgba(255, 255, 255, 0.085)' : 'rgba(30, 27, 24, 0.11)')
-      // The dark code frame raises its local comment ink to --muted.
-      const comment = preset === 'dark' ? 'muted' : 'soft'
-      for (const fg of ['syn-kw','syn-tactic','syn-type','syn-op','syn-num',comment]) {
-        assert.match(palette[fg], /^#[a-f\d]{6}$/i)
-        const lc = Math.abs(APCAcontrast(sRGBtoY(rgb(palette[fg])), sRGBtoY(rgb(palette.well))))
-        assert(lc >= 60, `${preset}, tone ${surface_tone}: ${fg} on well Lc ${lc}`)
-      }
-      for (const bg of planes) for (const [fg, minimum] of Object.entries(limits)) {
-        const lc = Math.abs(APCAcontrast(sRGBtoY(rgb(palette[fg])), sRGBtoY(rgb(palette[bg]))))
-        assert(lc >= minimum, `${preset}, tone ${surface_tone}: ${fg} on ${bg} Lc ${lc}`)
+      assert.equal(palette['grid-dot'], preset === 'dark' ? 'rgba(255, 255, 255, 0.035)' : 'rgba(30, 27, 24, 0.045)')
+      const scores = checkContrast(palette, preset)
+      for (const [fg, minimum] of Object.entries(limits)) {
+        assert(scores[fg] >= minimum, `${preset}, tone ${surface_tone}: ${fg} Lc ${scores[fg]}`)
+        minima[fg] = Math.min(minima[fg] ?? Infinity, scores[fg])
       }
     }
   }
   assert.equal(count, 300)
+  console.log('APCA minima across 300 themes', minima)
+})
+
+test('saturated custom accents stay legible for both text and filled actions at extreme tones', () => {
+  for (const preset of Object.keys(presets)) for (const surface_tone of [-2, 2]) {
+    for (const accent of ['#ff0000','#00ff00','#0000ff','#ff00ff','#00ffff','#ffff00']) {
+      checkContrast(tokens({ ...defaults, preset, surface_tone, accent }), preset)
+    }
+  }
 })
 
 test('frameless main has only the required window permissions; native selectors and mint stay out', async () => {
@@ -94,14 +99,51 @@ test('frameless main has only the required window permissions; native selectors 
 
 test('status names the blocker before any historical verification and never counts partial as passed', () => {
   const r = { integrity_ok: true, stages: ['complete','complete','complete','missing','missing','missing','missing'] }
-  assert.equal(progress(r), 'Awaiting Proof · Admitted')
+  assert.equal(progress(r), 'Awaiting proof · Admitted')
   r.stages[3] = 'partial'
-  assert.equal(progress(r), 'Proof partial · 3/7 passed')
-  assert.equal(progress({ ...r, running: true }), 'Running · 3/7 passed')
+  assert.equal(progress(r), 'Proof incomplete')
+  assert.equal(outcomeLabel(r, 3), 'Incomplete')
+  assert.equal(status({ ...r, running: 'false' }), 'Incomplete')
+  assert.equal(progress({ ...r, running: true }), 'Computation active')
+  assert.equal(status({ ...r, running: true }), 'Running')
+  assert.equal(outcomeLabel({ ...r, running: true }, 3), 'Incomplete')
   r.stages[3] = 'barrier'
-  assert.equal(progress(r), 'Blocked at Proof · Barrier')
+  assert.equal(progress(r), 'Proof blocked')
+  const exhausted = { ...r, meta: { status: 'budget_exhausted' }, files: {} }
+  assert.equal(progress(exhausted), 'Budget exhausted')
+  assert.equal(outcomeLabel(exhausted, 3), 'Budget exhausted')
+  assert.equal(outcomeLabel({ ...exhausted, files: { '04_proof/BARRIER_REPORT.md': 'digest' } }, 3), 'Barrier')
   r.stages[1] = 'invalid'
   assert.match(progress({ ...r, integrity_ok: false }), /^Invalid at Novelty/)
+})
+
+test('approval is never inferred from artifact completeness, a recommendation or one reviewer', () => {
+  const run = { stages: Array(7).fill('complete'), historical_complete: true, integrity_ok: true }
+  for (const [referee_status, label] of [
+    [undefined, 'Review recorded'], [{ approved: false, referee_verdict: 'APPROVE' }, 'Review recorded'],
+    [{ approved: false, referee_verdict: 'READY_FOR_ARXIV' }, 'Referee recommends submission'],
+    [{ approved: false, formalist_verdict: 'REJECT', referee_verdict: 'APPROVE' }, 'Rejected'],
+    [{ approved: false, referee_verdict: 'REQUEST_CHANGES' }, 'Changes requested'],
+  ]) {
+    const sample = { ...run, referee_status }
+    assert.equal(outcome(sample, 6), 'review')
+    assert.equal(outcomeLabel(sample, 6), label)
+    assert.doesNotMatch(progress(sample), /Passed|Approved|7\/7/)
+    assert.equal(status(sample), 'Review')
+  }
+  const approved = { ...run, referee_status: { approved: true } }
+  assert.equal(outcomeLabel(approved, 6), 'Approved')
+  approved.stages[6] = 'invalid'
+  assert.equal(outcomeLabel(approved, 6), 'Integrity conflict')
+})
+
+test('proof gap counts require explicit evidence and restart warns before interruption', () => {
+  for (const count of [null, undefined, -1]) assert.equal(gaps(count), '')
+  assert.deepEqual([0,1,2].map(gaps), ['No proof gaps','1 proof gap','2 proof gaps'])
+  for (const existing of [true,false]) {
+    assert.match(restartMessage(true, existing), /^Restart will interrupt the active computation\..*child run.*admission/)
+    assert.doesNotMatch(restartMessage(false, existing), /interrupt the active computation/)
+  }
 })
 
 const mathHTML = (tex, block, macros) => renderMath(tex, block, macros,
@@ -168,7 +210,11 @@ test('text and untrusted math cannot mount HTML, images, or active links', () =>
     const rendered = katex.renderToString(tex, mathOptions)
     assert.doesNotMatch(rendered, /<(?:img|a|script)\b|class="malicious"/i)
   }
-  assert.doesNotMatch(display('Herdr BB SSH cloud-hub cloud-worker hc-space /home/example/data'), leak)
+  const samplePath = ['', 'home', 'example', 'data'].join('/')
+  const privateText = `Herdr BB SSH cloud-hub cloud-worker hc-space ${samplePath} vm_host=private-machine`
+  assert(leak.test(samplePath))
+  assert.doesNotMatch(display(privateText), leak)
+  assert.doesNotMatch(display(privateText), /private-machine|example\/data/)
   assert.equal(display('Lemma: a ∈ B, x ∈ \\mathbb{R}'), 'Lemma: a ∈ B, x ∈ \\mathbb{R}')
 })
 
@@ -203,7 +249,11 @@ test('revision checks are path-specific, not just membership in a set of hashes'
 
 function checkGraph(run, lean) {
   const seen = new Set()
-  for (const [file, source] of Object.entries(lean.sources)) assert.equal(hash(source), run.files[sourcePath(file)])
+  for (const [file, source] of Object.entries(lean.sources)) {
+    assert.equal(hash(source), run.files[sourcePath(file)])
+    assert.equal(lean.file_digests[file], hash(source))
+    assert.equal(currentSource(run, lean, file), hash(source))
+  }
   for (const n of lean.nodes) {
     assert(!seen.has(n.id))
     const lines = excerpt(lean.sources[n.file], n).split('\n')
@@ -232,6 +282,17 @@ function checkFirst(run, lean) {
   assert.equal(nodes.flatMap(n => n.deps).length, 54)
   const exact = nodes.find(n => n.name === 'exactIff')
   assert.deepEqual([exact.start, exact.end], [150,159])
+  assert(verified(run))
+  assert.equal(nodeEvidence(run, lean, exact), 'Included in verified solution')
+  assert.equal(nodeEvidence(run, lean, { ...exact, has_sorry: true }), 'Contains sorry')
+  assert.equal(nodeEvidence(run, lean, nodes[0]), 'Frozen definition')
+  for (const audit of [null, { ...run.audit, solution_files: [] }, { ...run.audit, comparator_pass: false }, { ...run.audit, sorry_count: null }]) {
+    assert.equal(nodeEvidence({ ...run, audit }, lean, exact), 'Unverified source')
+  }
+  const stale = { ...lean, file_digests: { [exact.file]: 'old' } }
+  assert.equal(currentSource(run, stale, exact.file), undefined)
+  assert.equal(nodeEvidence(run, stale, exact), 'Unverified source')
+  assert.equal(nodeEvidence(run, { ...lean, file_digests: undefined }, exact), 'Unverified source')
   assert.deepEqual(exact.deps, ['Challenge.vADR','Challenge.vNoisyOpt','Solution.strictGap','Solution.noiseFloor'])
   const goal = nodes.find(n => n.id === target)
   assert.deepEqual([goal.start, goal.end], [169,209])
@@ -274,7 +335,16 @@ test('live scanner: all pilot bindings, BSU T-1 20/54/3, Wave 1 and physical lin
     assert.equal(run.stages[2] === 'complete', Boolean(run.score?.verdict.startsWith('ADMIT') && run.falsify?.survived))
     assert.equal(run.stages[4] === 'complete', run.audit?.status === 'verified' && run.audit.comparator_pass && run.audit.leanchecker_pass && run.audit.sorry_count === 0)
     if (run.stages[3] === 'barrier') assert(run.files['04_proof/BARRIER_REPORT.md'] && !run.audit)
-    if (run.stages[6] === 'complete') assert(run.formalist && run.referee)
+    if (run.stages[6] === 'complete') {
+      assert(run.formalist && run.referee)
+      assert.deepEqual(run.referee_status, item.referee_status)
+      assert.equal(run.referee_status.approved, run.formalist.verdict === 'APPROVE' && run.referee.verdict === 'APPROVE')
+    }
+    if (code(run) === 'BSU T-3') {
+      assert.equal(progress(run), 'Falsification receipt missing')
+      assert.equal(outcomeLabel(run, 2), 'Incomplete')
+      assert(!run.running)
+    }
     if (run.stages[5] === 'complete') {
       assert(run.build && run.tables && run.claims.length)
       const pdf = await http.get(`/api/runs/${item.id}/pdf`)

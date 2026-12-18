@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useData, useLive, useTask } from './live'
-import { code, date, pretty, runPath, type Audit, type Capabilities, type Role, type Run, type User } from './model'
+import { publishingLock } from './api'
+import { code, date, pretty, restartMessage, runPath, type Audit, type Capabilities, type Role, type Run, type User } from './model'
 import { display } from './safety'
 import { Failure, Pending, Select } from './ui'
 
@@ -21,22 +22,26 @@ function BudgetForm({ run }: { run: Run }) {
       setSaved(true)
     })
   }}>
-    <h3>Budget for the next launch</h3>
-    <p>Intake cap: {cap.max_waves} waves · {cap.max_wall_minutes} min</p>
+    <h3>Next-launch limits</h3>
+    <p>Intake ceiling: {cap.max_waves} waves · {cap.max_wall_minutes} min</p>
+    {run.meta?.wall_minutes != null && <p>{run.wall_minutes} min used · Next limit: {current.max_wall_minutes} min</p>}
+    <small>Changes apply to the next launch, not an active computation.</small>
     <fieldset disabled={!valid || task.busy} className="row budget" key={`${current.max_waves}-${current.max_wall_minutes}`}>
       <label>Waves<input name="waves" type="number" min={1} max={cap.max_waves} required defaultValue={current.max_waves} /></label>
       <label>Minutes<input name="minutes" type="number" min={1} max={cap.max_wall_minutes} required defaultValue={current.max_wall_minutes} /></label>
-      <button className="key">Tighten cap</button>
+      <button className="key">Save next-launch limits</button>
     </fieldset>
     {saved && <span role="status" className="ok">Budget saved</span>}
     <Failure error={task.error} />
   </form>
 }
 
+const stageNames: Record<string, string> = { admit: 'Evaluate admission', 'proof-run': 'Start proof', 'paper-run': 'Build paper' }
+
 export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; choose: (id: string) => void }) {
   const { api } = useLive()
   const task = useTask()
-  const [stage, setStage] = useState(caps.stages[0] ?? 'admit')
+  const [stage, setStage] = useState(caps.stages.find(value => Object.hasOwn(stageNames, value)) ?? 'admit')
   const [confirm, setConfirm] = useState('')
   const [notice, setNotice] = useState('')
   const [child, setChild] = useState('')
@@ -46,32 +51,34 @@ export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; 
   const disabled: Record<string, boolean> = {
     start: run.running || !enabled, stop: !run.running, restart: caps.mode === 'readonly' || !(existing ? valid : enabled),
   }
+  const confirmation = (action: string) => `${action}:${stage}:${run.running}:${existing}:${valid}:${enabled}`
   function execute(action: string) {
     setNotice('')
     setChild('')
-    if (confirm !== action) { setConfirm(action); return }
+    if (confirm !== confirmation(action)) { setConfirm(confirmation(action)); return }
     void task.run(async () => {
       setConfirm('')
       const result = await api.change<{ run_id: string; requires_admission: boolean }>(
         `${runPath(run.id)}/actions/${action}`, action === 'stop' ? {} : { stage }, 'runs')
       if (result.requires_admission) setChild(result.run_id)
-      else setNotice(action === 'stop' ? 'Stopped' : `${stage} launch accepted`)
+      else setNotice(action === 'stop' ? 'Stopped' : `${stageNames[stage]} · Launch accepted`)
     })
   }
   return <div className="stack run-controls">
-    <strong>{display(code(run))} · {run.running ? 'Running' : 'Idle'}</strong>
+    <strong>{display(code(run))} · {run.running === true ? 'Computation active' : 'No active computation'}</strong>
     {run.parent_run_id && <button className="link" onClick={() => choose(run.parent_run_id!)}>Parent: {display(code({ id: run.parent_run_id }))}</button>}
     {caps.mode === 'readonly' ? <>
-      <p>Read-only runner. Start, stop and restart are unavailable.</p>
+      <p>Computation is unavailable here. You can still inspect evidence.</p>
       <details><summary>Budget limits</summary><BudgetForm run={run} /></details>
     </> : <>
       <label>Stage<Select label="Stage" value={stage} disabled={task.busy} onChange={value => { setStage(value); setConfirm('') }}
-        options={['admit','proof-run','paper-run'].map(value => ({ value, label: value + (caps.stages.includes(value) ? '' : ' · unavailable') }))} /></label>
+        options={Object.entries(stageNames).map(([value, name]) => ({ value, label: name + (caps.stages.includes(value) ? '' : ' · unavailable') }))} /></label>
       {stage === 'proof-run' && !run.eligible_for_new_compute && <p>Proof unavailable. Check admission, clearance and prior output.</p>}
-      <p>{existing ? 'Restart preserves evidence and creates a child intake requiring admission.' : 'Restart stops the active stage and starts the selected stage if the intake is still fresh.'}</p>
+      <p id="restart-impact" className={run.running === true ? 'warn' : undefined}>{restartMessage(run.running, existing)}</p>
       <div className="row">
-        {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off} onClick={() => execute(name)}>
-          {confirm === name ? `Confirm ${name}` : pretty(name)}
+        {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off}
+          aria-describedby={name === 'restart' ? 'restart-impact' : undefined} onClick={() => execute(name)}>
+          {confirm === confirmation(name) ? `Confirm ${name}` : pretty(name)}
         </button>)}
       </div>
       {child && <button className="link" onClick={() => choose(child)}>Open {display(code({ id: child }))} · requires admission</button>}
@@ -79,7 +86,7 @@ export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; 
       <Failure error={task.error} />
       <BudgetForm run={run} />
     </>}
-    <p className="section-heading"><strong className="warn">Hard Red Stop</strong> · External publication is locked.</p>
+    <p className="section-heading warn">{publishingLock}</p>
   </div>
 }
 
@@ -127,18 +134,20 @@ export function Admin() {
     </details>) : <Pending {...list} />}
   </div>
 }
+const pageSize = 20
 export function AuditLog() {
   const [pages, setPages] = useState([0])
-  const list = useData<Audit[]>(`/audit?after_id=${pages.at(-1)}&limit=100`, 'audit')
+  // The endpoint returns ascending IDs. Peek one record ahead without consuming it.
+  const list = useData<Audit[]>(`/audit?after_id=${pages.at(-1)}&limit=${pageSize + 1}`, 'audit')
   if (!list.data) return <Pending {...list} />
-  const entries = list.data
+  const entries = list.data.slice(0, pageSize)
   return <div className="audit">
-    <div className="row"><button className="key" disabled={pages.length < 2} onClick={() => setPages(pages.slice(0, -1))}>Previous</button>
-      <button className="key" disabled={entries.length < 100} onClick={() => setPages([...pages, entries.at(-1)!.id])}>Next</button>
+    <div className="row"><button className="key" disabled={pages.length < 2} onClick={() => setPages(pages.slice(0, -1))}>Earlier</button>
+      <button className="key" disabled={list.data.length <= pageSize} onClick={() => setPages([...pages, entries.at(-1)!.id])}>Later</button>
       <span className="grow" /><button className="link" onClick={list.retry}>Refresh</button></div>
-    {entries.toReversed().map(item => <article key={item.id} className="entry">
-      <div className="row"><strong>{pretty(item.event)}</strong><span className="grow" /><small>{date(item.created_at)}</small></div>
-      <code>#{item.id} · Actor {item.actor_id ?? '—'}{item.target_id && ` → #${item.target_id}`} {display(item.run_id ?? '')} {item.hint_id}</code>
+    {entries.map(item => <article key={item.id} className="entry">
+      <div className="row"><strong>{item.event === 'hard_red_stop' ? 'Publishing locked' : display(pretty(item.event))}</strong><span className="grow" /><small>{date(item.created_at)}</small></div>
+      <code>#{item.id} · Actor {item.actor_id ?? '—'}{item.target_id && ` → #${item.target_id}`} {display(item.run_id ?? '')} {display(item.hint_id ?? '')}</code>
     </article>)}
   </div>
 }

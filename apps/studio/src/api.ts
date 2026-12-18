@@ -1,6 +1,15 @@
 import type { Session } from './model.ts'
 import { proxyBase } from './safety.ts'
 
+export type RefereeStatus = { formalist_verdict?: string; referee_verdict?: string; approved: boolean }
+export type LeanNode = {
+  id: string; name: string; kind: string; file: string; start: number; end: number; deps: string[]; has_sorry?: boolean
+}
+export type LeanSnapshot = { sources: Record<string, string>; file_digests?: Record<string, string>; nodes: LeanNode[] }
+export type HintContext = { stage?: number; declaration_id?: string; anchor?: string; revision_sha256?: string }
+
+export const publishingLock = 'External publication and repository publishing are locked.'
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: { invoke<T>(command: string, args?: Record<string, string>): Promise<T> }
@@ -38,7 +47,7 @@ const errors: Record<string, string> = {
   invalid_preferences: 'These appearance settings are not supported.', invalid_record: 'Check the submitted fields.',
   runs_readonly: 'This collection is read-only.', runner_unavailable: 'This stage is unavailable. Check eligibility and configuration.',
   integrity_conflict: 'Artifact conflict. Refresh and check the current revision.', invalid_budget: 'The limit must be within the intake cap.',
-  hard_red_stop: 'Hard Red Stop: external publication is locked.', not_found: 'This record is no longer available.',
+  hard_red_stop: publishingLock, not_found: 'This record is no longer available.',
   body_too_large: 'This submission exceeds the size limit.',
 }
 export class RequestError extends Error {

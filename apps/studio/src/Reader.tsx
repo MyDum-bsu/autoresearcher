@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import { Expand, MessageSquarePlus } from 'lucide-react'
 import katex from 'katex'
 import { useArtifact } from './live'
-import { documents, paperPath, runPath, type Paper } from './model'
+import { documents, paperNames, paperPath, runPath, type Paper } from './model'
 import { useStudy } from './study'
 import { display, inlineParts } from './safety'
 import { paperMacros, renderMath, statementBody, type Macros } from './math'
@@ -118,7 +118,7 @@ export function Reader() {
   const data = resource.data
   const content = <section className="reader">
     <div className="row paper-tools">
-      <Select<Paper> label="Document" value={file} options={files.map(value => ({ value, label: value }))} onChange={name => read(name)} />
+      <Select<Paper> label="Document" value={file} title={file} options={files.map(value => ({ value, label: paperNames[value] }))} onChange={name => read(name)} />
       <Icon disabled={!data} label="Annotate document" onClick={() => annotate(path, run.files[path])}><MessageSquarePlus /></Icon>
       {!wide && <Icon label="Expand reader" onClick={() => expand(true)}><Expand /></Icon>}
     </div>

@@ -3,7 +3,8 @@
 export function display(text: string) {
   const coordinates = /\/home\/[^\s"'`]*|\b(?:h(?:erdr|c[- ]space)|b{2}|s{2}h|cloud-(?:hub|worker))\b/gi
   const metadata = /\b(?:session|worker|sandbox)_(?:id|template|backend)\b/gi
-  return text.replace(coordinates, '…').replace(metadata, '…')
+  const machine = /\bvm_(?:id|name|host|ip|address)\b(?:["']?[ \t]*[:=][ \t]*["']?[^\s,"'}]+)?/gi
+  return text.replace(coordinates, '…').replace(metadata, '…').replace(machine, '…')
 }
 
 export function proxyBase(info: string | { base_url: string }) {

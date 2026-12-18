@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ChevronDown, Copy, Inbox, Minus, PanelLeft, PanelRight, Search, SettingsIcon, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { ChevronDown, Copy, Inbox, Minus, PanelLeft, PanelRight, SettingsIcon, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
 import { isDesktop, resizeDirections, windowCommand, type ResizeDirection } from './api'
 import { useData, useLive } from './live'
-import { code, modes, stageNumber, status, two, type Mode, type Proposal, type RunList, type Summary } from './model'
+import { code, completed, modes, stageNumber, status, two, type Mode, type Proposal, type RunList, type Summary } from './model'
 import { display } from './safety'
 import { Brand, Dialog, Icon, Panel, Pending } from './ui'
 import { Proposals, Settings, useAppearance, type ServerSettings } from './Dialogs'
@@ -37,7 +37,7 @@ function Sidebar({ runs, selected, choose, panels, open }: {
   runs: Summary[]; selected?: Summary; choose: (id: string) => void; panels: Panels; open: Open
 }) {
   const { online } = useLive()
-  const tracks = [...new Set(runs.map(r => r.track))]
+  const tracks = [...new Set(runs.map(r => r.track))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
   return <aside className="sidebar" aria-label="Runs">
     <div className="bar" data-tauri-drag-region={dragRegion}>
       <Brand dragRegion={dragRegion} /><span className="grow" data-tauri-drag-region={dragRegion} />
@@ -49,14 +49,15 @@ function Sidebar({ runs, selected, choose, panels, open }: {
         {runs.filter(r => r.track === track).map(run => <button key={run.id} className="run-row" aria-current={run.id === selected?.id}
           title={display(`${run.id} · ${run.title} · ${status(run)}`)} onClick={() => choose(run.id)}>
           <i className={`dot ${status(run).toLowerCase()}`} aria-label={status(run)} />
-          <span className="run-caption"><strong>{display(code(run))}</strong><span>{display(run.title || run.id)}</span></span>
-          <span className="fraction">{two(stageNumber(run))}/07</span>
+          <span className="run-caption" data-caption={display(run.title || run.id)}><strong>{display(code(run))}</strong><span>{display(run.title || run.id)}</span></span>
+          <span className="fraction" title={`Latest evidence: Stage ${two(stageNumber(run))} · ${completed(run)} complete`}
+            aria-label={`Latest evidence: Stage ${two(stageNumber(run))} · ${completed(run)} complete`}>{two(stageNumber(run))}/07</span>
         </button>)}
       </details>)}
       {!runs.length && <p className="pad">No runs yet</p>}
     </div>
-    <footer className="connection"><i className={`dot ${online ? 'verified' : 'open'}`} /><span role="status">{online ? 'Live' : 'Reconnecting…'}</span>
-      <span className="grow" />{runs.length} runs
+    <footer className="connection"><i className={`dot ${online ? 'verified' : 'open'}`} /><span role="status">{online ? 'Connected' : 'Reconnecting · Results may be outdated'}</span>
+      <span className="grow" />
       <Icon label="Settings" onClick={() => { panels.dismiss(); open('Settings') }}><SettingsIcon /></Icon>
     </footer>
   </aside>
@@ -130,13 +131,14 @@ function Header({ run, open, panels, count }: { run?: Summary; open: Open; panel
   const role = user.login.toLowerCase() === user.role ? '' : user.role
   return <WindowHeader>
     {!panels.left && <Icon label="Open sidebar" onClick={panels.toggleLeft}><PanelLeft /></Icon>}
-    <button className="run-name" onClick={() => open('Search')} title={display(run?.title || 'Choose run')}>
+    <button className="run-name" onClick={() => open('Search')} aria-label="Search runs and commands" aria-keyshortcuts="Control+k Meta+k"
+      title={display(run?.title || 'Choose run')}>
       <strong>{run ? display(code(run)) : 'Research Studio'}</strong><ChevronDown />
+      <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
     </button>
     <h1 data-tauri-drag-region={dragRegion}>{display(run?.title ?? '')}</h1>
-    <Icon label="Search" onClick={() => open('Search')}><Search /></Icon>
     <Icon label="Inbox" onClick={() => open('Inbox')}><Inbox />{count > 0 && <i className="dot open" />}</Icon>
-    {user.role === 'owner' && run && <button className="control" aria-label="Run controls" onClick={() => open('Run controls')}><SlidersHorizontal /><span>Controls</span></button>}
+    {user.role === 'owner' && run && <button className="control" aria-label="Run controls" onClick={() => open('Run controls')}><SlidersHorizontal /><span>Run actions…</span></button>}
     <button className="account" aria-label="Account" title={display(role ? `${user.login} · ${role}` : user.login)} onClick={() => open('Account')}>
       <UserRound /><strong>{display(user.login)}</strong>{role && <span>{role}</span>}<ChevronDown />
     </button>
