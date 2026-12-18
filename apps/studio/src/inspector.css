@@ -1,0 +1,64 @@
+.lean, .verification, .notes, .reader { flex: 1; min-height: 0; min-width: 0; overflow-wrap: anywhere; }
+.source-picker { display: flex; gap: 10px; align-items: center; height: 43px; padding: 0 16px; border-bottom: 1px solid var(--rule); }
+.source-picker select, .paper-tools select { font: 12px var(--mono); background: var(--panel); text-overflow: ellipsis; }
+.source-picker select:first-child { flex: 1 0 47%; max-width: 100%; }
+.source-heading { padding: 10px 12px 9px 17px; }
+.source-heading strong { font: 540 15px/1.5 var(--mono); }
+.source-heading .row + .row { gap: 0; font-size: 12.5px; color: var(--muted); }
+.source-heading button { font-size: 12.5px; }
+.source { position: relative; background: var(--well); padding: 10px 0; max-height: min(48dvh, 580px); border-block: 1px solid var(--rule); }
+.line, .tex > span { display: flex; padding: 0 12px 0 0; border-left: 2px solid transparent; }
+.line i, .tex i { flex: none; width: 46px; padding: 0 11px 0 0; text-align: right; color: var(--soft); font: 11.5px/21px var(--mono); user-select: none; }
+.line code { white-space: pre-wrap; word-break: break-word; font: 12px/21px var(--mono); font-variant-ligatures: none; }
+.selected { border-left-color: var(--accent) !important; background: var(--panel); }
+.keyword { color: var(--keyword); }
+.tactic { color: var(--tactic); }
+.number { color: var(--warning); }
+.comment { color: var(--soft); }
+.linked-claim { display: block; width: 100%; padding: 17px; text-align: left; font-weight: 400; border-radius: 0; border-bottom: 1px solid var(--rule); }
+.linked-claim strong { display: block; margin-top: 9px; font-size: 14px; color: var(--ink); }
+.linked-claim code { font-size: 11.5px; }
+.linked-claim svg { width: 14px; }
+.dependencies { padding-top: 12px; }
+.dependencies .link { font-size: 12px; font-family: var(--mono); }
+.verification :is(p, .checks) { margin: 10px 0; }
+.checks { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
+.checks span { display: inline-flex; align-items: center; gap: 3px; }
+.checks svg { stroke: var(--accent); width: 14px; }
+.claim-map { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; }
+.claim-map h3 { margin: 8px 0; }
+.claim-tabs { display: flex; flex-wrap: wrap; margin: 8px 0 14px; gap: 5px; }
+.claim-tabs button[aria-pressed="true"] { background: var(--lift); }
+.claim-map .statement { padding: 0; font-size: 14px; }
+.claim-map .link { font-size: 12.5px; }
+.reader, .pdf { display: flex; flex-direction: column; }
+.paper-tools, .pdf .row { padding: 7px 14px; border-bottom: 1px solid var(--rule); }
+.paper-tools select { flex: 1; }
+.paper-scroll { flex: 1; }
+.prose { margin: 0 auto; padding: 20px; max-width: 77ch; font-size: 15px; line-height: 1.68; color: var(--ink); }
+.prose p { color: inherit; margin: 1em 0; line-height: inherit; }
+.prose h2 { display: flex; justify-content: space-between; align-items: center; gap: 5px; font-size: 17px; margin: 1.45em 0 .6em; }
+.prose h2 button { color: var(--soft); }
+.prose h1 { font-size: 22px; line-height: 1.3; }
+.prose :is(ol, ul) { padding-inline-start: 1.5em; }
+.prose li { margin-bottom: .65em; }
+.prose pre { overflow: auto; white-space: pre; }
+.formula { display: inline-block; vertical-align: middle; max-width: 100%; overflow: auto hidden; }
+.formula.block { display: block; }
+.formula .katex { font-size: 1.07em; }
+.formula .katex-display { margin: .65em 0; width: max-content; min-width: 100%; }
+.tex { padding: 14px 0; color: var(--ink); font: 12px/21px var(--mono); }
+.pdf { height: 100%; }
+.pdf iframe { width: 100%; min-height: 220px; flex: 1; border: 0; background: var(--well); }
+.wide { width: min(950px, 95vw); }
+.wide > section { height: 90dvh; max-height: 90dvh; }
+.wide .dialog-body, .drawer .dialog-body { padding: 0; display: flex; flex: 1; }
+.wide .prose { font-size: 17px; padding: 36px; }
+.notes > section { padding: 18px; }
+.notes > section + section { border-top: 1px solid var(--line); }
+.notes h3 { margin-bottom: 10px; }
+.notes form { margin: 12px 0 6px; gap: 9px; }
+.notes p, .notes small { font-size: 13px; }
+.notes .entry small { font-size: 12px; }
+.notes .entry .warn { margin-left: 4px; font-size: 12px; font-weight: 500; padding: 1px 5px; border-radius: 3px; background: var(--lift); }
+.notes .entry > strong { font-size: 13px; }

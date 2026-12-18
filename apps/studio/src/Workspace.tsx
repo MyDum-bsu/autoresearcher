@@ -1,0 +1,143 @@
+import { useState } from 'react'
+import { CheckCircle2, ChevronDown, Expand, PanelRight, ScrollText, Workflow } from 'lucide-react'
+import { useData, useLive } from './live'
+import { code, modes, related, runPath, stages, status, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
+import { StudyContext, useStudy, type Study, type View } from './study'
+import type { Open, Overlay, Panels } from './Studio'
+import { Blueprint } from './Blueprint'
+import { Worklog } from './Worklog'
+import { Lean, Verify } from './Inspector'
+import { Reader } from './Reader'
+import { Notes } from './Notes'
+import { Controls } from './Owner'
+import { Dialog, Icon, Panel, Pending } from './ui'
+import { display } from './safety'
+
+interface WorkspaceProps {
+  id: string; list: RunList; panels: Panels; choose: (id: string) => void
+  mode: Mode; setMode: (mode: Mode) => void; overlay: Overlay; open: Open
+}
+
+function StageRail({ reveal }: { reveal: (index: number) => void }) {
+  const { run } = useStudy()
+  const label = status(run)
+  return <section className="stage-rail">
+    <nav aria-label="Research stages">{run.stages.map((state, i) => {
+      const caption = `${two(i + 1)} ${stages[i]} · ${state}`
+      return <button key={stages[i]} aria-label={caption} title={caption} onClick={() => reveal(i)}>
+        <i className={`dot ${state}`} /><span>{two(i + 1)}</span><span>{stages[i]}</span>
+      </button>
+    })}</nav>
+    <div className="metrics">
+      <span className={label === 'Verified' ? 'ok' : ''}>{label === 'Verified' && <CheckCircle2 />}{label}</span>
+      <span>{run.audit?.sorry_count ?? '—'} sorry</span>
+      <span>{run.waves_display > 0 ? `Wave ${run.waves_display}` : 'Wave —'}</span>
+      <span>{run.meta ? run.wall_minutes : '—'} / {run.effective_budget.max_wall_minutes || '—'} min</span>
+    </div>
+  </section>
+}
+function Search({ list, open, choose, setMode }: WorkspaceProps) {
+  const { user } = useLive()
+  const { lean, jump, inspect } = useStudy()
+  const [query, setQuery] = useState('')
+  const [cursor, move] = useState(0)
+  const actions = [
+    ...list.runs.map(r => ({ name: `${code(r)} · ${r.title || r.id}`, kind: 'Run', go: () => choose(r.id) })),
+    ...(['Inbox', 'Appearance', ...(user.role === 'owner' ? ['Run controls', 'Users', 'Audit log'] : [])] as const)
+      .map(name => ({ name, kind: 'Open', go: () => open(name as Overlay) })),
+    ...modes.map(mode => ({ name: mode, kind: 'View', go: () => setMode(mode) })),
+    ...tabs.map(tab => ({ name: tab, kind: 'Inspector', go: () => inspect({ tab }) })),
+    ...lean.nodes.map(n => ({ name: n.id, kind: n.kind, go: () => jump(n.id) })),
+  ].filter(a => `${a.kind} ${a.name}`.toLowerCase().includes(query.toLowerCase()))
+  function pick(i: number) { if (actions[i]) { open(null); actions[i].go() } }
+  return <div className="commands">
+    <input type="search" data-focus value={query} aria-label="Search commands" placeholder="Find a run, declaration or command…"
+      onChange={e => { setQuery(e.target.value); move(0) }} onKeyDown={e => {
+        if (e.key === 'Enter') pick(cursor)
+        if (!['ArrowDown','ArrowUp'].includes(e.key) || !actions.length) return
+        e.preventDefault()
+        const next = (cursor + (e.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length
+        move(next)
+        e.currentTarget.parentElement?.querySelectorAll('button')[next]?.scrollIntoView({ block: 'nearest' })
+      }} />
+    <div className="scroll">{actions.map((a, i) => <button key={i} aria-current={i === cursor} onClick={() => pick(i)}>
+      <span>{display(a.name)}</span><small>{a.kind}</small>
+    </button>)}{!actions.length && <p>No matches</p>}</div>
+  </div>
+}
+function Inspector({ close }: { close: () => void }) {
+  const { view, inspect } = useStudy()
+  return <aside className="inspector" aria-label="Inspector">
+    <div className="bar">
+      <nav className="inspector-tabs" aria-label="Inspector tabs">
+        {tabs.map(tab => <button key={tab} aria-pressed={tab === view.tab} onClick={() => inspect({ tab })}>{tab}</button>)}
+      </nav>
+      <Icon label="Collapse inspector" onClick={close}><PanelRight /></Icon>
+    </div>
+    {view.tab === 'Lean' && <Lean />}
+    {view.tab === 'Verify' && <Verify />}
+    {view.tab === 'Paper' && <Reader />}
+    {view.tab === 'Notes' && <Notes />}
+  </aside>
+}
+
+const blank: LeanIndex = { nodes: [], claims: [], sources: {} }
+export function Workspace(props: WorkspaceProps) {
+  const { id, list, mode, setMode, panels, open, overlay, choose } = props
+  const { user } = useLive()
+  const path = runPath(id)
+  const snapshot = useData<Run>(path, 'runs')
+  const run = snapshot.data
+  const unsafe = run && [0,3,4].some(i => run.stages[i] === 'invalid')
+  const index = useData<LeanIndex>(run && !unsafe ? `${path}/lean` : '', 'runs')
+  const history = useData<WorkEvent[]>(`${path}/worklog`, 'hints')
+  const [view, setView] = useState<View>({ tab: 'Lean' })
+  const [reveal, setReveal] = useState<{ stage: number }>()
+  if (!run) return <Pending {...snapshot} />
+  const lean = index.data ?? blank
+  const find = (id?: string) => lean.nodes.find(n => n.id === id)
+  const node = find(view.nodeId) ?? lean.nodes.find(n => n.name.endsWith('Iff') && n.file !== 'Challenge.lean')
+    ?? find(run.problem?.target_decl) ?? find(run.problem?.challenge_decl) ?? lean.nodes[0]
+  const links = node ? related(lean.nodes, run.claims, node.id) : []
+  const claim = run.claims.find(c => c.tex_label === view.claimId) ?? links[0] ?? run.claims[0]
+  function inspect(patch: Partial<View>) {
+    panels.showRight()
+    setView(old => ({ ...old, ...patch }))
+  }
+  const study: Study = {
+    run, lean, node, view, claim, inspect, caps: list.capabilities, retryLean: index.retry,
+    leanError: unsafe ? 'Source unavailable: check artifact integrity in Verify.' : index.error,
+    jump: nodeId => inspect({ tab: 'Lean', nodeId, claimId: undefined, file: undefined, anchor: undefined }),
+    read: (paper, focus) => inspect({ tab: 'Paper', paper, focus }),
+    annotate: (anchor, revision_sha256) => inspect({ tab: 'Notes', anchor: { anchor, revision_sha256 } }),
+  }
+  return <StudyContext.Provider value={study}>
+    <StageRail reveal={stage => { if (mode === 'Graph') setMode('Split'); setReveal({ stage }) }} />
+    <div className="desk">
+      <main className={`workspace ${mode.toLowerCase()}`}>
+        <div className="bar tools">
+          {mode === 'Worklog' ? <ScrollText /> : <Workflow />}<h2>{mode === 'Worklog' ? 'Worklog' : 'Blueprint'}</h2>
+          <span className="grow" />
+          <nav className="modes" aria-label="Workspace view">{modes.map((item, i) => <button key={item} title={`${item} · ${i + 1}`}
+            aria-pressed={item === mode} onClick={() => setMode(item)}>{item}</button>)}</nav>
+        </div>
+        {mode !== 'Worklog' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
+          : lean.nodes.length ? <Blueprint /> : <div className="empty">No indexed declarations yet. Check Lean for available source files.</div>)}
+        {mode !== 'Graph' && <section className="journal">
+          {mode === 'Split' && <div className="bar log-head"><ScrollText /><h2>Worklog</h2><span className="grow" />
+            <small>UTC</small><Icon label="Focus worklog" onClick={() => setMode('Worklog')}><Expand /></Icon>
+            <Icon label="Collapse worklog" onClick={() => setMode('Graph')}><ChevronDown /></Icon>
+          </div>}
+          {history.data ? <Worklog events={history.data} reveal={reveal} /> : <Pending {...history} />}
+        </section>}
+      </main>
+      {panels.right && <Panel compact={panels.compact} close={panels.dismiss} title="Inspector">
+        <Inspector close={panels.toggleRight} />
+      </Panel>}
+    </div>
+    {overlay === 'Search' && <Dialog title="Search" close={() => open(null)}><Search {...props} /></Dialog>}
+    {overlay === 'Run controls' && user.role === 'owner' && <Dialog title={overlay} close={() => open(null)}>
+      <Controls run={run} caps={list.capabilities} choose={choose} />
+    </Dialog>}
+  </StudyContext.Provider>
+}

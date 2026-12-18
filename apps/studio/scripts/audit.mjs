@@ -1,0 +1,431 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { hash, pdfHash, pilotID, target, withPilot } from './pilot.mjs'
+import { bundles, button, capture, clean, click, matrix, tab } from './visual.mjs'
+
+const viewport = { width: 1440, height: 900 }
+const base = `/api/runs/${pilotID}`
+const errors = []
+const negatives = []
+const visuals = []
+const connections = new Map()
+const browserPath = process.env.STUDIO_CHROMIUM || join(homedir(), '.cache/ms-playwright/chromium-1259/chrome-linux64/chrome')
+const payload = '<img src=x onerror="window.xssProbe=1"><script>window.xssProbe=2</script>'
+
+// Match the exact page, path and HTTP status. A console resource error is
+// exempt only for a declared negative; never ignore arbitrary 401s or 403s.
+function expectFailure(page, path, status) {
+  negatives.push({ page, path, status, http: false, console: false })
+}
+function expected(page, path, status, field) {
+  const match = negatives.find(e => e.page === page && e.status === status && e.path === path && !e[field])
+  if (match) match[field] = true
+  return Boolean(match)
+}
+function monitor(page, url) {
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', e => errors.push(`Page error: ${e.message}`))
+  page.on('console', msg => {
+    if (msg.type() !== 'error') return
+    const status = /Failed to load resource: the server responded with a status of (401|403)\b/.exec(msg.text())
+    const path = msg.location().url ? new URL(msg.location().url).pathname : ''
+    if (!status || !expected(page, path, Number(status[1]), 'console')) errors.push(`Console: ${path} ${msg.text()}`)
+  })
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname
+    const status = response.status()
+    if (status >= 400 && !expected(page, path, status, 'http')) errors.push(`${status}: ${path}`)
+    if (path === '/api/events' && status === 200) connections.set(page, (connections.get(page) || 0) + 1)
+  })
+  page.on('request', req => {
+    if (/^https?:/.test(req.url()) && new URL(req.url()).origin !== url) errors.push('Nonlocal request')
+  })
+  page.on('requestfailed', req => {
+    const failure = req.failure()?.errorText
+    // Route changes deliberately abort stale fetches and EventSource streams.
+    if (failure !== 'net::ERR_ABORTED') errors.push(`${failure}: ${new URL(req.url()).pathname}`)
+  })
+}
+async function ready(page) {
+  await page.locator('.run-row[aria-current="true"]').filter({ hasText: 'BSU T-1' }).waitFor()
+  await page.locator('.source .line[data-line="150"]').waitFor()
+  await page.locator('.event[data-stage="5"] summary').first().waitFor()
+  await page.waitForFunction(() => document.querySelector('.connection')?.textContent.startsWith('Live'))
+  assert(connections.get(page) > 0)
+}
+async function signIn(browser, env, role) {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 })
+  monitor(page, env.url)
+  expectFailure(page, '/api/auth/me', 401)
+  await page.goto(env.url)
+  await button(page, 'Sign in').waitFor()
+  await capture(page, `sign-in-${role}`)
+  const user = env.accounts[role]
+  await page.getByLabel('Login').fill(user.login)
+  if (role === 'owner') {
+    expectFailure(page, '/api/auth/login', 401)
+    await page.getByLabel('Password').fill('invalid-password')
+    await click(page, 'Sign in')
+    await page.getByRole('alert').filter({ hasText: 'Incorrect login or password.' }).waitFor()
+  }
+  await page.getByLabel('Password').fill(user.password)
+  await click(page, 'Sign in')
+  await ready(page)
+  const valid = (await page.context().cookies()).some(c => c.name === 'studio_session' && c.secure && c.httpOnly && c.sameSite === 'Lax')
+  assert(valid, 'Expected HttpOnly, Secure, SameSite=Lax session')
+  assert.equal(await button(page, 'Run controls').count(), role === 'owner' ? 1 : 0)
+  assert.equal(await page.locator('html').getAttribute('data-preset'), 'orca-obsidian')
+  return page
+}
+async function api(page, path, method = 'GET', data) {
+  return page.evaluate(async ({ path, method, data }) => {
+    const headers = {}
+    if (method !== 'GET') {
+      headers['X-CSRF-Token'] = (await (await fetch('/api/auth/me')).json()).csrf_token
+      headers['Content-Type'] = 'application/json'
+    }
+    const res = await fetch(path, { method, headers, body: JSON.stringify(data) })
+    return { status: res.status, body: await res.json() }
+  }, { path, method, data })
+}
+async function denied(page, path, method, code) {
+  expectFailure(page, path, 403)
+  const result = await api(page, path, method, method === 'GET' ? undefined : {})
+  assert.equal(result.status, 403, path)
+  assert.equal(result.body.error, code, path)
+}
+async function security(owner, advisor) {
+  for (const [path, method] of [
+    ['/api/proposals/1/promote','POST'], [`${base}/actions/start`,'POST'], [`${base}/actions/stop`,'POST'],
+    [`${base}/actions/restart`,'POST'], [`${base}/budget`,'PUT'], ['/api/admin/users','GET'],
+    ['/api/admin/users','POST'], ['/api/admin/users/1','PATCH'], ['/api/audit','GET'],
+  ]) await denied(advisor, path, method, 'rbac_denied')
+  for (const page of [owner,advisor]) await denied(page, `${base}/actions/publish`, 'POST', 'hard_red_stop')
+  const { body: log } = await api(owner, '/api/audit')
+  assert.equal(log.filter(e => e.event === 'rbac_denied').length, 9)
+  assert.equal(log.filter(e => e.event === 'hard_red_stop').length, 2)
+  assert(!/password_hash|csrf_token|studio_session/.test(JSON.stringify(log)))
+  await click(advisor, 'Account')
+  assert.equal(await button(advisor, 'Manage users').count(), 0)
+  assert.equal(await button(advisor, 'Audit log').count(), 0)
+  await click(advisor, 'Close')
+}
+async function preference(page, operation) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/me/preferences') && r.request().method() === 'PUT'),
+    operation(),
+  ])
+  assert.equal(response.status(), 200)
+  await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor()
+}
+async function warm(page, role) {
+  await click(page, 'Appearance')
+  const dialog = page.getByRole('dialog')
+  if (role === 'owner') {
+    await capture(page, 'appearance')
+    await preference(page, () => dialog.getByRole('slider', { name: 'Surface tone' }).press('ArrowRight'))
+    await preference(page, () => dialog.getByRole('button', { name: /^sage$/i }).click())
+    await preference(page, () => dialog.getByRole('combobox', { name: 'Contrast' }).selectOption('crisp'))
+    assert.deepEqual((await api(page, '/api/me/preferences')).body, { preset: 'orca-obsidian', contrast: 'crisp', surface_tone: 1, accent: 'sage' })
+    await preference(page, () => click(dialog, 'Reset to preset'))
+  }
+  await preference(page, () => dialog.getByRole('combobox', { name: 'Preset' }).selectOption('warm-paper'))
+  await page.locator('html[data-preset="warm-paper"]').waitFor()
+  await page.reload()
+  await ready(page)
+  await page.locator('html[data-preset="warm-paper"]').waitFor()
+  assert.equal((await api(page, '/api/me/preferences')).body.preset, 'warm-paper')
+}
+async function graph(page) {
+  for (const key of ['[',']']) {
+    const selector = key === '[' ? '.sidebar' : '.inspector'
+    await page.keyboard.press(key)
+    await page.locator(selector).waitFor({ state: 'detached' })
+    await page.keyboard.press(key)
+    await page.locator(selector).waitFor()
+  }
+  await page.keyboard.press('Control+k')
+  const search = page.getByLabel('Search commands')
+  await search.fill('exactIff')
+  await search.press('Enter')
+  await page.keyboard.press('2')
+  await page.locator('.workspace.graph').waitFor()
+  const scope = page.getByLabel('Graph scope')
+  await scope.selectOption('All')
+  assert.equal(await page.locator('.map .vertex').count(), 20)
+  assert.equal(await page.locator('.map g > path.edge').count(), 54)
+  assert.equal(await page.locator('.map [aria-label^="Challenge.vADR "] rect').getAttribute('rx'), '0')
+  assert(Number(await page.locator('.map [aria-label^="Solution.exactIff "] rect').getAttribute('rx')) > 0)
+  await scope.selectOption('Overview')
+  await click(page, 'Zoom in')
+  assert.equal(await page.locator('.zoom [title="Reset zoom"]').innerText(), '125%')
+  const map = await page.locator('.map').boundingBox()
+  const root = page.locator('.map > g')
+  const before = await root.getAttribute('transform')
+  await page.mouse.move(map.x + 14, map.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(map.x + 47, map.y + 28, { steps: 5 })
+  await page.mouse.up()
+  assert.notEqual(await root.getAttribute('transform'), before)
+  await click(page, 'Fit canvas')
+  await page.locator('.map [aria-label^="Challenge.vADR "]').click()
+  assert.equal(await page.getByLabel('Lean file').inputValue(), 'Challenge.lean')
+  await page.locator('.map [aria-label^="Solution.exactIff "]').click()
+  await scope.selectOption('Neighbors')
+  assert.equal(await page.locator('.vertex').count(), 6)
+  await scope.selectOption('Overview')
+  assert.equal(await page.getByLabel('Lean file').inputValue(), 'Solution/Main.lean')
+  assert.equal(await page.locator('.source .line').count(), 10)
+  await click(page, 'Full file')
+  assert(await page.locator('.source .line').count() > 200)
+  await click(page, 'Selection')
+  await page.keyboard.press('3')
+  await page.locator('.workspace.worklog').waitFor()
+  await page.locator('.event[data-stage="4"] > summary').click()
+  await page.getByText('Challenge vs Solution', { exact: true }).click()
+  assert.equal(await page.locator('.compare pre').count(), 2)
+  await clean(page, 'worklog comparison')
+  await page.keyboard.press('1')
+  await page.locator('.workspace.split').waitFor()
+  await page.locator('.stage-rail button').nth(5).click()
+  await page.locator('.event[data-stage="6"][open]').waitFor()
+  await tab(page, 'Verify')
+  await page.locator('.statement .katex').first().waitFor()
+  assert.equal(await page.locator('.claim-tabs button').count(), 3)
+  await click(page, 'Claim 2')
+  await page.getByText('thm:transition', { exact: true }).waitFor()
+  await capture(page, 'claim-map')
+  await click(page, 'paper.tex · L219–231')
+  await page.locator('.tex .selected').first().waitFor()
+  assert.equal(await page.locator('.tex .selected').count(), 13)
+  await clean(page, 'paper.tex')
+}
+async function documents(page) {
+  const picker = page.getByLabel('Document', { exact: true })
+  await picker.selectOption('DEFENSE_RU.md')
+  await page.locator('.prose .katex').first().waitFor()
+  const math = await page.locator('.prose .katex').count()
+  assert(math > 50)
+  assert.equal(await page.locator('.katex-error,.math-fallback').count(), 0)
+  await click(page, 'Expand reader')
+  await page.locator('.wide .prose .katex').first().waitFor()
+  await capture(page, 'defense-ru')
+  await click(page, 'Close')
+  for (const file of ['FORMALIST_AUDIT.md','REFEREE_AUDIT.md']) {
+    await picker.selectOption(file)
+    await page.locator('.paper-scroll .prose').waitFor()
+    await clean(page, file)
+  }
+  await picker.selectOption('paper.pdf')
+  const frame = page.locator('.pdf iframe')
+  await frame.waitFor()
+  const src = await frame.getAttribute('src')
+  assert(src.startsWith('blob:'))
+  assert.equal(await page.getByRole('link', { name: 'Open in new tab' }).getAttribute('href'), src.split('#')[0])
+  assert.equal(await page.locator('a[download]').getAttribute('download'), 'paper.pdf')
+  // The gateway permits blob frames, not blob fetches. Verify the bytes via
+  // the same download action that is offered when a PDF plugin is missing.
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByText('Download PDF').click()])
+  assert.equal(hash(readFileSync(await download.path())), pdfHash)
+  await page.waitForFunction(() => document.querySelector('.pdf iframe')?.contentDocument?.contentType === 'application/pdf')
+  let painted = false
+  for (let n = 0; n < 15 && !painted; n++) {
+    const png = await frame.screenshot()
+    painted = await page.evaluate(async bytes => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + bytes
+      await img.decode()
+      const ctx = new OffscreenCanvas(img.width, img.height).getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      const data = ctx.getImageData(40, 110, img.width - 80, 250).data
+      let white = 0, dark = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 245) white++
+        if (data[i] < 190) dark++
+      }
+      return white > data.length / 8 && dark > 500
+    }, png.toString('base64'))
+  }
+  assert(painted, 'PDF page did not paint both paper and ink')
+  await capture(page, 'paper-pdf')
+  console.log(`Defense: ${math} KaTeX expressions; PDF Blob SHA-256 matched`)
+  await picker.selectOption('DEFENSE_RU.md')
+  await page.locator('.prose .katex').first().waitFor()
+  await click(page, 'Annotate document')
+}
+
+async function collaborate(owner, advisor, runs) {
+  await tab(owner, 'Notes')
+  await click(advisor, 'Annotate declaration')
+  await advisor.getByLabel('Annotation', { exact: true }).fill(`Check the converse. ${payload}`)
+  await click(advisor, 'Add annotation')
+  await owner.locator('.annotation').filter({ hasText: 'Check the converse.' }).waitFor()
+  const notes = (await api(owner, `${base}/annotations`)).body
+  assert(notes.some(n => n.anchor.endsWith('#Solution.exactIff') && n.body.includes(payload)))
+  await owner.getByLabel('Annotation', { exact: true }).fill('Check this edition.')
+  await click(owner, 'Add annotation')
+  await advisor.locator('.annotation').filter({ hasText: 'Check this edition.' }).waitFor()
+  const body = `Compare the two boundary values. ${payload}`
+  await advisor.getByLabel('Hint', { exact: true }).fill(body)
+  const [outbound] = await Promise.all([
+    advisor.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/hints')),
+    click(advisor, 'Send hint'),
+  ])
+  const { idempotency_key: key } = outbound.postDataJSON()
+  assert.match(key, /^[a-f\d]{8}-(?:[a-f\d]{4})-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i)
+  const hintsPath = join(runs, pilotID, 'hints.jsonl')
+  await owner.locator('.hint').filter({ hasText: body }).waitFor()
+  const hintID = 'h_' + hash(`${pilotID}:test-advisor:${key}`).slice(0, 24)
+  const events = readFileSync(hintsPath, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(e => e.hint_id === hintID)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].body, body)
+  assert.equal(events[0].status, 'queued')
+  await owner.locator('.notes summary').filter({ hasText: 'hints.jsonl' }).click()
+  await owner.locator('.notes pre').filter({ hasText: hintID }).waitFor()
+  await clean(owner, 'raw hints')
+  await advisor.getByLabel('Review stage').selectOption('7')
+  await advisor.getByLabel('Decision').selectOption('approve')
+  await advisor.getByLabel('Review comments').fill('Stage seven checked.')
+  await click(advisor, 'Record verdict')
+  await owner.locator('.verdict').filter({ hasText: 'Stage 07 · Approve' }).waitFor()
+  await owner.getByText('Scientific review verdict — does not set attested or authorize external publication', { exact: true }).waitFor()
+  assert.equal(await owner.locator('.verdict .warn').count(), 0)
+  await clean(advisor, 'annotations and review')
+  // Exercise the filesystem watcher with external lifecycle records on the
+  // disposable copy. No proof process is launched by this browser audit.
+  for (const status of ['delivered','acknowledged']) {
+    const event = { hint_id: hintID, status, wave: 1, ts_utc: new Date().toISOString() }
+    appendFileSync(hintsPath, JSON.stringify(event) + '\n')
+    await owner.locator('.hint .row').getByText(status, { exact: true }).waitFor()
+  }
+  appendFileSync(join(runs, pilotID, '07_referee/DEFENSE_RU.md'), `\n\n${payload}\n`)
+  await owner.locator('.annotation').filter({ hasText: 'Check this edition.' }).getByText('Stale').waitFor()
+  await advisor.locator('.verdict').getByText('Superseded').waitFor()
+  await tab(advisor, 'Paper')
+  await advisor.locator('.prose').filter({ hasText: payload }).waitFor()
+  await clean(advisor, 'untrusted Markdown')
+  await click(owner, 'Inbox')
+  await click(advisor, 'Inbox')
+  await advisor.getByLabel('Proposal title').fill('A uniform bound')
+  await advisor.getByLabel('Hypothesis').fill(`Does the estimate extend? ${payload}`)
+  await click(advisor, 'Submit proposal')
+  await owner.getByText('A uniform bound', { exact: true }).waitFor()
+  await clean(owner, 'inbox')
+  await click(owner, 'Promote')
+  await advisor.getByText('Promoted', { exact: true }).waitFor()
+  for (const page of [owner,advisor]) await click(page, 'Close')
+  console.log('SSE: hint append + external lifecycle, annotations, revisions, verdict, proposal and promotion passed')
+}
+async function ownerFlows(owner, advisor, runs) {
+  await click(owner, 'Run controls')
+  await owner.getByText('Hard Red Stop', { exact: true }).waitFor()
+  assert(await button(owner, 'Start').isDisabled())
+  assert(await button(owner, 'Stop').isDisabled())
+  await owner.getByLabel('Minutes', { exact: true }).fill('165')
+  await click(owner, 'Tighten cap')
+  await advisor.locator('.metrics').filter({ hasText: '165 min' }).waitFor()
+  await click(owner, 'Restart')
+  await click(owner, 'Confirm restart')
+  await owner.getByText(/Open .+ · requires admission/).waitFor()
+  const child = JSON.parse(readFileSync(join(runs, `${pilotID}-r1`, '01_intake/problem.json'), 'utf8'))
+  assert.equal(child.run_id, `${pilotID}-r1`)
+  assert.equal(child.budget_cap.max_wall_minutes, 180)
+  await click(owner, 'Close')
+  await click(owner, 'Account')
+  await click(owner, 'Audit log')
+  await owner.locator('.audit').getByText('Hard red stop').first().waitFor()
+  await capture(owner, 'audit-log')
+  await click(owner, 'Close')
+  await click(owner, 'Account')
+  await click(owner, 'Manage users')
+  const create = owner.locator('dialog details').filter({ hasText: 'New account' })
+  await create.locator('summary').click()
+  await create.getByLabel('Login').fill('reviewer')
+  await create.getByLabel('Password').fill(randomBytes(24).toString('base64url'))
+  await click(create, 'Create account')
+  await owner.locator('dialog summary').filter({ hasText: 'reviewer · advisor' }).waitFor()
+  await create.locator('summary').click()
+  const account = owner.locator('dialog details').filter({ hasText: 'test-advisor' })
+  await account.locator('summary').click()
+  await account.getByLabel('Disable account').check()
+  expectFailure(advisor, '/api/auth/me', 401)
+  await click(account, 'Update account')
+  await button(advisor, 'Sign in').waitFor()
+  await click(owner, 'Close')
+  await click(owner, 'Account')
+  await click(owner, 'Sign out')
+  await button(owner, 'Sign in').waitFor()
+}
+async function inspectOtherRuns(page) {
+  await page.locator('.run-row').filter({ hasText: 'BSU T-3' }).click()
+  await page.locator('.source[data-source="Challenge.lean"]').waitFor()
+  await tab(page, 'Paper')
+  await page.getByText('No paper or reports yet.').waitFor()
+  await tab(page, 'Notes')
+  await page.getByText('Requires a complete stage 06 or 07.').waitFor()
+  assert.equal(await button(page, 'Record verdict').count(), 0)
+  await clean(page, 'incomplete run')
+  for (const [name, file] of [['BSU T-2','DEFENSE_RU.md'],['Tuza 1981','BARRIER_REPORT.md'],['Quasar GD','DEFENSE_RU.md']]) {
+    await page.locator('.run-row').filter({ hasText: name }).click()
+    await page.locator('.map .vertex').first().waitFor()
+    await tab(page, 'Paper')
+    await page.getByLabel('Document', { exact: true }).selectOption(file)
+    await page.locator('.prose').waitFor()
+    await clean(page, name)
+    if (file === 'DEFENSE_RU.md') {
+      assert(await page.locator('.prose .katex').count() > 0)
+      assert.equal(await page.locator('.math-fallback').count(), 0, name)
+    }
+  }
+  await page.locator('.run-row').filter({ hasText: 'BSU T-1' }).click()
+  await ready(page)
+}
+
+mkdirSync('.audit', { recursive: true })
+bundles()
+await withPilot(async env => {
+  const unauthenticated = await env.http.get('/api/runs')
+  assert.equal(unauthenticated.status(), 401)
+  assert.equal((await unauthenticated.json()).error, 'unauthenticated')
+  const browser = await chromium.launch({ headless: true, executablePath: browserPath,
+    args: [`--ignore-certificate-errors-spki-list=${env.spki}`, '--disable-lcd-text', '--font-render-hinting=none'] })
+  try {
+    console.log(`Chromium ${browser.version()} · embedded HTTPS · unauthenticated /api/runs: expected 401`)
+    const owner = await signIn(browser, env, 'owner')
+    const index = (await api(owner, `${base}/lean`)).body
+    assert.deepEqual([index.nodes.length, index.nodes.flatMap(n => n.deps).length, index.claims.length], [20,54,3])
+    assert(index.claims.every(c => c.lean_decl === target))
+    await matrix(owner, 'owner', 'orca-obsidian', visuals)
+    await warm(owner, 'owner')
+    await matrix(owner, 'owner', 'warm-paper', visuals)
+    const advisor = await signIn(browser, env, 'advisor')
+    await security(owner, advisor)
+    await matrix(advisor, 'advisor', 'orca-obsidian', visuals)
+    await warm(advisor, 'advisor')
+    await matrix(advisor, 'advisor', 'warm-paper', visuals)
+    await inspectOtherRuns(advisor)
+    await graph(owner)
+    await documents(owner)
+    await collaborate(owner, advisor, env.runs)
+    await ownerFlows(owner, advisor, env.runs)
+    await clean(owner, 'logout')
+    await clean(advisor, 'session revoked')
+    assert.deepEqual(errors, [])
+    assert(negatives.every(e => e.http), 'Missing expected negative HTTP response')
+    const expected401 = 1 + negatives.filter(e => e.status === 401).length
+    const expected403 = negatives.filter(e => e.status === 403).length
+    const report = { chromium: browser.version(), visuals, expected401, expected403, errors }
+    writeFileSync('.audit/results.json', JSON.stringify(report, null, 2))
+    console.log(`${visuals.length} viewports; ${expected401} expected 401, ${expected403} expected 403; 0 unexpected HTTP/console/page errors, overflows or leaks`)
+  } catch (error) {
+    if (errors.length) console.error(errors)
+    for (const [i, context] of browser.contexts().entries()) {
+      await context.pages()[0]?.screenshot({ path: `.audit/failure-${i}.png` }).catch(() => {})
+    }
+    throw error
+  } finally { await browser.close() }
+})

@@ -1,0 +1,138 @@
+import { useState } from 'react'
+import { useData, useLive, useTask } from './live'
+import { date, pretty, runPath, type Audit, type Capabilities, type Run, type User } from './model'
+import { display } from './safety'
+import { Failure, Pending } from './ui'
+
+function BudgetForm({ run }: { run: Run }) {
+  const { api } = useLive()
+  const task = useTask()
+  const cap = run.budget_cap
+  const current = run.effective_budget
+  const [saved, setSaved] = useState(false)
+  const valid = current.max_waves > 0 && current.max_wall_minutes > 0 && run.stages[0] === 'complete'
+  return <form className="stack section-heading" onChange={() => setSaved(false)} onSubmit={e => {
+    e.preventDefault()
+    const data = new FormData(e.currentTarget)
+    void task.run(async () => {
+      await api.change(`${runPath(run.id)}/budget`, {
+        max_waves: Number(data.get('waves')), max_wall_minutes: Number(data.get('minutes')),
+      }, 'runs', 'PUT')
+      setSaved(true)
+    })
+  }}>
+    <h3>Budget for the next launch</h3>
+    <p>Intake cap: {cap.max_waves} waves · {cap.max_wall_minutes} min</p>
+    <fieldset disabled={!valid || task.busy} className="row budget" key={`${current.max_waves}-${current.max_wall_minutes}`}>
+      <label>Waves<input name="waves" type="number" min={1} max={current.max_waves} required defaultValue={current.max_waves} /></label>
+      <label>Minutes<input name="minutes" type="number" min={1} max={current.max_wall_minutes} required defaultValue={current.max_wall_minutes} /></label>
+      <button className="key">Tighten cap</button>
+    </fieldset>
+    {saved && <span role="status" className="ok">Budget saved</span>}
+    <Failure error={task.error} />
+  </form>
+}
+
+export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; choose: (id: string) => void }) {
+  const { api } = useLive()
+  const task = useTask()
+  const [stage, setStage] = useState(caps.stages[0] ?? 'admit')
+  const [confirm, setConfirm] = useState('')
+  const [notice, setNotice] = useState('')
+  const [child, setChild] = useState('')
+  const existing = ['04_proof/wave_state.json','04_proof/run_meta.json','04_proof/guard_state.json','05_verify/audit-receipt.json'].some(path => run.files[path])
+  const valid = run.stages[0] === 'complete' && run.integrity_ok
+  const enabled = valid && caps.stages.includes(stage) && (stage !== 'proof-run' || run.eligible_for_new_compute)
+  const disabled: Record<string, boolean> = {
+    start: run.running || !enabled, stop: !run.running, restart: caps.mode === 'readonly' || !(existing ? valid : enabled),
+  }
+  function execute(action: string) {
+    setNotice('')
+    setChild('')
+    if (confirm !== action) { setConfirm(action); return }
+    void task.run(async () => {
+      setConfirm('')
+      const result = await api.change<{ run_id: string; requires_admission: boolean }>(
+        `${runPath(run.id)}/actions/${action}`, action === 'stop' ? {} : { stage }, 'runs')
+      if (result.requires_admission) setChild(result.run_id)
+      else setNotice(action === 'stop' ? 'Stopped' : `${stage} launch accepted`)
+    })
+  }
+  return <div className="stack">
+    <strong>{display(run.id)} · {run.running ? 'Running' : 'Idle'}</strong>
+    {run.parent_run_id && <button className="link" onClick={() => choose(run.parent_run_id!)}>Parent: {display(run.parent_run_id)}</button>}
+    <label>Stage<select value={stage} disabled={task.busy} onChange={e => { setStage(e.target.value); setConfirm('') }}>
+      {['admit','proof-run','paper-run'].map(name => <option key={name} value={name}>{name}{!caps.stages.includes(name) && ' · unavailable'}</option>)}
+    </select></label>
+    {stage === 'proof-run' && !run.eligible_for_new_compute && <p>Not eligible for new proof computation. Check admission, clearance and prior output.</p>}
+    <p>{existing ? 'Restart preserves existing evidence and creates a child intake that requires admission.' : 'Restart stops any active stage, then starts the selected stage if this intake is still fresh.'}</p>
+    <div className="row">
+      {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off} onClick={() => execute(name)}>
+        {confirm === name ? `Confirm ${name}` : pretty(name)}
+      </button>)}
+    </div>
+    {child && <button className="link" onClick={() => choose(child)}>Open {display(child)} · requires admission</button>}
+    {notice && <span role="status">{notice}</span>}
+    <Failure error={task.error} />
+    <BudgetForm run={run} />
+    <div className="section-heading"><strong className="warn">Hard Red Stop</strong><p>External publication is locked for every account.</p></div>
+  </div>
+}
+
+function AccountForm({ account }: { account?: User }) {
+  const { api } = useLive()
+  const task = useTask()
+  const [saved, setSaved] = useState(false)
+  return <form className="stack" onChange={() => setSaved(false)} onSubmit={event => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const password = String(data.get('password'))
+    const role = data.get('role')
+    void task.run(async () => {
+      if (account) {
+        const patch = { role, disabled: data.has('disabled'), password: password || undefined }
+        await api.change(`/admin/users/${account.id}`, patch, 'admin', 'PATCH')
+        form.querySelector<HTMLInputElement>('input[type=password]')!.value = ''
+      } else {
+        await api.change('/admin/users', { role, login: data.get('login'), password }, 'admin')
+        form.reset()
+      }
+      setSaved(true)
+    })
+  }}>
+    {!account && <label>Login<input name="login" autoComplete="off" required maxLength={128} /></label>}
+    <label>Role<select name="role" defaultValue={account?.role ?? 'advisor'}><option>advisor</option><option>owner</option></select></label>
+    <label>{account ? 'Change password (optional)' : 'Password'}<input type="password" autoComplete="new-password" name="password" required={!account} placeholder="12–256 bytes" /></label>
+    {account && <label className="row"><input type="checkbox" name="disabled" defaultChecked={account.disabled} />Disable account</label>}
+    <button className="key" disabled={task.busy}>{account ? 'Update account' : 'Create account'}</button>
+    {saved && <span className="ok" role="status">Saved</span>}
+    <Failure error={task.error} />
+  </form>
+}
+export function Admin() {
+  const list = useData<User[]>('/admin/users', 'admin')
+  return <div className="stack">
+    <details><summary>New account</summary><AccountForm /></details>
+    <p>Role and password changes or disabling an account end its sessions.</p>
+    {list.data ? list.data.map(account => <details key={account.id}>
+      <summary>{display(account.login)} · {account.role}{account.disabled && ' · disabled'}</summary>
+      <AccountForm key={`${account.role}:${account.disabled}`} account={account} />
+    </details>) : <Pending {...list} />}
+  </div>
+}
+export function AuditLog() {
+  const [pages, setPages] = useState([0])
+  const list = useData<Audit[]>(`/audit?after_id=${pages.at(-1)}&limit=100`, 'audit')
+  if (!list.data) return <Pending {...list} />
+  const entries = list.data
+  return <div className="audit">
+    <div className="row"><button className="key" disabled={pages.length < 2} onClick={() => setPages(pages.slice(0, -1))}>Previous</button>
+      <button className="key" disabled={entries.length < 100} onClick={() => setPages([...pages, entries.at(-1)!.id])}>Next</button>
+      <span className="grow" /><button className="link" onClick={list.retry}>Refresh</button></div>
+    {entries.toReversed().map(item => <article key={item.id} className="entry">
+      <div className="row"><strong>{pretty(item.event)}</strong><span className="grow" /><small>{date(item.created_at)}</small></div>
+      <code>#{item.id} · Actor {item.actor_id ?? '—'}{item.target_id && ` → #${item.target_id}`} {display(item.run_id ?? '')} {item.hint_id}</code>
+    </article>)}
+  </div>
+}
