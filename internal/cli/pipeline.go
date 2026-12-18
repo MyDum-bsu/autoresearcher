@@ -41,6 +41,8 @@ func cmdProofRun(ctx context.Context, args []string, cfg runConfig) (int, error)
 	fs.StringVar(&opts.LeanRoot, "lean-root", "", "verification/lean directory")
 	fs.StringVar(&opts.WorkerCmd, "worker-cmd", "", "test worker shell command (isolated process group)")
 	fs.DurationVar(&opts.PollInterval, "poll-interval", 15*time.Second, "proof observation interval")
+	fs.IntVar(&opts.MaxWavesOverride, "max-waves-override", 0, "tighten wave cap (0 keeps intake cap)")
+	fs.IntVar(&opts.MaxWallMinutesOverride, "max-wall-minutes-override", 0, "tighten wall cap (0 keeps intake cap)")
 	if err := a.parse(fs, args, cfg.stderr); err != nil {
 		return 2, err
 	}

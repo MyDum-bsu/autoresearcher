@@ -18,6 +18,7 @@ import (
 type ProofOptions struct {
 	RunDir, PolicyPath, TelemetryDB, LeanRoot, WorkerCmd string
 	PollInterval                                         time.Duration
+	MaxWavesOverride, MaxWallMinutesOverride             int
 }
 
 var ErrGuardStop = errors.New("PROOF_GUARD_STOP")
@@ -66,15 +67,40 @@ func proofRun(ctx context.Context, opts ProofOptions, verify verifyFunc, minute 
 	if err := r.liveAdmission(ctx); err != nil {
 		return RunMeta{}, err
 	}
+	return r.launchProof(ctx, opts, verify, minute)
+}
+
+// Use a private execution copy: neither the admitted problem on disk nor its
+// clearance is rewritten. The worker and the guard see the same tighter cap.
+func (r run) tighten(opts ProofOptions) (*run, error) {
+	cap := &r.problem.BudgetCap
+	waves, wall := opts.MaxWavesOverride, opts.MaxWallMinutesOverride
+	if waves < 0 || waves > cap.MaxWaves || wall < 0 || wall > cap.MaxWallMinutes {
+		return nil, errors.New("proof budget override outside intake cap")
+	}
+	if waves > 0 {
+		cap.MaxWaves = waves
+	}
+	if wall > 0 {
+		cap.MaxWallMinutes = wall
+	}
+	return &r, nil
+}
+
+func (r *run) launchProof(ctx context.Context, opts ProofOptions, verify verifyFunc, minute time.Duration) (RunMeta, error) {
+	execution, err := r.tighten(opts)
+	if err != nil {
+		return RunMeta{}, err
+	}
 	if opts.LeanRoot != "" {
 		opts.LeanRoot, err = filepath.Abs(opts.LeanRoot)
 		if err != nil {
 			return RunMeta{}, err
 		}
 	}
-	c := &controller{run: r, verify: verify, opts: r.verifierOptions(opts.LeanRoot), limit: time.Duration(r.problem.BudgetCap.MaxWallMinutes) * minute}
+	c := &controller{run: execution, verify: verify, opts: r.verifierOptions(opts.LeanRoot), limit: time.Duration(execution.problem.BudgetCap.MaxWallMinutes) * minute}
 	if opts.TelemetryDB != "" {
-		c.store, err = openLedger(root.Name(), opts.TelemetryDB)
+		c.store, err = openLedger(r.root.Name(), opts.TelemetryDB)
 		if err != nil {
 			return RunMeta{}, err
 		}
@@ -83,7 +109,10 @@ func proofRun(ctx context.Context, opts ProofOptions, verify verifyFunc, minute 
 	if err := c.prepare(); err != nil {
 		return RunMeta{}, err
 	}
-	// Opening SQLite or scanning an initial proof can outlast the last
+	if err := syncHintsAtBoundary(c.root, 0); err != nil {
+		return RunMeta{}, err
+	}
+	// Opening SQLite, scanning or syncing hints can outlast the last
 	// seconds of a valid TTL. Recheck the signed bundle at the launch edge.
 	if err := r.freshClearance(); err != nil {
 		return RunMeta{}, err
@@ -165,7 +194,8 @@ func (c *controller) execute(parent context.Context, opts ProofOptions) (RunMeta
 		c.worker, err = localWorker(c.root, opts.WorkerCmd)
 	}
 	if err != nil {
-		return RunMeta{}, err
+		// Transport startup itself may consume a tightened wall budget.
+		return c.finish(time.Since(c.started), err, nil)
 	}
 	// Even a slow disk, SQLite lock or blocking verifier cannot delay the kill.
 	stopTimer := context.AfterFunc(ctx, func() { _ = c.worker.stop() })
@@ -178,6 +208,10 @@ func (c *controller) execute(parent context.Context, opts ProofOptions) (RunMeta
 		// Verify honours cancellation; reap its sandbox before returning.
 		<-c.checking
 	}
+	return c.finish(elapsed, err, stopErr)
+}
+
+func (c *controller) finish(elapsed time.Duration, err, stopErr error) (RunMeta, error) {
 	if elapsed >= c.limit || errors.Is(err, ErrGuardStop) {
 		if err == context.DeadlineExceeded {
 			err = nil
@@ -228,6 +262,12 @@ func (c *controller) observe(ctx context.Context, result *verification) (bool, e
 	// Even a winning wave must be counted and logged exactly once.
 	accepted := c.accept(result)
 	if err := c.charge(ctx, completed); err != nil {
+		return false, err
+	}
+	if err := syncHintsAtBoundary(c.root, c.guard.WavesCompleted); err != nil {
+		if c.capped() {
+			return false, errors.Join(ErrGuardStop, err)
+		}
 		return false, err
 	}
 	if accepted {

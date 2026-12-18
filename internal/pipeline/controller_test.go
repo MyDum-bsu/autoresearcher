@@ -275,6 +275,66 @@ func TestWorkerFailuresAndAdmissionFence(t *testing.T) {
 	}
 }
 
+func TestTighteningFinalizesGuardAndSyncsHints(t *testing.T) {
+	t.Parallel()
+	r := sample(t)
+	admit(t, r)
+	r.Put(t, hintLog, []byte(`{"hint_id":"H1","status":"queued","body":"use compactness"}`+"\n"))
+	cmd := runaway + `grep -q compactness 04_proof/hints_inbox.json
+printf '%s\n' '{"hint_id":"H1","wave":1,"ts_utc":"2026-12-01T01:00:00Z"}' >> 04_proof/hints_ack.jsonl
+until grep -q acknowledged hints.jsonl; do sleep 0.01; done
+wave 1
+wait`
+	o := proofOptions(r, cmd)
+	o.MaxWavesOverride = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	m, err := ProofRun(ctx, o)
+	g := expectStop(t, r, m, err)
+	if g.WavesCompleted != 1 || m.WavesUsed != 1 || string(load(t, r.Path(hintInbox))) != "[]" {
+		t.Fatal(g, m)
+	}
+}
+
+func TestNegativeBudgetOverridesRejected(t *testing.T) {
+	for _, o := range []ProofOptions{{MaxWallMinutesOverride: -1}, {MaxWavesOverride: -1}} {
+		if _, err := (run{}).tighten(o); err == nil {
+			t.Fatal("accepted negative budget")
+		}
+	}
+}
+
+func TestTightenedMoonshotStopsWithBarrier(t *testing.T) {
+	t.Parallel()
+	r := sample(t)
+	moonshot(t, r)
+	o := proofOptions(r, runaway+"echo 'sorry' > 04_proof/Solution/Main.lean\nwave 1\nwait")
+	o.MaxWavesOverride = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	m, err := ProofRun(ctx, o)
+	g := expectStop(t, r, m, err)
+	if g.ConsecutiveStallWaves != 0 || m.Status != barrier || m.WavesUsed != 1 {
+		t.Fatal(m, g)
+	}
+	must(t, fileExists(r.Path(barrierPath)))
+}
+
+func TestTightenedWallStop(t *testing.T) {
+	t.Parallel()
+	r := sample(t)
+	admit(t, r)
+	o := proofOptions(r, runaway+"wait")
+	o.MaxWallMinutesOverride = 1
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	m, err := proofRun(ctx, o, verifier.Verify, 350*time.Millisecond)
+	g := expectStop(t, r, m, err)
+	if g.WavesCompleted != 0 || m.WallMinutes != 1 {
+		t.Fatal(g, m)
+	}
+}
+
 func TestHerdrTransport(t *testing.T) {
 	// Exercise launch, standalone delivery, session rotation and cleanup without
 	// contacting real Herdr or a model. The terminal's turn never advances.
@@ -296,6 +356,10 @@ func TestHerdrTransport(t *testing.T) {
 				t.Fatal(m, err)
 			}
 			checkDelivery(t, r, bin, o.LeanRoot)
+			goal := string(load(t, filepath.Join(bin, "goal")))
+			if !strings.Contains(goal, hintInbox) || !strings.Contains(goal, hintACK) {
+				t.Fatal("missing boundary instructions")
+			}
 		})
 	}
 }

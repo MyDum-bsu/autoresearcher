@@ -29,8 +29,13 @@ func TestProofGuardCLI(t *testing.T) {
 	if b, err := os.ReadFile(r.Path("04_proof/BARRIER_REPORT.md")); err != nil || len(b) == 0 {
 		t.Fatal("missing barrier report", err)
 	}
+	checkCLIStoppedHandoff(t, flags)
+}
+
+func checkCLIStoppedHandoff(t *testing.T, flags []string) {
+	t.Helper()
 	check := append([]string{"pipeline-check"}, flags...)
-	out, stderr = admissionCommand(t, 0, append(check, "--through-stage", "4", "--json")...)
+	out, stderr := admissionCommand(t, 0, append(check, "--through-stage", "4", "--json")...)
 	var report pipeline.Report
 	if novelty.Decode([]byte(out), &report) != nil || report.Status != "PASS" || report.ThroughStage != 4 || report.Mode != "live" || stderr != "" {
 		t.Fatal(out, stderr)
@@ -38,6 +43,26 @@ func TestProofGuardCLI(t *testing.T) {
 	out, stderr = admissionCommand(t, 2, check...)
 	if !strings.Contains(out, "through stage 7") || !strings.Contains(stderr, "stage 5") {
 		t.Fatal(out, stderr)
+	}
+}
+
+func TestProofCLIOnlyTightens(t *testing.T) {
+	t.Parallel()
+	r := runfixture.New(t)
+	flags := []string{"--run-dir", r.Dir, "--clearance-policy", r.K.Config.PolicyPath}
+	admissionCommand(t, 0, append([]string{"admit"}, flags...)...)
+	args := append([]string{"proof-run", "--worker-cmd", `echo '{"waves_completed":1}' > marker && mv marker 04_proof/wave_state.json`}, flags...)
+	for _, flag := range []string{"--max-waves-override", "--max-wall-minutes-override"} {
+		for _, val := range []string{"-1", "999"} {
+			_, stderr := admissionCommand(t, 2, append(args, flag+"="+val)...)
+			if val == "999" && !strings.Contains(stderr, "outside intake cap") {
+				t.Fatal(stderr)
+			}
+		}
+	}
+	out, _ := admissionCommand(t, 3, append(args, "--max-waves-override", "1", "--max-wall-minutes-override", "1")...)
+	if !strings.Contains(out, "budget_exhausted") {
+		t.Fatal(out)
 	}
 }
 
