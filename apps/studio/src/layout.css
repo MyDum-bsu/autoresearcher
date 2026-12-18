@@ -17,7 +17,7 @@
 }
 .run-row[aria-current="true"] { background: var(--surface); }
 .run-caption { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.run-caption strong, .run-caption > span, .mast h1, .account strong, .run-name strong, .event > summary span {
+.run-caption strong, .run-caption > span, .mast h1, .account strong, .run-name strong {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .run-caption strong { font-size: 14px; color: var(--ink); }
@@ -29,41 +29,52 @@
 .run-row[aria-current="true"] .run-caption > span { color: var(--muted); }
 .fraction { color: var(--soft); text-align: right; font-weight: 400; font-size: 11.5px; padding-top: 2px; }
 .dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--soft); }
-.dot.verified, .dot.complete { background: var(--accent); }
-.dot.barrier, .dot.invalid, .dot.conflict { background: var(--negative); }
-.dot.running, .dot.open, .dot.partial { background: var(--warning); }
-.dot.missing { background: var(--line); }
+.dot.verified, .dot.complete { background: var(--verified); }
+.dot.barrier { background: var(--negative); }
+.dot.invalid, .dot.conflict { background: var(--invalid); }
+.dot.running, .dot.open, .dot.partial, .dot.admitted { background: var(--warning); }
+.dot.missing, .dot.pending { background: transparent; border: 1px solid var(--marker); }
 .run-row .dot { margin-top: 7px; }
-.connection { display: flex; align-items: center; gap: 10px; padding: 16px 18px; color: var(--soft); font-size: 12px; border-top: 1px solid var(--rule); }
+.connection { display: flex; align-items: center; gap: 9px; padding: 8px 10px 8px 18px; color: var(--soft); font-size: 12px; border-top: 1px solid var(--rule); }
 .harness { flex: 1; }
 .mast { gap: 4px; padding: 0 14px 0 16px; }
+.mast[data-tauri-drag-region] { user-select: none; padding-right: 6px; }
+.gateway:has(.gateway-header) { padding-top: 56px; }
+.gateway-header { position: fixed; inset: 0 0 auto; justify-content: flex-end; }
+.window-controls { display: flex; align-items: center; gap: 2px; margin-left: 6px; border-left: 1px solid var(--line); padding-left: 6px; }
+.window-controls .icon { width: 32px; height: 30px; border-radius: var(--radius-xs); }
+.window-controls svg.lucide { width: 15px; height: 15px; stroke-width: 1.5; }
+.window-controls .icon:last-child:hover { background: color-mix(in srgb, var(--negative) 20%, var(--panel)); color: var(--ink); }
 .mast h1 { flex: 1; font-size: 14px; line-height: 22px; letter-spacing: 0; font-weight: 500; color: var(--ink); margin-right: 8px; }
 .mast h1:not(:empty)::before { content: '/'; color: var(--soft); margin: 0 15px 0 5px; }
 .mast .dot { position: absolute; top: 4px; right: 4px; }
 .run-name, .control, .account { display: flex; align-items: center; gap: 7px; height: 32px; white-space: nowrap; }
 .run-name { font-size: 14px; color: var(--ink); max-width: 25%; flex: none; }
 .run-name > svg, .account svg:last-child { width: 13px; opacity: .8; }
-.account { margin-left: 5px; font-size: 13px; }
+.account { margin-left: 3px; font-size: 13px; gap: 5px; }
 .account > svg:first-child { display: none; }
-.account span { color: var(--soft); font-weight: 400; }
+.account span { color: var(--muted); font-size: 11px; font-weight: 450; padding: 1px 5px; background: var(--lift); border-radius: var(--radius-xs); }
 .account strong { color: var(--ink); max-width: 118px; }
 .stage-rail { height: 44px; flex: none; display: flex; align-items: stretch; justify-content: space-between; padding: 0 20px 0 14px; gap: 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .stage-rail nav, .metrics { display: flex; align-items: center; }
 .stage-rail nav { flex: 1; min-width: 0; max-width: 845px; }
-.stage-rail button { display: flex; align-items: center; gap: 5px; padding: 0 7px; height: 100%; font-size: 12.5px; border-radius: 0; }
+.stage-rail button { display: flex; align-items: center; gap: 5px; padding: 0 6px; height: 30px; font-size: 12.5px; border-radius: var(--radius-sm); }
 .stage-rail button:not(:last-child) { flex: 1; }
 .stage-rail button:not(:last-child)::after { content: ''; height: 1px; background: var(--line); margin-left: 4px; flex: 1; }
 .stage-rail button span:first-of-type { font: 11.5px var(--mono); color: var(--soft); }
-.stage-rail button:has(.complete) { color: var(--ink); }
-.metrics { gap: 16px; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
-.metrics span:first-child { display: flex; gap: 5px; align-items: center; font: 500 13px 'IBM Plex Sans Variable', sans-serif; }
-.metrics svg { width: 15px; }
+.stage-rail button.complete, .stage-rail button.partial { color: var(--ink); }
+.stage-rail button.missing { color: var(--soft); }
+.stage-rail button.barrier, .stage-rail button.invalid { background: color-mix(in srgb, var(--negative) 12%, var(--surface)); color: var(--ink); }
+.stage-rail button.invalid { background: color-mix(in srgb, var(--invalid) 15%, var(--surface)); }
+.stage-rail .dot { width: 7px; height: 7px; }
+.metrics { gap: 14px; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
+.metrics .run-status { display: flex; gap: 6px; align-items: center; color: var(--ink); font: 500 13px 'IBM Plex Sans Variable', sans-serif; }
 .desk { display: flex; flex: 1; min-height: 0; }
 .workspace { flex: 1; min-width: 0; display: grid; grid-template-rows: 46px minmax(0, 1fr); background: var(--canvas); }
 .workspace.split { grid-template-rows: 46px minmax(0, 1.24fr) minmax(0, 1fr); }
 .tools { border-bottom: 0; gap: 9px; padding: 0 18px 0 21px; }
-.modes, .zoom { display: inline-flex; align-items: center; padding: 2px; background: var(--well); border-radius: 6px; box-shadow: 0 0 0 1px var(--rule); }
-.modes button { padding: 4px 12px; font-size: 12.5px; border-radius: 4px; }
+.modes, .zoom { display: inline-flex; align-items: center; padding: 2px; background: var(--well); border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--rule); }
+.modes button { padding: 4px 12px; font-size: 12.5px; border-radius: var(--radius-xs); }
 .modes button[aria-pressed="true"] { background: var(--lift); box-shadow: inset 0 0 0 1px var(--line); }
 .inspector { flex: 0 0 380px; background: var(--panel); border-left: 1px solid var(--line); }
 .inspector > .bar { padding: 0 10px 0 14px; }
@@ -75,7 +86,7 @@
   .stage-rail button { gap: 4px; padding: 0 5px; }
   .metrics { gap: 12px; }
 }
-@media (min-width: 1001px) and (max-width: 1210px), (max-width: 960px) {
+@media (min-width: 1001px) and (max-width: 1250px), (max-width: 1000px) {
   .stage-rail nav { max-width: 540px; }
   .stage-rail button span:last-child { display: none; }
 }

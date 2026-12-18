@@ -373,15 +373,56 @@ func TestStalePasswordCheckCannotCreateSession(t *testing.T) {
 	wantEvents(t, a.db, AuditUserCreated, AuditUserDisabled, AuditLoginDisabled, AuditUserUpdated)
 }
 
-func TestAppearancePreferencesJSON(t *testing.T) {
-	for _, p := range []AppearancePreferences{{"orca-obsidian", 0, "emerald", "standard"}, {"graphite", 2, "neutral", "crisp"},
-		{"high-contrast", 1, "sage", "high"}, {"warm-paper", -2, "amber", "standard"}, {"warm-paper", -1, "terracotta", "high"}} {
+func checkPreferences(t *testing.T, got, want AppearancePreferences) {
+	t.Helper()
+	equal(t, got.Preset, want.Preset)
+	equal(t, got.SurfaceTone, want.SurfaceTone)
+	equal(t, got.Accent, want.Accent)
+	equal(t, got.Contrast, want.Contrast)
+	equal(t, got.ActiveThemeID, want.ActiveThemeID)
+	if !slices.Equal(got.CustomThemes, want.CustomThemes) {
+		t.Fatal("saved themes differ")
+	}
+}
+
+func TestAppearanceLegacy(t *testing.T) {
+	for _, tc := range [][4]string{{"orca-obsidian", "emerald", "dark", "neutral"}, {"graphite", "neutral", "dark", "neutral"},
+		{"high-contrast", "sage", "dark", "sage"}, {"warm-paper", "amber", "light", "ochre"}} {
+		var p AppearancePreferences
+		data := fmt.Sprintf(`{"preset":%q,"surface_tone":1,"accent":%q,"contrast":"high"}`, tc[0], tc[1])
+		mustOK(t, json.Unmarshal([]byte(data), &p))
+		checkPreferences(t, p, AppearancePreferences{Preset: tc[2], SurfaceTone: 1, Accent: tc[3], Contrast: "high"})
+	}
+}
+
+func TestCustomThemes(t *testing.T) {
+	p := AppearancePreferences{Preset: "light", Accent: "#fa01Ab", Contrast: "crisp", ActiveThemeID: "id0"}
+	for i := range 12 {
+		p.CustomThemes = append(p.CustomThemes, CustomTheme{fmt.Sprintf("id%d", i), fmt.Sprintf("Paper %d", i), "light", 0, p.Accent, p.Contrast})
+	}
+	for _, accent := range []string{"neutral", "stone", "ochre", "slate", "terracotta", "sage", "#fa01Ab"} {
+		p.Accent, p.CustomThemes[0].Accent = accent, accent
 		data, err := json.Marshal(p)
 		mustOK(t, err)
 		var got AppearancePreferences
 		mustOK(t, json.Unmarshal(data, &got))
-		equal(t, got, p)
+		checkPreferences(t, got, p)
 	}
+	data, err := json.Marshal(p)
+	mustOK(t, err)
+	for _, pair := range [][2]string{{"id1\"", "id0\""}, {"id0", "dangling"}, {"id1\"", "../bad\""}, {"Paper 0", "  "},
+		{"Paper 0", `bad\nname`}, {"Paper 0", strings.Repeat("A", 65)}, {`"base":"light"`, `"base":"graphite"`},
+		{`"base":"light",`, `"base":"light","extra":1,`}, {`"base":"light","surface_tone":0`, `"base":"light"`},
+		{`"base":"light","surface_tone":0`, `"base":"light","surface_tone":3`}, {`"#fa01Ab"`, `"#123"`},
+		{"#fa01Ab", "#fa01Ab00"}, {"#fa01Ab", "#zzzzzz"}, {"#fa01Ab", "emerald"}, {"#fa01Ab", "amber"}} {
+		var got AppearancePreferences
+		wantErr(t, json.Unmarshal([]byte(strings.Replace(string(data), pair[0], pair[1], 1)), &got), ErrInvalidPreferences)
+	}
+	p.CustomThemes = append(p.CustomThemes, CustomTheme{"extra", "Extra", "dark", 2, "slate", "high"})
+	wantErr(t, p.Validate(), ErrInvalidPreferences)
+}
+
+func TestAppearancePreferencesJSON(t *testing.T) {
 	const good = `{"preset":"graphite","surface_tone":0,"accent":"sage","contrast":"standard"}`
 	for _, pair := range [][2]string{{"graphite", "unknown"}, {":0", ":3"}, {":0", ":-3"}, {":0", ":null"}, {":0", ":0.1"},
 		{`"surface_tone":0,`, ""}, {"sage", "red"}, {"standard", "low"}, {"}", `,"theme":"a"}`}} {

@@ -50,6 +50,17 @@ function monitor(page, url) {
     if (failure !== 'net::ERR_ABORTED') errors.push(`${failure}: ${new URL(req.url()).pathname}`)
   })
 }
+const picker = (page, name) => page.getByRole('combobox', { name, exact: true })
+async function pick(page, name, option) {
+  const trigger = picker(page, name)
+  assert.equal(await trigger.getAttribute('aria-haspopup'), 'listbox')
+  await trigger.click()
+  const menu = page.getByRole('listbox', { name, exact: true })
+  const bounds = await menu.boundingBox()
+  assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width && bounds.y >= 0 && bounds.y + bounds.height <= page.viewportSize().height)
+  await menu.getByRole('option', { name: option, exact: true }).click()
+  await menu.waitFor({ state: 'detached' })
+}
 async function ready(page) {
   await page.locator('.run-row[aria-current="true"]').filter({ hasText: 'BSU T-1' }).waitFor()
   await page.locator('.source .line[data-line="150"]').waitFor()
@@ -60,6 +71,12 @@ async function ready(page) {
 async function signIn(browser, env, role) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1 })
   monitor(page, env.url)
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('select')) console.error('Native select mounted')
+      if (document.querySelector('[data-tauri-drag-region],.window-controls')) console.error('Browser acquired desktop chrome')
+    }).observe(document, { subtree: true, childList: true })
+  })
   expectFailure(page, '/api/auth/me', 401)
   await page.goto(env.url)
   await button(page, 'Sign in').waitFor()
@@ -78,7 +95,16 @@ async function signIn(browser, env, role) {
   const valid = (await page.context().cookies()).some(c => c.name === 'studio_session' && c.secure && c.httpOnly && c.sameSite === 'Lax')
   assert(valid, 'Expected HttpOnly, Secure, SameSite=Lax session')
   assert.equal(await button(page, 'Run controls').count(), role === 'owner' ? 1 : 0)
-  assert.equal(await page.locator('html').getAttribute('data-preset'), 'orca-obsidian')
+  assert.equal(await page.locator('html').getAttribute('data-preset'), 'dark')
+  assert.equal(await page.locator('.mast [aria-label="Appearance"],.mast [aria-label="Settings"],select').count(), 0)
+  assert.equal(await page.locator('.sidebar [aria-label="Settings"]').count(), 1)
+  assert.equal(await page.locator('.account strong').innerText(), user.login)
+  if (role === 'owner') {
+    assert.equal(await page.locator('.account').textContent(), 'owner')
+    assert.equal(await page.locator('.account').getAttribute('title'), 'owner')
+  }
+  const prefs = (await api(page, '/api/me/preferences')).body
+  assert.deepEqual(prefs, { preset: 'dark', accent: 'neutral', contrast: 'standard', surface_tone: 0, custom_themes: [] })
   return page
 }
 async function api(page, path, method = 'GET', data) {
@@ -110,8 +136,8 @@ async function security(owner, advisor) {
   assert.equal(log.filter(e => e.event === 'hard_red_stop').length, 2)
   assert(!/password_hash|csrf_token|studio_session/.test(JSON.stringify(log)))
   await click(advisor, 'Account')
-  assert.equal(await button(advisor, 'Manage users').count(), 0)
-  assert.equal(await button(advisor, 'Audit log').count(), 0)
+  assert.deepEqual(await advisor.locator('.settings-tabs button').allTextContents(), ['Appearance','Account'])
+  assert.equal(await button(advisor, 'Users & Audit').count(), 0)
   await click(advisor, 'Close')
 }
 async function preference(page, operation) {
@@ -122,23 +148,71 @@ async function preference(page, operation) {
   assert.equal(response.status(), 200)
   await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor()
 }
-async function warm(page, role) {
-  await click(page, 'Appearance')
-  const dialog = page.getByRole('dialog')
-  if (role === 'owner') {
-    await capture(page, 'appearance')
-    await preference(page, () => dialog.getByRole('slider', { name: 'Surface tone' }).press('ArrowRight'))
-    await preference(page, () => dialog.getByRole('button', { name: /^sage$/i }).click())
-    await preference(page, () => dialog.getByRole('combobox', { name: 'Contrast' }).selectOption('crisp'))
-    assert.deepEqual((await api(page, '/api/me/preferences')).body, { preset: 'orca-obsidian', contrast: 'crisp', surface_tone: 1, accent: 'sage' })
-    await preference(page, () => click(dialog, 'Reset to preset'))
-  }
-  await preference(page, () => dialog.getByRole('combobox', { name: 'Preset' }).selectOption('warm-paper'))
-  await page.locator('html[data-preset="warm-paper"]').waitFor()
+async function customTheme(page, dialog) {
+  await capture(page, 'appearance')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await picker(page, 'Contrast').click()
+  await capture(page, 'settings-mobile')
+  await page.keyboard.press('Escape')
+  assert(await dialog.isVisible())
+  await page.setViewportSize(viewport)
+  assert.deepEqual(await dialog.locator('.settings-tabs button').allTextContents(), ['Appearance','Account','Users & Audit'])
+  assert.deepEqual(await dialog.locator('.modes button').allTextContents(), ['Dark','Light'])
+  assert.deepEqual(await dialog.locator('.swatches button').allTextContents(), ['Neutral','Warm Stone','Ochre','Slate','Terracotta','Sage'])
+  await preference(page, () => dialog.getByRole('slider', { name: 'Surface tone' }).press('ArrowRight'))
+  await preference(page, () => click(dialog, 'Sage'))
+  const contrast = picker(page, 'Contrast')
+  await contrast.press('ArrowDown')
+  await page.getByRole('listbox').waitFor()
+  await contrast.press('Escape')
+  assert.equal(await contrast.getAttribute('aria-expanded'), 'false')
+  assert.equal(await contrast.innerText(), 'Standard')
+  await contrast.click()
+  await page.getByRole('heading', { name: 'Settings' }).click()
+  assert.equal(await contrast.getAttribute('aria-expanded'), 'false')
+  await contrast.press('ArrowUp')
+  await contrast.press('ArrowUp')
+  await preference(page, () => contrast.press('Enter'))
+  const read = async () => (await api(page, '/api/me/preferences')).body
+  assert.deepEqual(await read(), { preset: 'dark', contrast: 'crisp', surface_tone: 1, accent: 'sage', custom_themes: [] })
+  await dialog.getByLabel('Custom accent').fill('#12XX')
+  assert(await button(dialog, 'Apply hex').isDisabled())
+  await dialog.getByLabel('Custom accent').fill('#C3BEC4')
+  await preference(page, () => click(dialog, 'Apply hex'))
+  await dialog.getByLabel('Theme name').fill('Late evening')
+  await preference(page, () => click(dialog, 'Save as custom theme'))
+  const saved = await read(), id = saved.active_theme_id
+  assert(id)
+  assert.deepEqual(saved.custom_themes, [{ id, name: 'Late evening', base: 'dark', surface_tone: 1, contrast: 'crisp', accent: '#C3BEC4' }])
+  await preference(page, () => click(dialog, 'Light'))
   await page.reload()
   await ready(page)
-  await page.locator('html[data-preset="warm-paper"]').waitFor()
-  assert.equal((await api(page, '/api/me/preferences')).body.preset, 'warm-paper')
+  await click(page, 'Settings')
+  await preference(page, () => click(dialog, 'Late evening'))
+  assert.deepEqual(await read(), saved)
+  await page.reload()
+  await ready(page)
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--accent') === '#C3BEC4')
+  await click(page, 'Settings')
+  assert.equal(await button(dialog, 'Late evening').getAttribute('aria-pressed'), 'true')
+  assert.equal(await contrast.innerText(), 'Crisp')
+  await capture(page, 'custom-theme')
+  await click(dialog, 'Delete Late evening')
+  await preference(page, () => click(dialog, 'Delete'))
+  assert.deepEqual((await read()).custom_themes, [])
+  await preference(page, () => click(dialog, 'Reset to base'))
+  console.log('Settings: keyboard listbox, custom hex, create, switch, reload, restore and delete passed')
+}
+async function warm(page, role) {
+  await click(page, 'Settings')
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  if (role === 'owner') await customTheme(page, dialog)
+  await preference(page, () => click(dialog, 'Light'))
+  await page.locator('html[data-preset="light"]').waitFor()
+  await page.reload()
+  await ready(page)
+  await page.locator('html[data-preset="light"]').waitFor()
+  assert.deepEqual((await api(page, '/api/me/preferences')).body, { preset: 'light', surface_tone: 0, accent: 'neutral', contrast: 'standard', custom_themes: [] })
 }
 async function graph(page) {
   for (const key of ['[',']']) {
@@ -154,13 +228,15 @@ async function graph(page) {
   await search.press('Enter')
   await page.keyboard.press('2')
   await page.locator('.workspace.graph').waitFor()
-  const scope = page.getByLabel('Graph scope')
-  await scope.selectOption('All')
+  const scope = name => pick(page, 'Graph scope', name)
+  await scope('All declarations')
   assert.equal(await page.locator('.map .vertex').count(), 20)
   assert.equal(await page.locator('.map g > path.edge').count(), 54)
-  assert.equal(await page.locator('.map [aria-label^="Challenge.vADR "] rect').getAttribute('rx'), '0')
-  assert(Number(await page.locator('.map [aria-label^="Solution.exactIff "] rect').getAttribute('rx')) > 0)
-  await scope.selectOption('Overview')
+  assert.equal(await page.locator('.map [aria-label^="Challenge.vADR "] rect').getAttribute('rx'), '6')
+  assert.equal(await page.locator('.map [aria-label^="Solution.exactIff "] rect').getAttribute('rx'), '8')
+  assert.deepEqual(await page.locator('.legend').allTextContents(), ['Definition','Theorem','Verified','Open','Barrier'])
+  assert.match(await page.locator('.node-status').innerText(), /Verified/)
+  await scope('Overview')
   await click(page, 'Zoom in')
   assert.equal(await page.locator('.zoom [title="Reset zoom"]').innerText(), '125%')
   const map = await page.locator('.map').boundingBox()
@@ -173,12 +249,15 @@ async function graph(page) {
   assert.notEqual(await root.getAttribute('transform'), before)
   await click(page, 'Fit canvas')
   await page.locator('.map [aria-label^="Challenge.vADR "]').click()
-  assert.equal(await page.getByLabel('Lean file').inputValue(), 'Challenge.lean')
+  assert.equal(await picker(page, 'Lean file').innerText(), 'Challenge.lean')
   await page.locator('.map [aria-label^="Solution.exactIff "]').click()
-  await scope.selectOption('Neighbors')
+  await scope('Selected and neighbors')
   assert.equal(await page.locator('.vertex').count(), 6)
-  await scope.selectOption('Overview')
-  assert.equal(await page.getByLabel('Lean file').inputValue(), 'Solution/Main.lean')
+  await scope('Overview')
+  assert.equal(await picker(page, 'Lean file').innerText(), 'Solution/Main.lean')
+  await pick(page, 'Lean file', 'Challenge.lean')
+  await pick(page, 'Lean file', 'Solution/Main.lean')
+  await pick(page, 'Declaration', '150 · exactIff')
   assert.equal(await page.locator('.source .line').count(), 10)
   await click(page, 'Full file')
   assert(await page.locator('.source .line').count() > 200)
@@ -205,8 +284,8 @@ async function graph(page) {
   await clean(page, 'paper.tex')
 }
 async function documents(page) {
-  const picker = page.getByLabel('Document', { exact: true })
-  await picker.selectOption('DEFENSE_RU.md')
+  const document = name => pick(page, 'Document', name)
+  await document('DEFENSE_RU.md')
   await page.locator('.prose .katex').first().waitFor()
   const math = await page.locator('.prose .katex').count()
   assert(math > 50)
@@ -216,11 +295,11 @@ async function documents(page) {
   await capture(page, 'defense-ru')
   await click(page, 'Close')
   for (const file of ['FORMALIST_AUDIT.md','REFEREE_AUDIT.md']) {
-    await picker.selectOption(file)
+    await document(file)
     await page.locator('.paper-scroll .prose').waitFor()
     await clean(page, file)
   }
-  await picker.selectOption('paper.pdf')
+  await document('paper.pdf')
   const frame = page.locator('.pdf iframe')
   await frame.waitFor()
   const src = await frame.getAttribute('src')
@@ -253,7 +332,7 @@ async function documents(page) {
   assert(painted, 'PDF page did not paint both paper and ink')
   await capture(page, 'paper-pdf')
   console.log(`Defense: ${math} KaTeX expressions; PDF Blob SHA-256 matched`)
-  await picker.selectOption('DEFENSE_RU.md')
+  await document('DEFENSE_RU.md')
   await page.locator('.prose .katex').first().waitFor()
   await click(page, 'Annotate document')
 }
@@ -261,6 +340,7 @@ async function documents(page) {
 async function collaborate(owner, advisor, runs) {
   await tab(owner, 'Notes')
   await click(advisor, 'Annotate declaration')
+  await pick(advisor, 'Anchor', 'Solution.exactIff')
   await advisor.getByLabel('Annotation', { exact: true }).fill(`Check the converse. ${payload}`)
   await click(advisor, 'Add annotation')
   await owner.locator('.annotation').filter({ hasText: 'Check the converse.' }).waitFor()
@@ -287,8 +367,9 @@ async function collaborate(owner, advisor, runs) {
   await owner.locator('.notes summary').filter({ hasText: 'hints.jsonl' }).click()
   await owner.locator('.notes pre').filter({ hasText: hintID }).waitFor()
   await clean(owner, 'raw hints')
-  await advisor.getByLabel('Review stage').selectOption('7')
-  await advisor.getByLabel('Decision').selectOption('approve')
+  await pick(advisor, 'Review stage', 'Stage 07 · Referee')
+  assert(await button(advisor, 'Record verdict').isDisabled())
+  await pick(advisor, 'Decision', 'Approve')
   await advisor.getByLabel('Review comments').fill('Stage seven checked.')
   await click(advisor, 'Record verdict')
   await owner.locator('.verdict').filter({ hasText: 'Stage 07 · Approve' }).waitFor()
@@ -325,6 +406,12 @@ async function ownerFlows(owner, advisor, runs) {
   await owner.getByText('Hard Red Stop', { exact: true }).waitFor()
   assert(await button(owner, 'Start').isDisabled())
   assert(await button(owner, 'Stop').isDisabled())
+  const stages = picker(owner, 'Stage')
+  await stages.click()
+  assert.equal(await owner.getByRole('option').count(), 3)
+  await owner.getByRole('option').filter({ hasText: 'proof-run' }).click()
+  await owner.getByText(/Proof unavailable/).waitFor()
+  await capture(owner, 'run-controls')
   await owner.getByLabel('Minutes', { exact: true }).fill('165')
   await click(owner, 'Tighten cap')
   await advisor.locator('.metrics').filter({ hasText: '165 min' }).waitFor()
@@ -336,14 +423,15 @@ async function ownerFlows(owner, advisor, runs) {
   assert.equal(child.budget_cap.max_wall_minutes, 180)
   await click(owner, 'Close')
   await click(owner, 'Account')
-  await click(owner, 'Audit log')
+  await click(owner, 'Users & Audit')
   await owner.locator('.audit').getByText('Hard red stop').first().waitFor()
   await capture(owner, 'audit-log')
   await click(owner, 'Close')
   await click(owner, 'Account')
-  await click(owner, 'Manage users')
+  await click(owner, 'Users & Audit')
   const create = owner.locator('dialog details').filter({ hasText: 'New account' })
   await create.locator('summary').click()
+  await pick(owner, 'Role', 'advisor')
   await create.getByLabel('Login').fill('reviewer')
   await create.getByLabel('Password').fill(randomBytes(24).toString('base64url'))
   await click(create, 'Create account')
@@ -360,9 +448,65 @@ async function ownerFlows(owner, advisor, runs) {
   await click(owner, 'Sign out')
   await button(owner, 'Sign in').waitFor()
 }
+async function quasar(page) {
+  await tab(page, 'Verify')
+  const statement = page.locator('.claim-map .statement')
+  for (const [number, label, count] of [[1,'thm:elementary',4],[3,'thm:increasing',8]]) {
+    await click(page, `Claim ${number}`)
+    await page.getByText(label, { exact: true }).waitFor()
+    await statement.locator('.katex').first().waitFor()
+    assert.equal(await statement.locator('.katex').count(), count)
+    assert.equal(await statement.locator('.katex-error,.math-fallback').count(), 0)
+    const text = await statement.textContent()
+    assert.doesNotMatch(text, /\\|UnitPair|Formula unavailable/)
+    assert.match(text, number === 1 ? /ρ/ : /μ/)
+    await statement.scrollIntoViewIfNeeded()
+    await capture(page, `quasar-claim-${number}`)
+  }
+  const checkWidth = async () => {
+    await statement.locator('.katex-display').first().waitFor()
+    const math = await statement.evaluate(async box => {
+      await document.fonts.ready
+      const displays = [...box.querySelectorAll('.katex-display')]
+      const parent = box.getBoundingClientRect()
+      const fits = [...box.querySelectorAll('.formula')].every(el => {
+        const rect = el.getBoundingClientRect()
+        return rect.left >= parent.left - 1 && rect.right <= parent.right + 1
+      })
+      const visible = displays.every(el => {
+        const rect = el.getBoundingClientRect(), ink = el.querySelector('.katex-html')
+        if (el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX !== 'auto') return false
+        el.scrollLeft = 0
+        const start = ink.getBoundingClientRect().left
+        el.scrollLeft = el.scrollWidth
+        const end = ink.getBoundingClientRect().right
+        el.scrollLeft = 0
+        return start >= rect.left - 1 && end <= rect.right + 1 && el.scrollHeight <= el.clientHeight + 1
+      })
+      return { displays: displays.length, fits, visible, overflow: box.scrollWidth - box.clientWidth }
+    })
+    assert.deepEqual(math, { displays: 2, fits: true, visible: true, overflow: 0 })
+  }
+  await checkWidth()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await click(page, 'Open inspector')
+  await checkWidth()
+  await statement.scrollIntoViewIfNeeded()
+  await capture(page, 'quasar-claim-3-mobile')
+  await click(page, 'Collapse inspector')
+  await page.setViewportSize(viewport)
+  await statement.waitFor()
+  console.log('Quasar GD: Claims 1/3 · 12 expressions, 2 display equations · 0 raw macros, errors or clipped edges')
+}
+
 async function inspectOtherRuns(page) {
   await page.locator('.run-row').filter({ hasText: 'BSU T-3' }).click()
   await page.locator('.source[data-source="Challenge.lean"]').waitFor()
+  await page.locator('.event[data-stage="3"] .takeaway').filter({ hasText: 'Stage 03 partial · awaiting falsification receipt' }).waitFor()
+  await page.locator('.event[data-stage="3"] .event-state').filter({ hasText: 'In progress' }).waitFor()
+  await page.locator('.stage-rail button.partial').waitFor()
+  assert.equal(await page.locator('.event-state .dot.missing').count(), 5)
+  await capture(page, 'falsify-partial')
   await tab(page, 'Paper')
   await page.getByText('No paper or reports yet.').waitFor()
   await tab(page, 'Notes')
@@ -372,8 +516,15 @@ async function inspectOtherRuns(page) {
   for (const [name, file] of [['BSU T-2','DEFENSE_RU.md'],['Tuza 1981','BARRIER_REPORT.md'],['Quasar GD','DEFENSE_RU.md']]) {
     await page.locator('.run-row').filter({ hasText: name }).click()
     await page.locator('.map .vertex').first().waitFor()
+    if (name === 'Tuza 1981') {
+      await page.locator('.event[data-stage="4"] .takeaway').filter({ hasText: 'Barrier documented · 3/3 waves' }).waitFor()
+      await page.locator('.run-status').filter({ hasText: 'Blocked at Proof · Barrier' }).waitFor()
+      assert.match(await page.locator('.stage-rail button.barrier').getAttribute('title'), /Blocked/)
+      await capture(page, 'proof-barrier')
+    }
+    if (name === 'Quasar GD') await quasar(page)
     await tab(page, 'Paper')
-    await page.getByLabel('Document', { exact: true }).selectOption(file)
+    await pick(page, 'Document', file)
     await page.locator('.prose').waitFor()
     await clean(page, name)
     if (file === 'DEFENSE_RU.md') {
@@ -385,8 +536,33 @@ async function inspectOtherRuns(page) {
   await ready(page)
 }
 
+async function readonlyControls(env) {
+  const browser = await chromium.launch({ headless: true, executablePath: browserPath,
+    args: [`--ignore-certificate-errors-spki-list=${env.spki}`] })
+  try {
+    const owner = await signIn(browser, env, 'owner')
+    await owner.locator('.run-row').filter({ hasText: 'Quasar GD' }).click()
+    await owner.locator('.map .vertex').first().waitFor()
+    await click(owner, 'Run controls')
+    const controls = owner.getByRole('dialog', { name: 'Run controls' })
+    await controls.getByText('Quasar GD · Idle', { exact: true }).waitFor()
+    assert.match(await controls.innerText(), /Read-only runner/)
+    assert.doesNotMatch(await controls.innerText(), /2026-12-wave3a/)
+    assert.equal(await controls.getByRole('combobox').count(), 0)
+    await capture(owner, 'readonly-controls')
+    await click(controls, 'Close')
+    // Mutate only the disposable test tree to expose an invalid stage in the UI.
+    appendFileSync(join(env.runs, '2026-12-wave3a-quasar-gd', '06_paper/paper.tex'), '\n% binding mismatch\n')
+    await owner.locator('.stage-rail .invalid').first().waitFor()
+    await owner.locator('.event[data-stage="6"] .event-state').filter({ hasText: 'Invalid' }).waitFor()
+    assert.match(await owner.locator('.run-status').innerText(), /Invalid at Paper/)
+    await capture(owner, 'integrity-conflict')
+  } finally { await browser.close() }
+}
+
 mkdirSync('.audit', { recursive: true })
 bundles()
+await withPilot(readonlyControls, { readonly: true })
 await withPilot(async env => {
   const unauthenticated = await env.http.get('/api/runs')
   assert.equal(unauthenticated.status(), 401)
@@ -399,14 +575,16 @@ await withPilot(async env => {
     const index = (await api(owner, `${base}/lean`)).body
     assert.deepEqual([index.nodes.length, index.nodes.flatMap(n => n.deps).length, index.claims.length], [20,54,3])
     assert(index.claims.every(c => c.lean_decl === target))
-    await matrix(owner, 'owner', 'orca-obsidian', visuals)
+    await owner.locator('.event[data-stage="5"] .takeaway').filter({ hasText: 'Kernel verified · 0 sorry' }).waitFor()
+    assert.equal(await owner.locator('.event-state .dot.complete').count(), 7)
+    await matrix(owner, 'owner', 'dark', visuals)
     await warm(owner, 'owner')
-    await matrix(owner, 'owner', 'warm-paper', visuals)
+    await matrix(owner, 'owner', 'light', visuals)
     const advisor = await signIn(browser, env, 'advisor')
     await security(owner, advisor)
-    await matrix(advisor, 'advisor', 'orca-obsidian', visuals)
+    await matrix(advisor, 'advisor', 'dark', visuals)
     await warm(advisor, 'advisor')
-    await matrix(advisor, 'advisor', 'warm-paper', visuals)
+    await matrix(advisor, 'advisor', 'light', visuals)
     await inspectOtherRuns(advisor)
     await graph(owner)
     await documents(owner)

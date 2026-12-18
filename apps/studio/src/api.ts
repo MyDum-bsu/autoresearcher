@@ -6,7 +6,12 @@ declare global {
     __TAURI_INTERNALS__?: { invoke<T>(command: string, args?: Record<string, string>): Promise<T> }
   }
 }
-export const desktop = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
+export function isDesktop() {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
+}
+export function windowCommand(command: 'minimize' | 'toggle_maximize' | 'close' | 'is_maximized') {
+  return window.__TAURI_INTERNALS__!.invoke<boolean | void>(`plugin:window|${command}`)
+}
 export async function serverConfig() {
   const value = await window.__TAURI_INTERNALS__?.invoke<string | { url: string } | null>('get_server_config')
   return (typeof value === 'string' ? value : value?.url) ?? ''

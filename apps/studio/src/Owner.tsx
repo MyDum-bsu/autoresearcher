@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useData, useLive, useTask } from './live'
-import { date, pretty, runPath, type Audit, type Capabilities, type Run, type User } from './model'
+import { code, date, pretty, runPath, type Audit, type Capabilities, type Role, type Run, type User } from './model'
 import { display } from './safety'
-import { Failure, Pending } from './ui'
+import { Failure, Pending, Select } from './ui'
 
 function BudgetForm({ run }: { run: Run }) {
   const { api } = useLive()
@@ -58,29 +58,34 @@ export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; 
       else setNotice(action === 'stop' ? 'Stopped' : `${stage} launch accepted`)
     })
   }
-  return <div className="stack">
-    <strong>{display(run.id)} · {run.running ? 'Running' : 'Idle'}</strong>
-    {run.parent_run_id && <button className="link" onClick={() => choose(run.parent_run_id!)}>Parent: {display(run.parent_run_id)}</button>}
-    <label>Stage<select value={stage} disabled={task.busy} onChange={e => { setStage(e.target.value); setConfirm('') }}>
-      {['admit','proof-run','paper-run'].map(name => <option key={name} value={name}>{name}{!caps.stages.includes(name) && ' · unavailable'}</option>)}
-    </select></label>
-    {stage === 'proof-run' && !run.eligible_for_new_compute && <p>Not eligible for new proof computation. Check admission, clearance and prior output.</p>}
-    <p>{existing ? 'Restart preserves existing evidence and creates a child intake that requires admission.' : 'Restart stops any active stage, then starts the selected stage if this intake is still fresh.'}</p>
-    <div className="row">
-      {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off} onClick={() => execute(name)}>
-        {confirm === name ? `Confirm ${name}` : pretty(name)}
-      </button>)}
-    </div>
-    {child && <button className="link" onClick={() => choose(child)}>Open {display(child)} · requires admission</button>}
-    {notice && <span role="status">{notice}</span>}
-    <Failure error={task.error} />
-    <BudgetForm run={run} />
-    <div className="section-heading"><strong className="warn">Hard Red Stop</strong><p>External publication is locked for every account.</p></div>
+  return <div className="stack run-controls">
+    <strong>{display(code(run))} · {run.running ? 'Running' : 'Idle'}</strong>
+    {run.parent_run_id && <button className="link" onClick={() => choose(run.parent_run_id!)}>Parent: {display(code({ id: run.parent_run_id }))}</button>}
+    {caps.mode === 'readonly' ? <>
+      <p>Read-only runner. Start, stop and restart are unavailable.</p>
+      <details><summary>Budget limits</summary><BudgetForm run={run} /></details>
+    </> : <>
+      <label>Stage<Select label="Stage" value={stage} disabled={task.busy} onChange={value => { setStage(value); setConfirm('') }}
+        options={['admit','proof-run','paper-run'].map(value => ({ value, label: value + (caps.stages.includes(value) ? '' : ' · unavailable') }))} /></label>
+      {stage === 'proof-run' && !run.eligible_for_new_compute && <p>Proof unavailable. Check admission, clearance and prior output.</p>}
+      <p>{existing ? 'Restart preserves evidence and creates a child intake requiring admission.' : 'Restart stops the active stage and starts the selected stage if the intake is still fresh.'}</p>
+      <div className="row">
+        {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off} onClick={() => execute(name)}>
+          {confirm === name ? `Confirm ${name}` : pretty(name)}
+        </button>)}
+      </div>
+      {child && <button className="link" onClick={() => choose(child)}>Open {display(code({ id: child }))} · requires admission</button>}
+      {notice && <span role="status">{notice}</span>}
+      <Failure error={task.error} />
+      <BudgetForm run={run} />
+    </>}
+    <p className="section-heading"><strong className="warn">Hard Red Stop</strong> · External publication is locked.</p>
   </div>
 }
 
 function AccountForm({ account }: { account?: User }) {
   const { api } = useLive()
+  const [role, setRole] = useState<Role>(account?.role ?? 'advisor')
   const task = useTask()
   const [saved, setSaved] = useState(false)
   return <form className="stack" onChange={() => setSaved(false)} onSubmit={event => {
@@ -88,7 +93,6 @@ function AccountForm({ account }: { account?: User }) {
     const form = event.currentTarget
     const data = new FormData(form)
     const password = String(data.get('password'))
-    const role = data.get('role')
     void task.run(async () => {
       if (account) {
         const patch = { role, disabled: data.has('disabled'), password: password || undefined }
@@ -97,12 +101,14 @@ function AccountForm({ account }: { account?: User }) {
       } else {
         await api.change('/admin/users', { role, login: data.get('login'), password }, 'admin')
         form.reset()
+        setRole('advisor')
       }
       setSaved(true)
     })
   }}>
     {!account && <label>Login<input name="login" autoComplete="off" required maxLength={128} /></label>}
-    <label>Role<select name="role" defaultValue={account?.role ?? 'advisor'}><option>advisor</option><option>owner</option></select></label>
+    <label>Role<Select<Role> label="Role" value={role} onChange={setRole}
+      options={[{ value: 'advisor', label: 'advisor' }, { value: 'owner', label: 'owner' }]} /></label>
     <label>{account ? 'Change password (optional)' : 'Password'}<input type="password" autoComplete="new-password" name="password" required={!account} placeholder="12–256 bytes" /></label>
     {account && <label className="row"><input type="checkbox" name="disabled" defaultChecked={account.disabled} />Disable account</label>}
     <button className="key" disabled={task.busy}>{account ? 'Update account' : 'Create account'}</button>
@@ -116,7 +122,7 @@ export function Admin() {
     <details><summary>New account</summary><AccountForm /></details>
     <p>Role and password changes or disabling an account end its sessions.</p>
     {list.data ? list.data.map(account => <details key={account.id}>
-      <summary>{display(account.login)} · {account.role}{account.disabled && ' · disabled'}</summary>
+      <summary>{display(account.login)}{account.login.toLowerCase() !== account.role && ` · ${account.role}`}{account.disabled && ' · disabled'}</summary>
       <AccountForm key={`${account.role}:${account.disabled}`} account={account} />
     </details>) : <Pending {...list} />}
   </div>

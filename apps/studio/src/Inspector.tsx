@@ -4,7 +4,7 @@ import { excerpt, paperPath, range, related, runPath, sourcePath, type Claim, ty
 import { useArtifact } from './live'
 import { useStudy } from './study'
 import { display } from './safety'
-import { Icon, Pending, Raw } from './ui'
+import { Icon, Pending, Raw, Select } from './ui'
 import { Statement } from './Reader'
 
 const keywords = /^(?:private|protected|def|abbrev|theorem|structure|class|namespace|end|import|open|noncomputable|variable|lemma|where|if|then|else|instance)$/
@@ -77,13 +77,10 @@ export function Lean() {
   const active = node?.file === file ? node : undefined
   return <div className="lean scroll" key={active?.id ?? file}>
     <div className="source-picker">
-      <select value={file} aria-label="Lean file" onChange={e => {
-        const file = e.target.value
-        inspect({ file, nodeId: lean.nodes.find(n => n.file === file)?.id, claimId: undefined })
-      }}>{files.map((name, i) => <option key={i} value={name}>{display(name)}</option>)}</select>
-      {active && <select value={active.id} aria-label="Declaration" onChange={e => jump(e.target.value)}>
-        {declarations.map(n => <option key={n.id} value={n.id}>{n.start} · {display(n.name)}</option>)}
-      </select>}
+      <Select value={file} label="Lean file" options={files.map(value => ({ value, label: display(value) }))}
+        onChange={file => inspect({ file, nodeId: lean.nodes.find(n => n.file === file)?.id, claimId: undefined })} />
+      {active && <Select value={active.id} label="Declaration" onChange={jump}
+        options={declarations.map(n => ({ value: n.id, label: `${n.start} · ${display(n.name)}` }))} />}
     </div>
     <Source file={file} node={active} />
   </div>
@@ -126,7 +123,7 @@ function ClaimMap({ claim }: { claim: Claim }) {
     <h3>{display(claim.title)}</h3>
     <div className="row"><code>{display(claim.tex_label)}</code><span className="grow" />
       <button className="link" onClick={() => read('paper.tex', claim)}>paper.tex · {range(claim)}</button></div>
-    {typeof tex.data === 'string' ? <Statement text={excerpt(tex.data, claim)} /> : <Pending {...tex} />}
+    {typeof tex.data === 'string' ? <Statement text={excerpt(tex.data, claim)} paper={tex.data} /> : <Pending {...tex} />}
     {node && node !== target && <p>{display(node.name)} {supports ? 'is upstream of this proof.' : 'has no indexed path to this proof.'}</p>}
     <strong>Mapped proof</strong>
     <button className="link" onClick={() => jump(claim.lean_decl)}>{display(claim.lean_decl)} {target && range(target)}</button>

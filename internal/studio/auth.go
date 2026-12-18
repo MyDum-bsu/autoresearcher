@@ -484,43 +484,110 @@ func (a *Auth) UpdateUser(ctx context.Context, actorID, id int64, patch UserPatc
 }
 
 type AppearancePreferences struct {
-	Preset      string `json:"preset"`
+	Preset        string        `json:"preset"`
+	SurfaceTone   int           `json:"surface_tone"`
+	Accent        string        `json:"accent"`
+	Contrast      string        `json:"contrast"`
+	ActiveThemeID string        `json:"active_theme_id,omitempty"`
+	CustomThemes  []CustomTheme `json:"custom_themes"`
+}
+
+type CustomTheme struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Base        string `json:"base"`
 	SurfaceTone int    `json:"surface_tone"`
 	Accent      string `json:"accent"`
 	Contrast    string `json:"contrast"`
 }
 
+var (
+	themeID    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+	themeName  = regexp.MustCompile(`^[^\p{Cc}\p{Cf}]{1,64}$`)
+	themeColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}$`)
+)
+
+func validAppearance(base string, tone int, accent, contrast string) bool {
+	curated := []string{"neutral", "stone", "ochre", "slate", "terracotta", "sage"}
+	return (base == "dark" || base == "light") && tone >= -2 && tone <= 2 &&
+		(slices.Contains(curated, accent) || themeColor.MatchString(accent)) &&
+		slices.Contains([]string{"standard", "crisp", "high"}, contrast)
+}
+
+func (t CustomTheme) valid() bool {
+	return themeID.MatchString(t.ID) && themeName.MatchString(t.Name) && strings.TrimSpace(t.Name) != "" &&
+		validAppearance(t.Base, t.SurfaceTone, t.Accent, t.Contrast)
+}
+
 func (p AppearancePreferences) Validate() error {
-	if p.SurfaceTone < -2 || p.SurfaceTone > 2 {
+	if !validAppearance(p.Preset, p.SurfaceTone, p.Accent, p.Contrast) || len(p.CustomThemes) > 12 {
 		return ErrInvalidPreferences
 	}
-	if !slices.Contains([]string{"orca-obsidian", "graphite", "warm-paper", "high-contrast"}, p.Preset) {
-		return ErrInvalidPreferences
+	seen := make(map[string]bool)
+	for _, theme := range p.CustomThemes {
+		if !theme.valid() || seen[theme.ID] {
+			return ErrInvalidPreferences
+		}
+		seen[theme.ID] = true
 	}
-	if !slices.Contains([]string{"emerald", "sage", "amber", "neutral", "terracotta"}, p.Accent) {
-		return ErrInvalidPreferences
-	}
-	if !slices.Contains([]string{"standard", "crisp", "high"}, p.Contrast) {
+	if p.ActiveThemeID != "" && !seen[p.ActiveThemeID] {
 		return ErrInvalidPreferences
 	}
 	return nil
 }
 
-func (p *AppearancePreferences) UnmarshalJSON(data []byte) error {
-	var wire struct {
-		Preset      string `json:"preset"`
-		SurfaceTone *int   `json:"surface_tone"`
-		Accent      string `json:"accent"`
-		Contrast    string `json:"contrast"`
+// Normalize existing SQLite rows and requests from older desktop clients at
+// the same boundary. Do not admit retired accent names in the new schema.
+func (p *AppearancePreferences) normalizeLegacy() {
+	switch p.Preset {
+	case "orca-obsidian", "graphite", "high-contrast":
+		p.Preset = "dark"
+	case "warm-paper":
+		p.Preset = "light"
+	default:
+		return
 	}
+	switch p.Accent {
+	case "emerald":
+		p.Accent = "neutral"
+	case "amber":
+		p.Accent = "ochre"
+	}
+}
+
+// Distinguish a valid zero tone from omitted/null values, also inside saved themes.
+func decodeTheme(data []byte, value any, tone *int) error {
+	*tone = -3 // JSON null leaves a non-pointer integer unchanged.
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&wire); err != nil || wire.SurfaceTone == nil {
+	if err := d.Decode(value); err != nil {
 		return ErrInvalidPreferences
 	}
-	next := AppearancePreferences{wire.Preset, *wire.SurfaceTone, wire.Accent, wire.Contrast}
+	return nil
+}
+
+func (t *CustomTheme) UnmarshalJSON(data []byte) error {
+	type wire CustomTheme
+	var next CustomTheme
+	if err := decodeTheme(data, (*wire)(&next), &next.SurfaceTone); err != nil || !next.valid() {
+		return ErrInvalidPreferences
+	}
+	*t = next
+	return nil
+}
+
+func (p *AppearancePreferences) UnmarshalJSON(data []byte) error {
+	type wire AppearancePreferences
+	var next AppearancePreferences
+	if err := decodeTheme(data, (*wire)(&next), &next.SurfaceTone); err != nil {
+		return err
+	}
+	next.normalizeLegacy()
 	if err := next.Validate(); err != nil {
 		return err
+	}
+	if next.CustomThemes == nil {
+		next.CustomThemes = []CustomTheme{}
 	}
 	*p = next
 	return nil

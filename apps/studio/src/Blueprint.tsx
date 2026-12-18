@@ -4,10 +4,14 @@ import { layout, type Scope } from './graph'
 import { range, theorem } from './model'
 import { display } from './safety'
 import { useStudy } from './study'
-import { Icon } from './ui'
+import { Icon, Select } from './ui'
 
 type Point = { x: number; y: number }
 const initial = { x: 0, y: 0, scale: 1 }
+const legend = { complete: 'Verified', partial: 'Open', barrier: 'Barrier' } as const
+const scopes = [
+  { value: 'Overview', label: 'Overview' }, { value: 'Neighbors', label: 'Selected and neighbors' }, { value: 'All', label: 'All declarations' },
+] as const
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 function useCamera() {
   const ref = useRef<SVGSVGElement>(null)
@@ -72,11 +76,11 @@ export function Blueprint() {
   const x = (size.width - graph.width * scale) / 2 + view.x
   const y = (size.height - graph.height * scale) / 2 + view.y
   const active = hover || node?.id
+  const stateOf = (id?: string) => id === goal?.id && run.stages[3] === 'barrier' ? 'barrier' : run.historical_complete ? 'complete' : 'partial'
+  const selected = stateOf(node?.id)
   return <section className="blueprint">
     <div className="row map-options">
-      <select aria-label="Graph scope" value={scope} onChange={e => { setScope(e.target.value as Scope); camera.reset() }}>
-        <option>Overview</option><option value="Neighbors">Selected and neighbors</option><option value="All">All declarations</option>
-      </select>
+      <Select<Scope> label="Graph scope" value={scope} options={scopes} onChange={next => { setScope(next); camera.reset() }} />
       <small>{graph.vertices.length} of {lean.nodes.length}</small>
     </div>
     <svg className="map" ref={camera.ref} aria-label="Theorem dependency graph" onPointerDown={camera.start} onPointerMove={camera.move}
@@ -93,22 +97,29 @@ export function Blueprint() {
           const n = v.node
           const label = display(`${n.id} · ${n.file} ${range(n)}`)
           const pick = () => { jump(n.id); if (scope === 'Neighbors') camera.reset() }
-          const state = run.historical_complete ? 'complete' : (n === goal && run.stages[3] === 'barrier' ? 'barrier' : theorem(n) ? 'partial' : '')
+          const state = stateOf(n.id)
           return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state}`} aria-label={label} aria-pressed={node?.id === n.id}
             transform={`translate(${v.x} ${v.y})`} onPointerEnter={() => setHover(n.id)} onPointerLeave={() => setHover('')}
             onClick={() => { if (!camera.dragged.current) pick() }} onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() }
             }}>
-            <title>{label}</title>
-            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={theorem(n) ? v.height / 2 : 0} />
+            <title>{label} · {legend[state]}</title>
+            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={theorem(n) ? 8 : 6} />
+            {!theorem(n) && <path className="def-mark" d={`M${-v.width / 2 + 4} -8v16`} />}
             <circle cx={-v.width / 2 + (narrow ? 12 : 17)} cy="0" r="3.2" />
             <text textAnchor="middle" x="6" y="4.6">{display(v.label)}</text>
           </g>
         })}
       </g>
     </svg>
-    <div className="row map-foot">
-      <span className="legend">Definition</span><span className="legend round">Theorem</span><span className="grow" />
+    <div className={`row map-foot${size.width < 635 ? ' compact' : ''}`}>
+      <div className="legends row">
+        <span className="legend definition">Definition</span><span className="legend theorem">Theorem</span>
+        {Object.entries(legend).map(([state, label]) => <span className="legend" key={state}><i className={`dot ${state}`} />{label}</span>)}
+      </div>
+      <span className="node-status" title={`Selected: ${display(node?.id ?? '')} · ${legend[selected]}`}>
+        <i className={`dot ${selected}`} /><strong>{display(node?.name ?? '')}</strong>{legend[selected]}
+      </span>
       <div className="zoom">
         <Icon label="Zoom out" onClick={() => camera.zoom(.8)}><Minus /></Icon>
         <button onClick={camera.reset} title="Reset zoom">{Math.round(view.scale * 100)}%</button>

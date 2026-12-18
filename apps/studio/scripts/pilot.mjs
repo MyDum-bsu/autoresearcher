@@ -53,7 +53,7 @@ async function waitForHealth(child, http) {
 
 // There is no static pilot export in the bundle. The unit oracle and browser
 // checks use the very same gateway and scanner that ship with the application.
-export async function withPilot(check) {
+export async function withPilot(check, { readonly = false } = {}) {
   const original = realpathSync(process.env.AR_STUDIO_PILOT_RUNS || join(homedir(), 'worktrees/ar-phase-b-pilot/runs'))
   const scratch = realpathSync(tmpdir())
   assert(scratch !== original && !scratch.startsWith(original + '/'), 'Use a temporary directory outside the pilot')
@@ -71,7 +71,7 @@ export async function withPilot(check) {
     execFileSync(go, ['build', '-o', bin, './cmd/ar-studio'], { cwd: repo, stdio: 'inherit' })
     const accounts = {}
     for (const role of ['owner', 'advisor']) {
-      const login = `test-${role}`
+      const login = role === 'owner' ? 'owner' : `test-${role}`
       const password = randomBytes(32).toString('base64url')
       execFileSync(bin, ['user', 'add', '--db', db, '--login', login, '--role', role, '--password-stdin'], { input: password })
       accounts[role] = { login, password }
@@ -81,7 +81,7 @@ export async function withPilot(check) {
     const url = `https://${address}`
     // No clearance policy or executable configured: no actual computation can
     // start. The writable copy still exercises hint appends and child intake.
-    child = spawn(bin, ['serve', '--addr', address, '--db', db, '--runs-dir', runs, '--runner', 'local',
+    child = spawn(bin, ['serve', '--addr', address, '--db', db, '--runs-dir', runs, '--runner', readonly ? 'readonly' : 'local',
       '--ar-bin', '', '--tls-cert', cert, '--tls-key', key], { stdio: ['ignore', 'ignore', 'inherit'] })
     http = await request.newContext({ baseURL: url, ignoreHTTPSErrors: true })
     await waitForHealth(child, http)

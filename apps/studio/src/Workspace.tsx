@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { CheckCircle2, ChevronDown, Expand, PanelRight, ScrollText, Workflow } from 'lucide-react'
+import { ChevronDown, Expand, PanelRight, ScrollText, Workflow } from 'lucide-react'
 import { useData, useLive } from './live'
-import { code, modes, related, runPath, stages, status, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
+import { code, modes, progress, related, runPath, stages, status, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
 import { StudyContext, useStudy, type Study, type View } from './study'
 import type { Open, Overlay, Panels } from './Studio'
 import { Blueprint } from './Blueprint'
@@ -18,18 +18,19 @@ interface WorkspaceProps {
   mode: Mode; setMode: (mode: Mode) => void; overlay: Overlay; open: Open
 }
 
+const meaning = { complete: 'Completed', barrier: 'Blocked · Barrier', partial: 'In progress · Partial', invalid: 'Invalid', missing: 'Not started' }
 function StageRail({ reveal }: { reveal: (index: number) => void }) {
   const { run } = useStudy()
   const label = status(run)
   return <section className="stage-rail">
     <nav aria-label="Research stages">{run.stages.map((state, i) => {
-      const caption = `${two(i + 1)} ${stages[i]} · ${state}`
-      return <button key={stages[i]} aria-label={caption} title={caption} onClick={() => reveal(i)}>
+      const caption = `${two(i + 1)} ${stages[i]} · ${meaning[state]}`
+      return <button key={stages[i]} className={state} aria-label={caption} title={caption} onClick={() => reveal(i)}>
         <i className={`dot ${state}`} /><span>{two(i + 1)}</span><span>{stages[i]}</span>
       </button>
     })}</nav>
     <div className="metrics">
-      <span className={label === 'Verified' ? 'ok' : ''}>{label === 'Verified' && <CheckCircle2 />}{label}</span>
+      <span className="run-status"><i className={`dot ${label.toLowerCase()}`} />{progress(run)}</span>
       <span>{run.audit?.sorry_count ?? '—'} sorry</span>
       <span>{run.waves_display > 0 ? `Wave ${run.waves_display}` : 'Wave —'}</span>
       <span>{run.meta ? run.wall_minutes : '—'} / {run.effective_budget.max_wall_minutes || '—'} min</span>
@@ -43,7 +44,7 @@ function Search({ list, open, choose, setMode }: WorkspaceProps) {
   const [cursor, move] = useState(0)
   const actions = [
     ...list.runs.map(r => ({ name: `${code(r)} · ${r.title || r.id}`, kind: 'Run', go: () => choose(r.id) })),
-    ...(['Inbox', 'Appearance', ...(user.role === 'owner' ? ['Run controls', 'Users', 'Audit log'] : [])] as const)
+    ...(['Inbox', 'Settings', ...(user.role === 'owner' ? ['Run controls'] : [])] as const)
       .map(name => ({ name, kind: 'Open', go: () => open(name as Overlay) })),
     ...modes.map(mode => ({ name: mode, kind: 'View', go: () => setMode(mode) })),
     ...tabs.map(tab => ({ name: tab, kind: 'Inspector', go: () => inspect({ tab }) })),

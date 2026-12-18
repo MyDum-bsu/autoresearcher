@@ -24,7 +24,7 @@ export function serverOrigin(raw: string) {
 }
 
 export const mathOptions = {
-  trust: false, throwOnError: true, strict: 'ignore', maxExpand: 500, maxSize: 12,
+  trust: false, throwOnError: true, strict: false, maxExpand: 500, maxSize: 12,
 } as const
 
 // Only recognize the document's limited inline syntax. Unknown constructs,

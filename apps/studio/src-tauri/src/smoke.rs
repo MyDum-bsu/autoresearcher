@@ -16,6 +16,8 @@ struct Input {
     password: String,
     run_id: String,
     pdf_sha256: String,
+    #[serde(default)]
+    check_quasar: bool,
 }
 
 pub struct Probe {
@@ -63,7 +65,8 @@ impl Probe {
                 // A normal window close (exit 0) is NOT a positive smoke receipt.
                 if title == "studio-smoke:pass" {
                     let saved = ServerConfig::load(&dir.path().join("studio.json"));
-                    let ok = matches!(saved, Ok(Some(config)) if config == expected);
+                    let ok = matches!(saved, Ok(Some(config)) if config == expected)
+                        && matches!(view.is_decorated(), Ok(false));
                     view.app_handle().exit(if ok { 42 } else { 1 });
                 } else if let Some(stage) = title.strip_prefix("studio-smoke:fail:") {
                     let code = stage

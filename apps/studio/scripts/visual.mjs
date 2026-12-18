@@ -4,7 +4,7 @@ import { APCAcontrast, sRGBtoY } from 'apca-w3'
 import { leak } from './pilot.mjs'
 
 const planes = ['well','rail','canvas','panel','surface','lift','hover']
-const minimum = { ink: 90, muted: 60, soft: 38 }
+const minimum = { ink: 90, muted: 60, soft: 38, accent: 60 }
 const rgb = hex => hex.slice(1).match(/../g).map(s => parseInt(s, 16))
 export const button = (page, name) => page.getByRole('button', { name, exact: true })
 export const click = (page, name) => button(page, name).click()
@@ -27,6 +27,9 @@ export async function clean(page, label) {
     if (new RegExp(pattern, 'i').test(document.documentElement.outerHTML)) errors.push('runtime leak')
     if (window.xssProbe || document.querySelector('img[onerror],script:not([src])')) errors.push('HTML injection')
     if (document.querySelector('.katex-error')) errors.push('KaTeX error')
+    if (document.querySelector('select')) errors.push('native dropdown')
+    if (document.querySelector('.window-controls, [data-tauri-drag-region]')) errors.push('desktop chrome in browser')
+    if (document.querySelector('.mast [aria-label="Appearance"]')) errors.push('permanent appearance control')
     const ids = Array.from(document.querySelectorAll('[id]'), el => el.id)
     if (new Set(ids).size !== ids.length) errors.push('duplicate id')
     for (const el of document.querySelectorAll('html,body,.studio,.mast,.stage-rail,.stage-rail nav,.workspace,.map-foot,.sidebar,.desk,.inspector,.inspector-tabs,.lean,.source,.journal,.events,.notes,.verification,.reader,.paper-scroll,.dialog-body,dialog[open]')) {
@@ -38,9 +41,9 @@ export async function clean(page, label) {
 }
 
 function contrast(tokens, preset) {
-  for (const key of [...planes, 'rule','line', ...Object.keys(minimum), 'accent']) {
+  for (const key of [...planes, 'rule','line', ...Object.keys(minimum)]) {
     assert.match(tokens[key], /^#[a-f\d]{6}$/i)
-    if (preset === 'orca-obsidian' && !['ink','muted','soft','accent'].includes(key)) {
+    if (preset === 'dark' && !['ink','muted','soft','accent'].includes(key)) {
       const [r,,b] = rgb(tokens[key])
       assert(Math.abs(b - r) <= 3, `Blue cast on ${key}`)
     }
@@ -126,7 +129,10 @@ export async function matrix(page, role, preset, report) {
     assert.equal(result.preset, preset)
     assert.match(result.title, /BSU T-1/)
     assert.match(result.metrics, /Wave 1\b/)
-    assert.match(result.metrics, /Verified/)
+    assert.match(result.metrics, /Verified · 7\/7/)
+    assert.equal(result.tokens.accent, preset === 'dark' ? '#D4D4CE' : '#2E2D2A')
+    assert.deepEqual(planes.slice(0, 4).map(key => result.tokens[key]), preset === 'dark'
+      ? ['#050506', '#070708', '#0A0A0B', '#0F0F11'] : ['#EEECE7', '#F3F1EC', '#F6F4EF', '#FAF9F5'])
     assert.doesNotMatch(result.metrics, /0 waves|Wave 0/)
     assert.equal(result.header, 48)
     assert.equal(result.stagePositions.length, 7)
@@ -147,7 +153,7 @@ export async function matrix(page, role, preset, report) {
       await inspector(page)
     }
     report.push({ label, accent, lc })
-    console.log(`${label}: accent ${accent}%, APCA ${lc.ink}/${lc.muted}/${lc.soft}`)
+    console.log(`${label}: accent ${accent}%, APCA ${lc.ink}/${lc.muted}/${lc.soft} · accent Lc ${lc.accent}`)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
 }

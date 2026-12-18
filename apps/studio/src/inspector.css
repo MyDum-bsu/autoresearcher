@@ -1,7 +1,9 @@
 .lean, .verification, .notes, .reader { flex: 1; min-height: 0; min-width: 0; overflow-wrap: anywhere; }
 .source-picker { display: flex; gap: 10px; align-items: center; height: 43px; padding: 0 16px; border-bottom: 1px solid var(--rule); }
-.source-picker select, .paper-tools select { font: 12px var(--mono); background: var(--panel); text-overflow: ellipsis; }
-.source-picker select:first-child { flex: 1 0 47%; max-width: 100%; }
+.source-picker .picker > button, .paper-tools .picker > button { font: 12px var(--mono); background: var(--surface); }
+.source-picker .picker { flex: 1; }
+.source-picker .picker:first-child { flex-basis: 50%; flex-grow: 0; }
+.source-picker .picker:only-child { flex: 1; }
 .source-heading { padding: 10px 12px 9px 17px; }
 .source-heading strong { font: 540 15px/1.5 var(--mono); }
 .source-heading .row + .row { gap: 0; font-size: 12.5px; color: var(--muted); }
@@ -24,7 +26,7 @@
 .verification :is(p, .checks) { margin: 10px 0; }
 .checks { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
 .checks span { display: inline-flex; align-items: center; gap: 3px; }
-.checks svg { stroke: var(--accent); width: 14px; }
+.checks svg { stroke: var(--verified); width: 14px; }
 .claim-map { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 14px; }
 .claim-map h3 { margin: 8px 0; }
 .claim-tabs { display: flex; flex-wrap: wrap; margin: 8px 0 14px; gap: 5px; }
@@ -33,7 +35,7 @@
 .claim-map .link { font-size: 12.5px; }
 .reader, .pdf { display: flex; flex-direction: column; }
 .paper-tools, .pdf .row { padding: 7px 14px; border-bottom: 1px solid var(--rule); }
-.paper-tools select { flex: 1; }
+.paper-tools .picker { flex: 1; }
 .paper-scroll { flex: 1; }
 .prose { margin: 0 auto; padding: 20px; max-width: 77ch; font-size: 15px; line-height: 1.68; color: var(--ink); }
 .prose p { color: inherit; margin: 1em 0; line-height: inherit; }
@@ -43,10 +45,15 @@
 .prose :is(ol, ul) { padding-inline-start: 1.5em; }
 .prose li { margin-bottom: .65em; }
 .prose pre { overflow: auto; white-space: pre; }
-.formula { display: inline-block; vertical-align: middle; max-width: 100%; overflow: auto hidden; }
-.formula.block { display: block; }
-.formula .katex { font-size: 1.07em; }
-.formula .katex-display { margin: .65em 0; width: max-content; min-width: 100%; }
+.prose :is(h2 > span, p, li), .claim-map { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.formula { display: inline-block; max-width: 100%; vertical-align: middle; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.formula .katex { font-size: 1.04em; overflow-wrap: normal; word-break: normal; }
+.formula.block { display: block; padding: 0; overflow: visible; }
+.formula .katex-display { margin: .55em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 4px 0; font-size: .92em; }
+.formula .katex-display > .katex { width: max-content; min-width: 100%; font-size: 1em; padding: 0 2px; }
+.formula .katex-html { max-width: 100%; }
+.formula .katex-base { white-space: nowrap; }
+.math-fallback { color: var(--muted); font-style: italic; }
 .tex { padding: 14px 0; color: var(--ink); font: 12px/21px var(--mono); }
 .pdf { height: 100%; }
 .pdf iframe { width: 100%; min-height: 220px; flex: 1; border: 0; background: var(--well); }
@@ -60,5 +67,5 @@
 .notes form { margin: 12px 0 6px; gap: 9px; }
 .notes p, .notes small { font-size: 13px; }
 .notes .entry small { font-size: 12px; }
-.notes .entry .warn { margin-left: 4px; font-size: 12px; font-weight: 500; padding: 1px 5px; border-radius: 3px; background: var(--lift); }
+.notes .entry .warn { margin-left: 4px; font-size: 12px; font-weight: 500; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--lift); }
 .notes .entry > strong { font-size: 13px; }

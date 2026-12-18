@@ -1,32 +1,43 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { APCAcontrast, sRGBtoY } from 'apca-w3'
 import katex from 'katex'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { RequestError } from '../src/api.ts'
+import { isDesktop, RequestError, windowCommand } from '../src/api.ts'
+import { paperMacros, renderMath, statementBody } from '../src/math.ts'
 import { layout } from '../src/graph.ts'
-import { code, excerpt, isStale, related, sourcePath, stageNumber } from '../src/model.ts'
+import { code, excerpt, isStale, progress, related, sourcePath, stageNumber } from '../src/model.ts'
 import { display, inlineParts, mathOptions, proxyBase, serverOrigin } from '../src/safety.ts'
-import { accents, contrasts, defaults, planes, presets, tokens } from '../src/theme.ts'
+import { accents, contrasts, defaults, planes, presets, readPreferences, tokens } from '../src/theme.ts'
 import { hash, leak, pdfHash, pilotID, target, withPilot } from './pilot.mjs'
 
 const rgb = hex => hex.slice(1).match(/../g).map(s => parseInt(s, 16))
-const limits = { ink: 90, muted: 60, soft: 38 }
+const limits = { ink: 90, muted: 60, soft: 38, accent: 60 }
 
-test('exact default token contract and APCA on every plane in all 300 preference combinations', () => {
+test('Orca dark and warm paper: all 180 curated combinations + 120 custom hex extremes pass APCA', () => {
+  assert.deepEqual(defaults, { preset: 'dark', surface_tone: 0, accent: 'neutral', contrast: 'standard', custom_themes: [] })
   assert.deepEqual(Object.values(tokens(defaults)), [
-    '#09090B','#0B0B0D','#0E0E10','#141416','#18181A','#1E1E20','#1B1B1D','#222224','#2E2E30','#ECECE8','#B5B5B8','#8B8B90','#6EC89F',
+    '#050506','#070708','#0A0A0B','#0F0F11','#141416','#1A1A1C','#171719','#1E1E21','#2C2C2F','#F2F2EE','#B4B4B8','#8A8A8F','#D4D4CE',
   ])
-  assert.deepEqual(Object.keys(presets), ['orca-obsidian','graphite','warm-paper','high-contrast'])
+  const light = tokens({ ...defaults, preset: 'light' })
+  assert.deepEqual(['well','rail','canvas','panel','ink','muted','soft','accent'].map(k => light[k]),
+    ['#EEECE7','#F3F1EC','#F6F4EF','#FAF9F5','#1E1B18','#4E5053','#66686B','#2E2D2A'])
+  assert.deepEqual(Object.keys(presets), ['dark','light'])
+  for (const preset of ['orca-obsidian','graphite','high-contrast','warm-paper']) {
+    const normalized = readPreferences({ preset, surface_tone: 0, accent: 'emerald', contrast: 'standard' })
+    assert.deepEqual(normalized, { ...defaults, preset: preset === 'warm-paper' ? 'light' : 'dark' })
+  }
+  assert.deepEqual(accents, ['neutral','stone','ochre','slate','terracotta','sage'])
+  const colors = [...accents, '#000000', '#ffffff', '#123AbC', '#AC7C30']
   let count = 0
-  for (const preset of Object.keys(presets)) for (const accent of accents) for (const contrast of contrasts) {
+  for (const preset of Object.keys(presets)) for (const accent of colors) for (const contrast of contrasts) {
     for (let surface_tone = -2; surface_tone <= 2; surface_tone++) {
       const palette = tokens({ preset, accent, contrast, surface_tone })
       count++
-      if (preset === 'orca-obsidian') for (const key of [...planes, 'line', 'rule']) {
+      if (preset === 'dark') for (const key of [...planes, 'line', 'rule']) {
         const [r,,b] = rgb(palette[key])
         assert(Math.abs(r - b) <= 3, `${key}: blue cast`)
       }
@@ -38,6 +49,95 @@ test('exact default token contract and APCA on every plane in all 300 preference
   }
   assert.equal(count, 300)
 })
+
+test('frameless main has only the required window permissions; native selectors and mint stay out', async () => {
+  const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json'))
+  const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json'))
+  assert.equal(config.app.windows.find(w => w.label === 'main').decorations, false)
+  assert.deepEqual(caps.windows, ['main'])
+  assert(caps.local && !caps.remote)
+  const commands = ['start_dragging','minimize','toggle_maximize','close','is_maximized']
+  assert.deepEqual(caps.permissions.filter(p => p.startsWith('core:')).sort(),
+    commands.map(k => `core:window:allow-${k.replaceAll('_', '-')}`).sort())
+  assert(!isDesktop())
+  const calls = []
+  try {
+    globalThis.window = { __TAURI_INTERNALS__: { invoke: async command => calls.push(command) } }
+    assert(isDesktop())
+    for (const cmd of commands.slice(1)) await windowCommand(cmd)
+    assert.deepEqual(calls, commands.slice(1).map(cmd => `plugin:window|${cmd}`))
+  } finally { delete globalThis.window }
+  const studio = readFileSync('src/Studio.tsx', 'utf8')
+  assert.match(studio, /data-tauri-drag-region/)
+  assert.doesNotMatch(studio, /SunMoon|label="Appearance"/)
+  for (const name of readdirSync('src')) {
+    const source = readFileSync(`src/${name}`, 'utf8')
+    assert(!/<select\b/.test(source) && !/6ec89f/i.test(source), `Native select or retired accent in ${name}`)
+  }
+})
+
+test('status names the blocker before any historical verification and never counts partial as passed', () => {
+  const r = { integrity_ok: true, stages: ['complete','complete','complete','missing','missing','missing','missing'] }
+  assert.equal(progress(r), 'Awaiting Proof · Admitted')
+  r.stages[3] = 'partial'
+  assert.equal(progress(r), 'Proof partial · 3/7 passed')
+  assert.equal(progress({ ...r, running: true }), 'Running · 3/7 passed')
+  r.stages[3] = 'barrier'
+  assert.equal(progress(r), 'Blocked at Proof · Barrier')
+  r.stages[1] = 'invalid'
+  assert.match(progress({ ...r, integrity_ok: false }), /^Invalid at Novelty/)
+})
+
+const mathHTML = (tex, block, macros) => renderMath(tex, block, macros,
+  (source, options) => katex.renderToString(source, { ...options, output: 'html' }))
+
+test('paper-local commands support balanced arguments, operators and safe unknown-symbol recovery', () => {
+  const macros = paperMacros(String.raw`% \newcommand{\Unused}{oops}
+    \newcommand{\Vec}[1]{\mathbf{#1}}
+    \newcommand\Pair[2]{\langle \Vec{#1},#2\rangle}
+    \renewcommand{\Vec}[1]{\widehat{\mathbf{#1}}}
+    \DeclareMathOperator{\rank}{rank}
+    \newcommand{\unsafe}{\href{javascript:alert(1)}{click}}
+    \newcommand{\loopTest}{\loopTest}
+    \begin{document}\newcommand{\TooLate}{oops}`)
+  assert.equal(macros['\\Vec'], '\\widehat{\\mathbf{#1}}')
+  assert.equal(macros['\\rank'], '\\operatorname{rank}')
+  assert(!macros['\\Unused'] && !macros['\\TooLate'])
+  const html = mathHTML('\\rank\\Pair{x}{y}+\\FooBar(\\rho_{E})', false, macros)
+  assert.match(html, /FooBar/)
+  assert.match(html, /ρ/)
+  assert.doesNotMatch(html, /katex-error|\\/)
+  assert.doesNotMatch(mathHTML('\\unsafe', false, macros), /<(?:img|a|script)\b/i)
+  assert.throws(() => mathHTML('\\loopTest', false, macros), /Too many expansions/)
+  assert.deepEqual([mathOptions.trust, mathOptions.strict, mathOptions.maxExpand], [false, false, 500])
+})
+
+test('Quasar GD Claim 1 (UnitPair) and Claim 3: live bound paper, no raw macros or KaTeX errors', () => withPilot(async ({ http, accounts }) => {
+  assert.equal((await http.post('/api/auth/login', { data: accounts.owner })).status(), 200)
+  const base = '/api/runs/2026-12-wave3a-quasar-gd'
+  const run = await (await http.get(base)).json()
+  const response = await http.get(`${base}/documents/paper.tex`)
+  assert.equal(response.headers()['x-artifact-sha256'], run.files['06_paper/paper.tex'])
+  const paper = await response.text(), macros = paperMacros(paper)
+  assert.equal(macros['\\UnitPair'], '\\mathcal U')
+  for (const [index, label, total, blocks] of [[0, 'thm:elementary', 4, 0], [2, 'thm:increasing', 8, 2]]) {
+    const claim = run.claims[index]
+    assert.equal(claim.tex_label, label)
+    const raw = excerpt(paper, claim)
+    if (index === 0) assert.match(raw, /\\UnitPair/)
+    const parts = inlineParts(statementBody(raw))
+    const math = parts.filter((_, i) => i % 2)
+    assert.equal(math.length, total)
+    assert.equal(math.filter(s => s.startsWith('$$')).length, blocks)
+    const rendered = parts.map((s, i) => {
+      if (!(i % 2)) return s
+      const size = s.startsWith('$$') ? 2 : 1
+      return mathHTML(s.slice(size, -size), size === 2, macros)
+    }).join('')
+    assert.doesNotMatch(rendered, /katex-error|\\|UnitPair/)
+    assert.match(rendered, index === 0 ? /ρ/ : /μ/)
+  }
+}))
 
 test('text and untrusted math cannot mount HTML, images, or active links', () => {
   const input = '<img src=x onerror="alert(1)"> **$x^2$** `a` <script>test()</script>'

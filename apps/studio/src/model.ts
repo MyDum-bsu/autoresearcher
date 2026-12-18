@@ -67,7 +67,7 @@ export type Paper = keyof typeof papers
 export const paperPath = (name: Paper) => `${papers[name]}/${name}`
 export const documents = (run: Run) => (Object.keys(papers) as Paper[]).filter(name => run.files[paperPath(name)])
 
-export function code(run: Summary) {
+export function code(run: Pick<Summary, 'id'>) {
   const slug = run.id.replace(/^\d{4}-\d\d-/, '')
   const series = slug.match(/^([a-z]+)-t(\d+)(?:-|$)/i)
   const suffix = slug.match(/(?:-r\d+)+$/)?.[0] ?? ''
@@ -77,11 +77,26 @@ export function code(run: Summary) {
 
 export function status(run: Summary) {
   if (!run.integrity_ok) return 'Conflict'
-  if (run.running) return 'Running'
   if (run.stages.includes('barrier')) return 'Barrier'
+  if (run.running) return 'Running'
+  if (run.stages.includes('partial')) return 'Partial'
   if (run.historical_complete) return 'Verified'
-  if (run.stages[3] === 'partial') return 'Open'
   return run.stages[2] === 'complete' ? 'Admitted' : 'Pending'
+}
+
+export const stageLabel: Record<Stage, string> = {
+  complete: 'Passed', partial: 'In progress', missing: 'Pending', invalid: 'Invalid', barrier: 'Barrier',
+}
+export function progress(run: Summary) {
+  const at = (state: Stage) => stages[run.stages.indexOf(state)]
+  const count = `${run.stages.filter(s => s === 'complete').length}/${stages.length}`
+  if (!run.integrity_ok) return at('invalid') ? `Invalid at ${at('invalid')} · Check evidence` : 'Integrity conflict'
+  if (at('barrier')) return `Blocked at ${at('barrier')} · Barrier`
+  if (run.running) return `Running · ${count} passed`
+  if (at('partial')) return `${at('partial')} partial · ${count} passed`
+  if (run.historical_complete) return `Verified · ${count}`
+  if (run.stages[2] === 'complete' && run.stages[3] === 'missing') return 'Awaiting Proof · Admitted'
+  return at('missing') ? `Awaiting ${at('missing')} · ${count} passed` : `${count} passed`
 }
 
 // An upstream lemma supports a mapped declaration; it isn't itself a paper claim.

@@ -1,30 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Expand, MessageSquarePlus } from 'lucide-react'
 import katex from 'katex'
 import { useArtifact } from './live'
 import { documents, paperPath, runPath, type Paper } from './model'
 import { useStudy } from './study'
-import { display, inlineParts, mathOptions } from './safety'
-import { Dialog, Icon, Pending } from './ui'
+import { display, inlineParts } from './safety'
+import { paperMacros, renderMath, statementBody, type Macros } from './math'
+import { Dialog, Icon, Pending, Select } from './ui'
 
-const macros = {
-  '\\Clip': '\\operatorname{clip}', '\\vv': 'V_{v}', '\\Uc': '\\mathcal{U}', '\\R': '\\mathbb{R}',
-  '\\gs': '\\gamma_\\star', '\\ks': 'k_\\star', '\\kl': 'k_{\\rm LQG}', '\\off': 'J_{\\rm off}',
-  '\\crit': '\\sigma_{\\rm crit}^2', '\\gl': '\\gamma_{\\rm LQG}', '\\tr': '^{\\mathsf T}',
-  '\\unitT': '\\widehat{#1}^{\\mkern6mu\\mathsf T}', '\\norm': '\\lVert #1\\rVert',
-}
+const Definitions = createContext<Macros>({})
 function MathText({ tex, block }: { tex: string; block: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
+  const macros = useContext(Definitions)
   useLayoutEffect(() => {
     const el = ref.current!
     el.classList.remove('math-fallback')
     try {
-      katex.render(tex, el, { ...mathOptions, displayMode: block, macros: { ...macros } })
+      renderMath(tex, block, macros, (source, options) => katex.render(source, el, options))
+      // Preserve accessible MathML without duplicating the raw TeX in copied text.
+      el.querySelector('annotation[encoding="application/x-tex"]')?.remove()
     } catch {
-      el.textContent = tex
+      el.textContent = 'Formula unavailable'
       el.classList.add('math-fallback')
     }
-  }, [tex, block])
+  }, [tex, block, macros])
   return <span className={block ? 'formula block' : 'formula'} ref={ref} />
 }
 function Inline({ text }: { text: string }) {
@@ -37,14 +36,13 @@ function Inline({ text }: { text: string }) {
     return <MathText key={i} tex={block ? s.slice(2, -2) : s.slice(1, -1)} block={block} />
   })
 }
-export function Statement({ text }: { text: string }) {
-  const body = text.replace(/\\begin\{(?:theorem|proposition|lemma|corollary)\}(?:\[.*?\])?/, '')
-    .replace(/\\(?:begin|end)\{(?:enumerate|theorem|proposition|lemma|corollary)\}|\\label\{[^}]+\}/g, '')
-    .replace(/\\(?:begin|end)\{equation\*?\}|\\\[|\\\]/g, () => '$$')
-    .replace(/\\emph\{([^}]+)\}/g, '*$1*').replaceAll('~', ' ')
-  return <article className="prose statement">{body.split('\\item').map((s, i) => <p key={i}>
-    {i > 0 && <strong>{i}. </strong>}<Inline text={s.trim()} />
-  </p>)}</article>
+export function Statement({ text, paper }: { text: string; paper: string }) {
+  const macros = useMemo(() => paperMacros(paper), [paper])
+  return <Definitions.Provider value={macros}>
+    <article className="prose statement">{statementBody(text).split('\\item').map((s, i) => <p key={i}>
+      {i > 0 && <strong>{i}. </strong>}<Inline text={s.trim()} />
+    </p>)}</article>
+  </Definitions.Provider>
 }
 function tableRow(line: string) {
   const cells = ['']
@@ -59,7 +57,10 @@ function tableRow(line: string) {
 function Markdown({ text, file }: { text: string; file: Paper }) {
   const { run, annotate } = useStudy()
   const path = paperPath(file)
-  return <article className="prose" lang={file === 'DEFENSE_RU.md' ? 'ru' : 'en'}>
+  const texPath = paperPath('paper.tex')
+  const paper = useArtifact(`${runPath(run.id)}/documents/paper.tex`, run.integrity_issues.includes(texPath) ? '' : run.files[texPath])
+  const macros = useMemo(() => paperMacros(typeof paper.data === 'string' ? paper.data : ''), [paper.data])
+  return <Definitions.Provider value={macros}><article className="prose" lang={file === 'DEFENSE_RU.md' ? 'ru' : 'en'}>
     {text.trim().split(/\n\s*\n/).map((block, i) => {
       if (block.startsWith('```') || block.startsWith('┌')) return <pre key={i}>{display(block.replace(/^```[^\n]*\n|\n```$/g, ''))}</pre>
       if (block.startsWith('# ')) return <h1 key={i}><Inline text={block.slice(2)} /></h1>
@@ -82,7 +83,7 @@ function Markdown({ text, file }: { text: string; file: Paper }) {
       </tbody></table></div>
       return <p key={i}><Inline text={block} /></p>
     })}
-  </article>
+  </article></Definitions.Provider>
 }
 function Tex({ text }: { text: string }) {
   const { view, run } = useStudy()
@@ -117,9 +118,7 @@ export function Reader() {
   const data = resource.data
   const content = <section className="reader">
     <div className="row paper-tools">
-      <select aria-label="Document" value={file} onChange={e => read(e.target.value as Paper)}>
-        {files.map(name => <option key={name}>{name}</option>)}
-      </select>
+      <Select<Paper> label="Document" value={file} options={files.map(value => ({ value, label: value }))} onChange={name => read(name)} />
       <Icon disabled={!data} label="Annotate document" onClick={() => annotate(path, run.files[path])}><MessageSquarePlus /></Icon>
       {!wide && <Icon label="Expand reader" onClick={() => expand(true)}><Expand /></Icon>}
     </div>

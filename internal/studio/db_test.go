@@ -306,15 +306,16 @@ func TestDBUsersAndAppearanceIsolation(t *testing.T) {
 	user, err := a.db.UserByLogin(ctx, reader.Login)
 	mustOK(t, err)
 	equal(t, user, reader)
-	prefs := AppearancePreferences{"warm-paper", -2, "terracotta", "crisp"}
+	prefs := AppearancePreferences{Preset: "light", SurfaceTone: -2, Accent: "terracotta", Contrast: "crisp",
+		ActiveThemeID: "paper", CustomThemes: []CustomTheme{{"paper", "Paper", "light", -2, "terracotta", "crisp"}}}
 	mustOK(t, a.db.SetPreferences(ctx, reader.ID, prefs))
 	wantErr(t, a.db.SetPreferences(ctx, reader.ID, AppearancePreferences{}), ErrInvalidPreferences)
 	got, err := a.db.Preferences(ctx, reader.ID)
 	mustOK(t, err)
-	equal(t, got, prefs)
+	checkPreferences(t, got, prefs)
 	defaults, err := a.db.Preferences(ctx, owner.ID)
 	mustOK(t, err)
-	equal(t, defaults, AppearancePreferences{"orca-obsidian", 0, "emerald", "standard"})
+	checkPreferences(t, defaults, AppearancePreferences{Preset: "dark", Accent: "neutral", Contrast: "standard"})
 	data, err := json.Marshal(users)
 	mustOK(t, err)
 	if strings.Contains(string(data), "password") || strings.Contains(string(data), "argon2") {

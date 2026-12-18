@@ -168,7 +168,7 @@ func (a *apiFixture) collaborate(s Session) {
 	prefs := `{"preset":"warm-paper","surface_tone":1,"accent":"sage","contrast":"crisp"}`
 	a.call(s, "PUT /api/me/preferences", prefs, 200)
 	got := a.call(s, "GET /api/me/preferences", "", 200)
-	equal(a.t, decodeResponse[AppearancePreferences](a.t, got).Preset, "warm-paper")
+	equal(a.t, decodeResponse[AppearancePreferences](a.t, got).Preset, "light")
 	a.call(s, "POST {run}/hints", `{"idempotency_key":"unique","body":"Prove ∀ n by induction."}`, 201)
 	annotation := fmt.Sprintf(`{"anchor":"Challenge.lean:3","revision_sha256":%q,"body":"Inspect inductive step."}`, a.x.digest(a.t, admission.ChallengePath))
 	a.call(s, "POST {run}/annotations", annotation, 201)

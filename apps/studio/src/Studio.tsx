@@ -1,15 +1,14 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
-import { ChevronDown, Inbox, PanelLeft, PanelRight, Search, SlidersHorizontal, SunMoon, UserRound } from 'lucide-react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { ChevronDown, Copy, Inbox, Minus, PanelLeft, PanelRight, Search, SettingsIcon, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { isDesktop, windowCommand } from './api'
 import { useData, useLive } from './live'
 import { code, modes, stageNumber, status, two, type Mode, type Proposal, type RunList, type Summary } from './model'
-import { applyTheme, type Preferences } from './theme'
 import { display } from './safety'
 import { Brand, Dialog, Icon, Panel, Pending } from './ui'
-import { Account, Appearance, Proposals } from './Dialogs'
-import { Admin, AuditLog } from './Owner'
+import { Proposals, Settings, useAppearance, type ServerSettings } from './Dialogs'
 import { Workspace } from './Workspace'
 
-export type Overlay = 'Account' | 'Appearance' | 'Inbox' | 'Run controls' | 'Users' | 'Audit log' | 'Search' | null
+export type Overlay = 'Account' | 'Settings' | 'Inbox' | 'Run controls' | 'Search' | null
 export type Open = (overlay: Overlay) => void
 const narrow = window.matchMedia('(max-width: 1000px)')
 
@@ -33,8 +32,8 @@ function usePanels() {
 }
 export type Panels = ReturnType<typeof usePanels>
 
-function Sidebar({ runs, selected, choose, panels }: {
-  runs: Summary[]; selected?: Summary; choose: (id: string) => void; panels: Panels
+function Sidebar({ runs, selected, choose, panels, open }: {
+  runs: Summary[]; selected?: Summary; choose: (id: string) => void; panels: Panels; open: Open
 }) {
   const { online } = useLive()
   const tracks = [...new Set(runs.map(r => r.track))]
@@ -52,37 +51,79 @@ function Sidebar({ runs, selected, choose, panels }: {
       </details>)}
       {!runs.length && <p className="pad">No runs yet</p>}
     </div>
-    <div className="connection" role="status"><i className={`dot ${online ? 'verified' : 'open'}`} />{online ? 'Live' : 'Reconnecting…'}<span className="grow" />{runs.length} runs</div>
+    <footer className="connection"><i className={`dot ${online ? 'verified' : 'open'}`} /><span role="status">{online ? 'Live' : 'Reconnecting…'}</span>
+      <span className="grow" />{runs.length} runs
+      <Icon label="Settings" onClick={() => { panels.dismiss(); open('Settings') }}><SettingsIcon /></Icon>
+    </footer>
   </aside>
+}
+
+function WindowHeader({ children, gateway = false }: { children?: ReactNode; gateway?: boolean }) {
+  const [maximized, setMaximized] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!isDesktop()) return
+    const refresh = () => windowCommand('is_maximized').then(value => setMaximized(Boolean(value)), () => setFailed(true))
+    void refresh()
+    window.addEventListener('resize', refresh)
+    window.addEventListener('focus', refresh)
+    return () => { window.removeEventListener('resize', refresh); window.removeEventListener('focus', refresh) }
+  }, [])
+  async function run(command: 'minimize' | 'toggle_maximize' | 'close') {
+    setFailed(false)
+    try {
+      await windowCommand(command)
+      if (command === 'toggle_maximize') setMaximized(Boolean(await windowCommand('is_maximized')))
+    } catch { setFailed(true) }
+  }
+  // Tauri handles single-click dragging. Its built-in double click uses a
+  // separate permission; reuse the public maximize command instead.
+  function doubleClick(event: MouseEvent<HTMLElement>) {
+    if (event.detail !== 2 || event.button !== 0 || !(event.target instanceof HTMLElement)) return
+    if (!event.target.hasAttribute('data-tauri-drag-region')) return
+    event.stopPropagation()
+    event.preventDefault()
+    void run('toggle_maximize')
+  }
+  if (!isDesktop()) return <header className="bar mast">{children}</header>
+  return <header className={`bar mast${gateway ? ' gateway-header' : ''}`} data-tauri-drag-region="true" onMouseDown={doubleClick}>
+    {children}
+    <div className="window-controls">
+      {failed && <small role="alert">Window command failed</small>}
+      <Icon label="Minimize" onClick={() => run('minimize')}><Minus /></Icon>
+      <Icon label={maximized ? 'Restore' : 'Maximize'} onClick={() => run('toggle_maximize')}>{maximized ? <Copy /> : <Square />}</Icon>
+      <Icon label="Close window" onClick={() => run('close')}><X /></Icon>
+    </div>
+  </header>
+}
+
+export function GatewayHeader() {
+  return isDesktop() ? <WindowHeader gateway /> : null
 }
 
 function Header({ run, open, panels, count }: { run?: Summary; open: Open; panels: Panels; count: number }) {
   const { user } = useLive()
-  return <header className="bar mast">
+  const role = user.login.toLowerCase() === user.role ? '' : user.role
+  return <WindowHeader>
     {!panels.left && <Icon label="Open sidebar" onClick={panels.toggleLeft}><PanelLeft /></Icon>}
     <button className="run-name" onClick={() => open('Search')} title={display(run?.title || 'Choose run')}>
       <strong>{run ? display(code(run)) : 'Research Studio'}</strong><ChevronDown />
     </button>
-    <h1>{display(run?.title ?? '')}</h1>
+    <h1 data-tauri-drag-region={isDesktop() ? 'true' : undefined}>{display(run?.title ?? '')}</h1>
     <Icon label="Search" onClick={() => open('Search')}><Search /></Icon>
     <Icon label="Inbox" onClick={() => open('Inbox')}><Inbox />{count > 0 && <i className="dot open" />}</Icon>
     {user.role === 'owner' && run && <button className="control" aria-label="Run controls" onClick={() => open('Run controls')}><SlidersHorizontal /><span>Controls</span></button>}
-    <Icon label="Appearance" onClick={() => open('Appearance')}><SunMoon /></Icon>
-    <button className="account" aria-label="Account" title={display(`${user.login} · ${user.role}`)} onClick={() => open('Account')}>
-      <UserRound /><strong>{display(user.login)}</strong><span>{user.role}</span><ChevronDown />
+    <button className="account" aria-label="Account" title={display(role ? `${user.login} · ${role}` : user.login)} onClick={() => open('Account')}>
+      <UserRound /><strong>{display(user.login)}</strong>{role && <span>{role}</span>}<ChevronDown />
     </button>
     {!panels.right && <Icon label="Open inspector" onClick={panels.toggleRight}><PanelRight /></Icon>}
-  </header>
+  </WindowHeader>
 }
 
-export function Studio() {
-  const { user } = useLive()
+export function Studio({ server }: { server: ServerSettings }) {
   const list = useData<RunList>('/runs', 'runs')
   const proposals = useData<Proposal[]>('/proposals', 'proposals')
-  const preference = useData<Preferences>('/me/preferences')
-  const [custom, customize] = useState<Preferences>()
-  const theme = custom ?? preference.data
-  useLayoutEffect(() => { if (theme) applyTheme(theme) }, [theme])
+  const theme = useAppearance()
   const panels = usePanels()
   const [overlay, open] = useState<Overlay>(null)
   const [mode, setMode] = useState<Mode>('Split')
@@ -105,7 +146,7 @@ export function Studio() {
         return
       }
       if (e.ctrlKey || e.metaKey || overlay || document.querySelector('dialog[open]:not(.drawer)')) return
-      if (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable]')) return
+      if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable],[role=combobox][aria-expanded=true]')) return
       if (e.key === '[') panels.toggleLeft()
       if (e.key === ']') panels.toggleRight()
       if (/^[123]$/.test(e.key)) { panels.dismiss(); setMode(modes[Number(e.key) - 1]) }
@@ -113,10 +154,9 @@ export function Studio() {
     window.addEventListener('keydown', action)
     return () => window.removeEventListener('keydown', action)
   })
-  const owner = user.role === 'owner'
   return <div className="studio">
     {panels.left && <Panel compact={panels.compact} close={panels.dismiss} title="Runs">
-      <Sidebar runs={runs} selected={selected} choose={choose} panels={panels} />
+      <Sidebar runs={runs} selected={selected} choose={choose} panels={panels} open={open} />
     </Panel>}
     <div className="harness">
       <Header run={selected} open={open} panels={panels} count={proposals.data?.filter(p => !p.promoted).length ?? 0} />
@@ -124,15 +164,12 @@ export function Studio() {
         panels={panels} choose={choose} mode={mode} setMode={setMode} overlay={overlay} open={open} />
         : <div className="empty">No research runs yet. <button className="link" onClick={() => open('Inbox')}>Propose an idea</button></div>}
     </div>
-    {overlay === 'Account' && <Dialog title={overlay} close={close}><Account open={open} /></Dialog>}
-    {overlay === 'Appearance' && <Dialog title={overlay} close={close}>
-      {theme ? <Appearance value={theme} update={customize} /> : <Pending {...preference} />}
+    {(overlay === 'Settings' || overlay === 'Account') && <Dialog title="Settings" className="settings" close={close}>
+      <Settings initial={overlay === 'Account' ? 'Account' : 'Appearance'} state={theme} server={server} />
     </Dialog>}
     {overlay === 'Inbox' && <Dialog title={overlay} close={close}>
       {proposals.data ? <Proposals items={proposals.data} /> : <Pending {...proposals} />}
     </Dialog>}
-    {owner && overlay === 'Users' && <Dialog title={overlay} close={close}><Admin /></Dialog>}
-    {owner && overlay === 'Audit log' && <Dialog title={overlay} close={close}><AuditLog /></Dialog>}
     {overlay === 'Search' && !selected && <Dialog title="Search" close={close}><button onClick={() => open('Inbox')}>Inbox</button></Dialog>}
   </div>
 }

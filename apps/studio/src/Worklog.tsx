@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { BookOpenCheck, ChevronDown, CodeXml, FileCheck, FileInput, FlaskConical, ScanSearch, ShieldCheck } from 'lucide-react'
-import { excerpt, pretty, range, stages, theorem, two, type Run, type WorkEvent } from './model'
+import { excerpt, pretty, range, stageLabel, stages, theorem, two, type Run, type WorkEvent } from './model'
 import { display } from './safety'
 import { useStudy } from './study'
 import { Raw } from './ui'
@@ -13,11 +13,18 @@ function summary(r: Run, index: number, count: number) {
   switch (index) {
     case 0: return state === 'complete' ? 'Statement frozen' : 'Intake incomplete'
     case 1: return pretty(r.novelty?.verdict) || 'Search incomplete'
-    case 2: return r.score ? `${pretty(r.score.verdict)} · ${r.score.sum}/40` : 'Awaiting test receipt'
+    case 2:
+      if (!r.falsify) return 'Stage 03 partial · awaiting falsification receipt'
+      if (state === 'complete') return `Admitted · ${r.falsify.checked_points} test points · ${r.score?.sum}/40`
+      return r.falsify.counterexamples_found ? `${r.falsify.counterexamples_found} counterexamples` : pretty(r.score?.verdict) || 'Awaiting admission'
     case 3:
-      if (state === 'barrier') return 'Barrier · target open'
-      return state === 'complete' ? `${count} theorems and lemmas in Lean` : r.running ? 'In progress' : 'Target open'
-    case 4: return state === 'complete' ? `Kernel verified · ${((r.audit?.elapsed_ms ?? 0) / 1000).toFixed(2)} s` : 'Not verified'
+      if (state === 'barrier') {
+        const reason = r.files['04_proof/BARRIER_REPORT.md'] || r.meta?.status === 'barrier_documented' ? 'Barrier documented' : 'Budget exhausted'
+        return r.budget_cap.max_waves ? `${reason} · ${r.waves_display}/${r.budget_cap.max_waves} waves` : reason
+      }
+      if (state === 'complete') return count ? `${count} theorems and lemmas in Lean` : 'Proof target reached'
+      return r.running ? 'Proof in progress' : 'Target open'
+    case 4: return state === 'complete' ? `Kernel verified · ${r.audit?.sorry_count} sorry` : 'Not verified'
     case 5: return r.claims.length ? `${r.claims.length} claims mapped` : 'Manuscript in preparation'
     default: return pretty(r.referee?.verdict) || 'Review pending'
   }
@@ -101,23 +108,28 @@ export function Worklog({ events, reveal }: { events: WorkEvent[]; reveal?: { st
   }, [reveal])
   const times = [undefined, run.novelty?.checked_at, run.falsify?.executed_at, undefined, run.audit?.timestamp_utc]
   const steps = lean.nodes.filter(theorem).length
+  // Keep the latest evidence first; pending stages must not bury a blocker.
+  const indices = stages.map((_, i) => i)
+  const order = [...indices.filter(i => run.stages[i] !== 'missing').reverse(), ...indices.filter(i => run.stages[i] === 'missing')]
   return <div className="scroll events" ref={log}>
-    {stages.map((name, i) => {
+    {order.map(i => {
+      const name = stages[i], state = run.stages[i]
       const Symbol = icons[i]
       const time = times[i]
       const records = events.filter(e => e.stage === i + 1)
       const hintCount = records.filter(e => e.kind === 'hint').length
-      if (run.stages[i] === 'missing' && !hintCount && i !== reveal?.stage) return null
-      return <details className={`event ${run.stages[i]}`} data-stage={i + 1} key={name} open={i === 4 && run.stages[i] === 'complete'}>
-        <summary><Symbol /><strong>{name}</strong><span>{display(summary(run, i, steps))}{hintCount > 0 && ` · ${hintCount} hint events`}</span>
-          <time dateTime={time}>{time?.slice(11, 19) || `Stage ${two(i + 1)}`}</time><ChevronDown />
+      return <details className={`event ${state}`} data-stage={i + 1} key={name} open={i === 4 && state === 'complete'}>
+        <summary><Symbol /><strong>{name}</strong><span className="takeaway">{display(summary(run, i, steps))}{hintCount > 0 && ` · ${hintCount} hint event${hintCount === 1 ? '' : 's'}`}</span>
+          <time dateTime={time}>{time?.slice(11, 19)}</time>
+          <span className="event-state"><i className={`dot ${state}`} />{stageLabel[state]} <code>{two(i + 1)}</code></span><ChevronDown />
         </summary>
         <div className="event-content"><Details index={i} events={records} />
           <Raw label="Artifact digests" value={Object.fromEntries(Object.entries(run.files).filter(([key]) => key.startsWith(two(i + 1))))} />
         </div>
       </details>
-    }).reverse()}
-    {events.filter(e => e.kind === 'owner_action').map((e, i) => <div key={i} className="entry">{display(pretty(e.summary))} · {e.ts_utc}</div>)}
-    {!events.length && <div className="empty">Awaiting the first worklog entry.</div>}
+    })}
+    {events.filter(e => e.kind === 'owner_action').map((e, i) => <div key={i} className="entry row">
+      {display(pretty(e.summary))} · {e.ts_utc}<span className="grow" /><span className="event-state"><i className="dot complete" />Recorded</span>
+    </div>)}
   </div>
 }

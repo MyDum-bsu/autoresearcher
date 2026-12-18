@@ -3,7 +3,7 @@ import { useData, useLive, useTask } from './live'
 import { date, documents, isStale, paperPath, pretty, runPath, sourcePath, two, type Anchor, type Annotation, type Hint, type Verdict } from './model'
 import { display } from './safety'
 import { useStudy } from './study'
-import { Failure, Pending } from './ui'
+import { Failure, Pending, Select } from './ui'
 
 function Lifecycle({ events }: { events: Hint[] }) {
   const history = new Map<string, Hint[]>()
@@ -85,9 +85,8 @@ function Annotations() {
         inspect({ anchor: undefined })
       })
     }}>
-      <label>Anchor<select aria-label="Anchor" value={active.anchor} onChange={e => select(bind(e.target.value))}>
-        {options.map((key, i) => <option value={key} key={i}>{display(key.split('#').at(-1)!)}</option>)}
-      </select></label>
+      <label>Anchor<Select label="Anchor" value={active.anchor} onChange={value => select(bind(value))}
+        options={options.map(value => ({ value, label: display(value.split('#').at(-1)!) }))} /></label>
       <small>{display(active.anchor)} · {active.revision_sha256?.slice(0, 12)}</small>
       {stale && <span className="warn">Stale revision. {current.revision_sha256 && <button type="button" className="link" onClick={() => select(current)}>Use current revision</button>}</span>}
       <textarea name="body" aria-label="Annotation" placeholder="Comment on this revision…" value={body} rows={3}
@@ -110,6 +109,7 @@ function Review() {
   const stages = [7,6].filter(n => run.stages[n - 1] === 'complete' && run.fingerprints[n])
   const bind = (stage: number) => ({ stage, fingerprint: run.fingerprints[stage] })
   const [revision, set] = useState(() => bind(stages[0]))
+  const [decision, decide] = useState('')
   const stale = !stages.includes(revision.stage) || run.fingerprints[revision.stage] !== revision.fingerprint
   return <section>
     <h3>Scientific review</h3>
@@ -117,22 +117,21 @@ function Review() {
     {!stages.length ? <p>Requires a complete stage 06 or 07.</p> : <form className="stack" onSubmit={e => {
       e.preventDefault()
       const form = e.currentTarget
+      if (!decision || stale) return
       const fields = Object.fromEntries(new FormData(form))
       void task.run(async () => {
-        await api.change(path, { ...revision, ...fields }, 'verdicts')
+        await api.change(path, { ...revision, decision, ...fields }, 'verdicts')
+        decide('')
         form.reset()
       })
     }}>
-      <label>Review stage<select value={revision.stage ?? ''} onChange={e => set(bind(Number(e.target.value)))}>
-        {stages.map(n => <option key={n} value={n}>Stage {two(n)} · {n === 7 ? 'Referee' : 'Paper'}</option>)}
-      </select></label>
+      <label>Review stage<Select label="Review stage" value={revision.stage} onChange={n => set(bind(n))}
+        options={stages.map(value => ({ value, label: `Stage ${two(value)} · ${value === 7 ? 'Referee' : 'Paper'}` }))} /></label>
       {stale && <div className="warn">Revision changed. <button className="link" type="button" onClick={() => set(bind(stages.includes(revision.stage) ? revision.stage : stages[0]))}>Review current revision</button></div>}
-      <label>Decision<select name="decision" defaultValue="" required>
-        <option value="" disabled>Select verdict</option><option value="approve">Approve</option>
-        <option value="needs_revision">Needs Revision</option><option value="reject">Reject</option>
-      </select></label>
+      <label>Decision<Select label="Decision" value={decision} placeholder="Select verdict" onChange={decide}
+        options={['approve', 'needs_revision', 'reject'].map(value => ({ value, label: pretty(value) }))} /></label>
       <textarea aria-label="Review comments" name="body" placeholder="Review comments" rows={2} />
-      <button className="key" disabled={task.busy || stale}>Record verdict</button>
+      <button className="key" disabled={task.busy || stale || !decision}>Record verdict</button>
       <Failure error={task.error} />
     </form>}
     {items.data ? items.data.toReversed().map(item => <article className="entry verdict" key={item.id}>

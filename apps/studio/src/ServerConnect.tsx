@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { authenticate, connect, desktop, message, RequestError, serverConfig } from './api'
+import { authenticate, connect, isDesktop, message, RequestError, serverConfig } from './api'
 import { LiveSession, useTask } from './live'
 import { Brand, Failure, Pending } from './ui'
 import type { Session } from './model'
 import { serverOrigin } from './safety'
 import { applyTheme, defaults } from './theme'
-import { Studio } from './Studio'
+import { GatewayHeader, Studio } from './Studio'
+
+const desktop = isDesktop()
 
 type Connection = { base: string; url: string }
 function ServerConnect({ url, ready }: { url: string; ready: (connection: Connection) => void }) {
@@ -73,8 +75,11 @@ export function Gateway() {
     void boot()
     return () => { active = false }
   }, [attempt])
-  if (session && connection) return <LiveSession session={session} base={connection.base} end={end}><Studio /></LiveSession>
+  if (session && connection) return <LiveSession session={session} base={connection.base} end={end}>
+    <Studio server={{ url: connection.url, change: () => setConnection(undefined) }} />
+  </LiveSession>
   return <main className="gateway">
+    <GatewayHeader />
     {loading ? <Pending /> : <div>
       <Failure error={failure} retry={() => retry(attempt + 1)} />
       {desktop && !connection ? <ServerConnect url={url} ready={next => {

@@ -12,20 +12,20 @@
 @media (max-width: 640px) {
   .bar { padding: 0 10px; height: 48px; gap: 5px; }
   .icon, .mast .control, .mast .account { width: 44px; height: 44px; }
-  button, summary, select, .map-options select, .source-picker select, .paper-tools select { min-height: 44px; }
-  input:not([type="checkbox"]), textarea, label select { font-size: 16px; }
+  button, summary, .picker-menu [role="option"] { min-height: 44px; }
+  input:not([type="checkbox"]), textarea { font-size: 16px; }
   .mast { padding: 0 4px; gap: 0; }
   .mast h1, .run-name svg { display: none; }
+  .mast h1[data-tauri-drag-region] { display: block; min-width: 28px; }
   .mast .run-name { flex: 1; max-width: none; padding: 0 1px; font-size: 13px; }
   .mast .dot { top: 9px; right: 9px; }
-  .stage-rail { gap: 6px; padding: 0 7px 0 2px; }
+  .stage-rail { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 44px 26px; height: 72px; padding: 0 7px; gap: 0; }
+  .stage-rail nav { max-width: none; }
   .stage-rail button { justify-content: center; flex: 1; padding: 0; }
-  .stage-rail .dot, .stage-rail button::after, .metrics svg { display: none; }
-  .stage-rail button span:first-of-type { font-size: 11px; color: var(--muted); }
-  .stage-rail button:has(.complete) span:first-of-type { color: var(--accent); }
-  .stage-rail button:has(.barrier, .invalid) span:first-of-type { color: var(--negative); }
-  .metrics { font-size: 10px; gap: 7px; letter-spacing: -.035em; }
-  .metrics span:first-child { font-size: 11px; }
+  .stage-rail button::after { display: none; }
+  .stage-rail button span:first-of-type { font-size: 11px; color: inherit; }
+  .metrics { justify-content: space-between; font-size: 10px; gap: 6px; letter-spacing: -.035em; }
+  .metrics .run-status { font-size: 11.5px; gap: 4px; }
   .tools { padding: 0 10px 0 14px; gap: 6px; height: 54px; }
   .tools h2 { font-size: 14px; }
   .modes { background: transparent; box-shadow: none; padding: 0; }
@@ -33,17 +33,19 @@
   .modes button[aria-pressed="true"] { border-color: var(--accent); background: transparent; box-shadow: none; }
   .workspace { grid-template-rows: 54px minmax(0, 1fr); }
   .workspace.split { grid-template-rows: 54px minmax(0, 1.39fr) minmax(0, 1fr); }
-  .blueprint { grid-template-rows: 44px minmax(0, 1fr) 48px; padding: 0 9px 7px; }
+  .blueprint { grid-template-rows: 44px minmax(0, 1fr) auto; padding: 0 9px 7px; }
   .map-options { padding-left: 5px; }
-  .map-foot { gap: 8px; }
+  .map-foot.compact .legends { justify-content: space-between; gap: 3px; }
+  .map-foot.compact .node-status { max-width: calc(100% - 186px); font-size: 11px; }
   .legend { font-size: 11px; gap: 4px; }
+  .legend.theorem { padding-right: 5px; }
   .zoom .icon { width: 44px; height: 44px; }
   .zoom button { min-width: 44px; padding: 0 4px; }
   .log-head { padding-left: 15px; }
   .log-head .icon + .icon { margin: 0; }
   .event { padding: 0 13px; }
   .event::after { left: 21px !important; }
-  .event > summary { gap: 8px; grid-template-columns: 18px 66px minmax(0,1fr) 15px; min-height: 48px; }
+  .event > summary { min-height: 48px; }
   .event > summary strong { font-size: 13px; }
   .event time { display: none; }
   .event-content { margin-left: 26px; }
@@ -52,6 +54,10 @@
   .source-picker { height: 48px; gap: 4px; }
   .source-heading .row { min-height: 44px; }
   .source-heading .row button { min-width: 44px; }
+  .settings-tabs { flex-wrap: wrap; }
+  .settings-tabs button { padding: 6px; font-size: 12.5px; }
+  .saved-themes form { flex-wrap: wrap; }
+  .saved-themes form input { flex: 1 1 135px; }
   .swatches { flex-wrap: wrap; }
   .swatches button { flex-basis: 28%; }
   .dialog-body { padding: 16px; }
@@ -60,9 +66,6 @@
   .budget button { width: 100%; }
 }
 @media (max-width: 375px) {
-  .mast .icon[aria-label="Search"], .tools > svg, .legend { display: none; }
-  .stage-rail { display: grid; grid-template-rows: 44px 25px; height: 70px; gap: 0; }
-  .metrics { justify-content: space-evenly; }
-  .zoom { margin: 0 auto; }
-  .map-foot .grow { display: none; }
+  .mast .icon[aria-label="Search"], .tools > svg, .metrics span:nth-child(2) { display: none; }
+  .map-foot.compact .legends { justify-content: center; gap: 4px 8px; }
 }

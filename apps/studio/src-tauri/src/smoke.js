@@ -1,4 +1,4 @@
-async ({ url, login, password, run_id, pdf_sha256 }) => {
+async ({ url, login, password, run_id, pdf_sha256, check_quasar }) => {
   let stage = 1
   const fail = () => { document.title = `studio-smoke:fail:${stage}` }
   const timer = setTimeout(fail, 45000)
@@ -11,6 +11,15 @@ async ({ url, login, password, run_id, pdf_sha256 }) => {
     // Exercise the same Server Connect and Sign In forms as a normal launch.
     const server = await wait('input[name=url]')
     const { invoke } = window.__TAURI_INTERNALS__
+    const checkChrome = () => {
+      const header = document.querySelector('header.mast[data-tauri-drag-region]')
+      check(header?.lastElementChild.matches('.window-controls'))
+      check(header.querySelectorAll('.window-controls button').length === 3)
+      check(header.querySelector('button[aria-label="Minimize"]') && header.querySelector('button[aria-label="Close window"]'))
+      check(!document.querySelector('button[data-tauri-drag-region],input[data-tauri-drag-region],select,.mast [aria-label="Appearance"]'))
+    }
+    checkChrome()
+    check(typeof await invoke('plugin:window|is_maximized') === 'boolean')
     server.value = new URL(url).origin + '/./'
     server.form.requestSubmit()
     await wait('form [role=alert]')
@@ -30,6 +39,22 @@ async ({ url, login, password, run_id, pdf_sha256 }) => {
     document.querySelector('input[name=password]').value = password
     user.form.requestSubmit()
     await wait('button[aria-label="Run controls"]')
+    checkChrome()
+    check(document.querySelector('h1[data-tauri-drag-region]'))
+    check(!/^owner\s*owner$/i.test(document.querySelector('.account').textContent))
+    const toggle = document.querySelector('.window-controls [aria-label="Maximize"], .window-controls [aria-label="Restore"]')
+    toggle.click()
+    await new Promise(resolve => setTimeout(resolve, 250))
+    check(!document.querySelector('.window-controls [role=alert]'))
+    toggle.click()
+    document.querySelector('button[aria-label="Settings"]').click()
+    const tabs = await wait('.settings-tabs')
+    check([...tabs.children].some(t => t.textContent === 'Server'))
+    const contrast = await wait('[role=combobox][aria-label="Contrast"]')
+    contrast.click()
+    await wait('[role=listbox] [role=option]')
+    check(!document.querySelector('select'))
+    document.querySelector('dialog [aria-label="Close"]').click()
     const me = await (await api('/auth/me')).json()
     check(me.user.role === 'owner' && me.user.login === login && me.csrf_token)
     stage = 4
@@ -63,6 +88,34 @@ async ({ url, login, password, run_id, pdf_sha256 }) => {
     stage = 9
     const hash = await crypto.subtle.digest('SHA-256', data)
     check(Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') === pdf_sha256)
+    if (check_quasar) {
+      // The local pilot contains Quasar GD. CI staging only requires BSU T-1.
+      stage = 11
+      const row = [...document.querySelectorAll('.run-row')].find(item => item.querySelector('strong')?.textContent === 'Quasar GD')
+      row.click()
+      await wait('.run-row[aria-current="true"][title*="quasar-gd"]')
+      ;(await wait('.inspector-tabs button:nth-child(2)')).click()
+      for (const [number, count] of [[1, 4], [3, 8]]) {
+        stage = number === 1 ? 11 : 12
+        const selector = `.claim-tabs button:nth-child(${number})`
+        ;(await wait(selector)).click()
+        await wait(`${selector}[aria-pressed="true"]`)
+        await wait('.statement .katex')
+        const box = document.querySelector('.statement')
+        check(box.querySelectorAll('.katex').length === count && !box.querySelector('.math-fallback,.katex-error'))
+        check(!/\\|UnitPair/.test(box.textContent))
+      }
+      await document.fonts.ready
+      const box = document.querySelector('.statement')
+      const displays = box.querySelectorAll('.katex-display')
+      check(displays.length === 2 && box.scrollWidth <= box.clientWidth + 1)
+      for (const display of displays) {
+        const rect = display.getBoundingClientRect(), ink = display.querySelector('.katex-html')
+        check(ink.getBoundingClientRect().left >= rect.left - 1 && getComputedStyle(display).overflowX === 'auto')
+        display.scrollLeft = display.scrollWidth
+        check(ink.getBoundingClientRect().right <= rect.right + 1)
+      }
+    }
     stage = 10
     check((await api('/auth/logout', { method: 'POST', headers, body: '{}' })).status === 204)
     check((await api('/auth/me')).status === 401)

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS users (
  role TEXT NOT NULL CHECK(role IN ('owner','advisor')),
  disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
  auth_version INTEGER NOT NULL DEFAULT 1,
- preferences TEXT NOT NULL DEFAULT '{"preset":"orca-obsidian","surface_tone":0,"accent":"emerald","contrast":"standard"}' CHECK(json_valid(preferences))
+ preferences TEXT NOT NULL DEFAULT '{"preset":"dark","surface_tone":0,"accent":"neutral","contrast":"standard","custom_themes":[]}' CHECK(json_valid(preferences))
 ) STRICT;
 CREATE TABLE IF NOT EXISTS sessions (
  token_hash BLOB PRIMARY KEY CHECK(length(token_hash)=32), user_id INTEGER NOT NULL REFERENCES users(id),
