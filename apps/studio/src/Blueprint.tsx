@@ -98,14 +98,14 @@ export function Blueprint() {
           const label = display(`${n.id} · ${n.file} ${range(n)}`)
           const pick = () => { jump(n.id); if (scope === 'Neighbors') camera.reset() }
           const state = stateOf(n.id)
-          return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state}`} aria-label={label} aria-pressed={node?.id === n.id}
+          const isTheorem = theorem(n)
+          return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state}${isTheorem ? '' : ' definition'}`} aria-label={label} aria-pressed={node?.id === n.id}
             transform={`translate(${v.x} ${v.y})`} onPointerEnter={() => setHover(n.id)} onPointerLeave={() => setHover('')}
             onClick={() => { if (!camera.dragged.current) pick() }} onKeyDown={e => {
               if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() }
             }}>
             <title>{label} · {legend[state]}</title>
-            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={theorem(n) ? 8 : 6} />
-            {!theorem(n) && <path className="def-mark" d={`M${-v.width / 2 + 4} -8v16`} />}
+            <rect width={v.width} height={v.height} x={-v.width / 2} y={-v.height / 2} rx={8} />
             <circle cx={-v.width / 2 + (narrow ? 12 : 17)} cy="0" r="3.2" />
             <text textAnchor="middle" x="6" y="4.6">{display(v.label)}</text>
           </g>

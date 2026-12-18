@@ -18,17 +18,17 @@
   fill: var(--surface); stroke: var(--wire); stroke-width: 1; vector-effect: non-scaling-stroke;
   transition: stroke var(--ease), fill var(--ease);
 }
+.vertex.definition rect { fill: var(--panel); stroke-dasharray: 4 3; }
 .vertex:hover rect { fill: var(--lift); stroke: var(--ink); }
 .vertex[aria-pressed="true"] rect, .vertex:focus-visible rect { stroke: var(--accent); stroke-width: 1.6; fill: var(--lift); }
 .vertex circle { fill: var(--state); }
-.def-mark { stroke: var(--marker); stroke-linecap: round; stroke-width: 1.5; }
 .vertex text { fill: var(--ink); font: 500 13px var(--mono); }
 .vertex[aria-pressed="true"] text { fill: var(--accent); }
 .map-foot { min-height: 44px; gap: 14px; justify-content: space-between; }
 .legends { gap: 11px; flex: none; }
 .legend, .node-status, .event-state { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
 .legend:is(.definition, .theorem)::before { content: ''; width: 14px; height: 9px; border: 1px solid var(--marker); border-radius: var(--radius-xs); }
-.legend.definition::before { box-shadow: inset 2px 0 var(--marker); }
+.legend.definition::before { border-style: dashed; }
 .legend.theorem { padding-right: 11px; border-right: 1px solid var(--line); }
 .node-status { padding: 4px 7px; background: var(--surface); border-radius: var(--radius-sm); min-width: 0; }
 .node-status strong { font: 11px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
