@@ -41,13 +41,10 @@ func Generate(dir, out, showcase string) (string, error) {
 	if err := os.MkdirAll(folder, 0700); err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(doc)
+	content, err := renderHTML(doc)
 	if err != nil {
 		return "", err
 	}
-	// json.Marshal escapes script terminators and HTML metacharacters. All
-	// manuscript strings go through textContent or KaTeX in untrusted mode.
-	content := strings.NewReplacer("/*STYLE*/", style, "/*KATEX*/", "/*"+license+"*/\n"+katex, "/*DATA*/", string(data), "/*SCRIPT*/", script).Replace(page)
 	f, err := os.CreateTemp(folder, ".explorer-*")
 	if err != nil {
 		return "", err
@@ -62,4 +59,14 @@ func Generate(dir, out, showcase string) (string, error) {
 		return "", closeErr
 	}
 	return out, os.Rename(f.Name(), out)
+}
+
+func renderHTML(doc any) (string, error) {
+	// Marshal escapes script terminators and HTML metacharacters. Replace all
+	// slots in one pass: manuscript text is data, never another template.
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("/*STYLE*/", style, "/*KATEX*/", "/*"+license+"*/\n"+katex, "/*DATA*/", string(data), "/*SCRIPT*/", script).Replace(page), nil
 }

@@ -59,6 +59,41 @@
     </details>
   </section>
 </main>
+<template id="run-page">
+  <main id="run">
+    <div class="run-heading">
+      <div><h1>Proof DAG</h1><p id="run-counts"></p></div>
+      <div id="run-review"></div>
+    </div>
+    <details id="citations">
+      <summary id="citation-strip">Citation semantics</summary>
+      <div id="citation-list"></div>
+    </details>
+    <div class="run-workspace">
+      <aside>
+        <div class="line"><h2>LaTeX ↔ Lean</h2><small id="claim-count"></small></div>
+        <nav id="claims" aria-label="Paper claims"></nav>
+        <section id="statement" aria-live="polite"></section>
+      </aside>
+      <section class="dag">
+        <div class="line"><h2>Dependencies</h2><button id="target">Return to target</button></div>
+        <div id="dag-window" tabindex="0" role="region" aria-label="Scrollable proof graph">
+          <svg id="proof-dag" role="group" aria-label="Source references from prerequisites to dependents"></svg>
+        </div>
+        <div id="cone" aria-live="polite"></div>
+        <div class="line"><h3 id="declaration"></h3><small id="visibility"></small></div>
+        <p id="run-location"></p>
+        <pre tabindex="0"><code id="run-code"></code></pre>
+        <p id="recursion"></p>
+      </section>
+    </div>
+    <details id="bindings">
+      <summary>Archive bindings · SHA-256</summary>
+      <dl id="digests"></dl>
+      <p>Edges are source references, not kernel dependencies. The statement review is separate from Lean verification.</p>
+    </details>
+  </main>
+</template>
 <footer>Autoresearcher · 6.1 <span>Local proof archive</span></footer>
 <script>/*KATEX*/</script>
 <script>const data = /*DATA*/;
