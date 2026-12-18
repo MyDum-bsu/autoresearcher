@@ -13,13 +13,14 @@ import (
 // LeanNode describes explicit, locally resolvable references, not elaborator
 // dependencies. Both endpoints are one-based physical lines (inclusive).
 type LeanNode struct {
-	ID    string   `json:"id"`
-	Name  string   `json:"name"`
-	Kind  string   `json:"kind"`
-	File  string   `json:"file"`
-	Start int      `json:"start"`
-	End   int      `json:"end"`
-	Deps  []string `json:"deps"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	File     string   `json:"file"`
+	Start    int      `json:"start"`
+	End      int      `json:"end"`
+	Deps     []string `json:"deps"`
+	HasSorry bool     `json:"has_sorry,omitempty"`
 }
 
 type PaperClaim struct {
@@ -30,16 +31,17 @@ type PaperClaim struct {
 }
 
 type LeanIndex struct {
-	Sources map[string]string `json:"sources"`
-	Nodes   []LeanNode        `json:"nodes"`
-	Claims  []PaperClaim      `json:"claims"`
+	Sources     map[string]string `json:"sources"`
+	FileDigests map[string]string `json:"file_digests,omitempty"`
+	Nodes       []LeanNode        `json:"nodes"`
+	Claims      []PaperClaim      `json:"claims"`
 }
 
 var (
 	leanHeader = regexp.MustCompile(`^(?:(?:private|protected|noncomputable|unsafe) )*(def|abbrev|theorem|lemma|structure|class) ([\p{L}\p{N}_'.]+)`)
-	leanStop   = regexp.MustCompile(`^(?:end\b|variable\b|namespace\b|section\b|open\b|#|@\[)`)
+	leanStop   = regexp.MustCompile(`^(?:(?:end|variable|namespace|section|open|example|instance|axiom|opaque|inductive)\b|#|@\[)`)
 	leanImport = regexp.MustCompile(`^import (Challenge|Solution\.[\w.]+)`)
-	leanToken  = regexp.MustCompile(`[\p{L}_][\p{L}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{N}_']*)*`)
+	leanToken  = regexp.MustCompile(`«[^»]*»|[\p{L}_][\p{L}\p{N}_'!?]*(?:\.[\p{L}_][\p{L}\p{N}_'!?]*)*`)
 	statement  = regexp.MustCompile(`\\begin\{(theorem|proposition|lemma|corollary)\}(?:\[([^\]]*)\])?`)
 	texLabel   = regexp.MustCompile(`\\(?:\\|%|label\{([^{}]+)\})|%`)
 	errLean    = errors.New("incomplete Lean source graph")
@@ -78,6 +80,7 @@ func (l *leanLexer) strip(line string) string {
 		case strings.HasPrefix(line[i:], "--"):
 			return out.String()
 		case line[i] == '"':
+			out.WriteByte(' ')
 			l.quoted = true
 			i++
 		default:
@@ -183,10 +186,10 @@ func (s *leanScope) prefixes() []string {
 	return prefixes
 }
 
-func (s *leanScope) dependencies(body string) []string {
+func (s *leanScope) dependencies(tokens []string) []string {
 	deps, seen := []string{}, map[string]bool{}
 	prefixes := s.prefixes()
-	for _, ref := range leanToken.FindAllString(body, -1) {
+	for _, ref := range tokens {
 		for _, prefix := range prefixes {
 			id := prefix + ref
 			if !s.visible[id] {
@@ -226,7 +229,11 @@ func (g *leanGraph) declarations(file string, lines []string, s *leanScope) erro
 		}
 		end := declarationEnd(lines, i)
 		body := strings.Join(lines[i:end], "\n")[len(h[0]):]
-		g.nodes = append(g.nodes, LeanNode{id, h[2], h[1], file, i + 1, end, s.dependencies(body)})
+		tokens := leanToken.FindAllString(body, -1)
+		g.nodes = append(g.nodes, LeanNode{
+			ID: id, Name: h[2], Kind: h[1], File: file, Start: i + 1, End: end,
+			Deps: s.dependencies(tokens), HasSorry: slices.Contains(tokens, "sorry") || slices.Contains(tokens, "admit"),
+		})
 		g.seen[id], s.visible[id] = true, true
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -55,6 +56,38 @@ func checkHintHistory(t *testing.T, root *os.Root) {
 	must(t, err)
 	if len(events) != 5 || events[1].Status != "delivered" || events[4].Status != "acknowledged" || events[4].HintID != "H1" {
 		t.Fatal(events)
+	}
+}
+
+func TestBoundaryPreservesQueuedContextUntilAcknowledged(t *testing.T) {
+	root := hintRoot(t)
+	must(t, root.WriteFile(hintLog, []byte(`{"hint_id":"legacy","status":"queued","body":"first"}`), 0600))
+	ctx := &HintContext{Stage: 4, DeclarationID: "Solution.result", Anchor: "Solution/Main.lean#L3", RevisionSHA256: digest([]byte("proof"))}
+	queued := HintEvent{HintID: "H1", Status: "queued", Body: "use induction", Context: ctx}
+	must(t, AppendHint(root, queued))
+	want := []HintEvent{{HintID: "legacy", Status: "delivered", Body: "first"}, queued}
+	want[1].Status = "delivered"
+	for wave := range 2 {
+		must(t, syncHintsAtBoundary(root, wave))
+		if items := inbox(t, root); !reflect.DeepEqual(items, want) {
+			t.Fatal(items)
+		}
+	}
+	must(t, root.WriteFile(hintACK, []byte(`{"hint_id":"H1","wave":2}`), 0600))
+	must(t, syncHintsAtBoundary(root, 2))
+	if items := inbox(t, root); !reflect.DeepEqual(items, want[:1]) {
+		t.Fatal(items)
+	}
+	events, err := ReadHints(root)
+	must(t, err)
+	if len(events) != 5 || !reflect.DeepEqual(events[1], queued) {
+		t.Fatal(events)
+	}
+	for i, change := range []HintEvent{{HintID: "H1", Status: "delivered"}, {HintID: "H1", Status: "acknowledged", Wave: 2}} {
+		change.Timestamp = events[3+i].Timestamp
+		if events[3+i] != change {
+			t.Fatal(events[3+i])
+		}
 	}
 }
 

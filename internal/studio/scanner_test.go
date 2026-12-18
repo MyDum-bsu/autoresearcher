@@ -361,6 +361,88 @@ end Challenge`
 	}
 }
 
+func TestLeanHasSorryIsLexicalAndLocal(t *testing.T) {
+	source := `namespace Proof
+	/- sorry /- admit -/ -/
+def quoted := "admit \" sorry" -- sorry
+lemma clean : True := by
+  /- sorry
+     /- " -/ admit -/
+  trivial -- admit
+lemma hole : True := by
+  sorry
+lemma next : True := by trivial
+example : True := by sorry
+lemma admitted : True := by /- -/ admit
+def names := (sorryAx, sorry', sorry₂, admitted, never_sorry, Foo.admit, myadmit, «sorry», admit?, sorry!)
+end Proof`
+	nodes, err := indexLean(map[string]string{"Solution/Main.lean": source})
+	mustOK(t, err)
+	want := map[string]bool{"quoted": false, "clean": false, "hole": true, "next": false, "admitted": true, "names": false}
+	equal(t, len(nodes), len(want))
+	for _, node := range nodes {
+		expected, ok := want[node.Name]
+		if !ok || node.HasSorry != expected {
+			t.Fatalf("unexpected sorry status for %+v", node)
+		}
+	}
+}
+
+func (x exampleRun) setReviewVerdict(t *testing.T, file, verdict string) {
+	t.Helper()
+	data, err := os.ReadFile(x.path(file))
+	mustOK(t, err)
+	var review pipeline.Review
+	mustOK(t, json.Unmarshal(data, &review))
+	review.Verdict = verdict
+	x.json(t, file, review)
+}
+
+func TestRefereeStatusSeparatesVerdictsFromArtifactReadiness(t *testing.T) {
+	x := newExample(t)
+	s := scannerAt(t, x.dir, "")
+	equal(t, scanned(t, s, x.id).RefereeStatus, nil)
+	x.paper(t)
+	for _, want := range []RefereeStatus{
+		{}, {"APPROVE", "", false}, {"APPROVE", "REQUEST_CHANGES", false},
+		{"REJECT", "APPROVE", false}, {"APPROVE", "READY_FOR_ARXIV", false}, {"APPROVE", "APPROVE", true},
+	} {
+		x.setReviewVerdict(t, formalFile, want.FormalistVerdict)
+		x.setReviewVerdict(t, refereeFile, want.RefereeVerdict)
+		r := scanned(t, s, x.id)
+		equal(t, *r.RefereeStatus, want)
+		equal(t, r.Stages[6], "complete")
+		equal(t, r.HistoricalComplete, true)
+	}
+	x.write(t, refereeReport, "Edited after approval.")
+	r := scanned(t, s, x.id)
+	equal(t, r.Stages[6], "invalid")
+	equal(t, r.RefereeStatus.Approved, false)
+	equal(t, r.HistoricalComplete, false)
+}
+
+func TestRefereeStatusInRunListAndDetail(t *testing.T) {
+	a := testAPI(t, true)
+	a.x.paper(t)
+	a.x.setReviewVerdict(t, formalFile, "APPROVE")
+	for _, verdict := range []string{"APPROVE", "REQUEST_CHANGES", "APPROVE, session `private`"} {
+		a.x.setReviewVerdict(t, refereeFile, verdict)
+		list := a.call(a.advisor, "GET /api/runs", "", 200)
+		noLeak(t, list.Body.Bytes())
+		runs := decodeResponse[struct{ Runs []RunSummary }](t, list).Runs
+		detail := a.call(a.owner, "GET {run}", "", 200)
+		summary := decodeResponse[RunSummary](t, detail)
+		equal(t, *runs[0].RefereeStatus, *summary.RefereeStatus)
+		equal(t, summary.RefereeStatus.FormalistVerdict, "APPROVE")
+		equal(t, summary.RefereeStatus.Approved, verdict == "APPROVE")
+		if strings.Contains(verdict, "private") {
+			equal(t, summary.RefereeStatus.RefereeVerdict, "")
+		} else {
+			equal(t, summary.RefereeStatus.RefereeVerdict, verdict)
+		}
+	}
+}
+
 func TestEveryFingerprintInputMatters(t *testing.T) {
 	x := newExample(t)
 	x.paper(t)

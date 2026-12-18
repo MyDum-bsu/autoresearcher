@@ -19,6 +19,7 @@ import (
 	"time"
 
 	studioui "autoresearcher/apps/studio"
+	"autoresearcher/internal/pipeline"
 )
 
 const webCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; object-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
@@ -190,6 +191,10 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		authError(w, 409, "runs_readonly")
 	case errors.Is(err, errRunner):
 		authError(w, 409, "runner_unavailable")
+	case errors.Is(err, errHintConflict):
+		authError(w, 409, "idempotency_conflict")
+	case errors.Is(err, errStaleRevision):
+		authError(w, 409, "stale_revision")
 	case errors.Is(err, errArtifact), errors.Is(err, errConflict), errors.Is(err, errRotation):
 		authError(w, 409, "integrity_conflict")
 	case errors.Is(err, ErrInvalidBudget):
@@ -361,14 +366,39 @@ func (s *Server) hint(r *http.Request) (any, error) {
 	if r.Method == http.MethodGet {
 		return s.hints.list(id)
 	}
-	var input HintInput
+	// A missing digest is optional. An explicit empty string or null must not
+	// silently downgrade a revision-bound request to an unbound hint.
+	var input struct {
+		HintInput
+		Context *struct {
+			pipeline.HintContext
+			Revision json.RawMessage `json:"revision_sha256"`
+		} `json:"context"`
+	}
 	if err := decodeRequest(r, &input, false); err != nil {
 		return nil, err
 	}
-	return s.hints.queue(r.Context(), id, actor(r), input)
+	if c := input.Context; c != nil {
+		if c.Revision != nil && (json.Unmarshal(c.Revision, &c.RevisionSHA256) != nil || c.RevisionSHA256 == "") {
+			return nil, ErrInvalidRecord
+		}
+		input.HintInput.Context = &c.HintContext
+	}
+	return s.hints.queue(r.Context(), id, actor(r), input.HintInput)
 }
 
 func (s *Server) annotations(r *http.Request) (any, error) {
+	var input struct {
+		Anchor   string `json:"anchor"`
+		Revision string `json:"revision_sha256"`
+		Body     string `json:"body"`
+	}
+	if r.Method == http.MethodPost {
+		if err := decodeRequest(r, &input, false); err != nil {
+			return nil, err
+		}
+	}
+	// Take the validation snapshot after receiving the entire request body.
 	run, err := s.scanner.Scan(r.PathValue("id"))
 	if err != nil {
 		return nil, err
@@ -376,29 +406,12 @@ func (s *Server) annotations(r *http.Request) (any, error) {
 	if r.Method == http.MethodGet {
 		return s.db.Annotations(r.Context(), run.ID)
 	}
-	var input struct {
-		Anchor   string `json:"anchor"`
-		Revision string `json:"revision_sha256"`
-		Body     string `json:"body"`
-	}
-	if err := decodeRequest(r, &input, false); err != nil {
-		return nil, err
-	}
-	if !run.matchesRevision(input.Revision) {
-		return nil, errConflict
+	if !run.matchesRevision(input.Anchor, input.Revision) {
+		return nil, errStaleRevision
 	}
 	a := Annotation{RunID: run.ID, Anchor: input.Anchor, RevisionSHA256: input.Revision, Body: input.Body}
 	id, err := s.db.AddAnnotation(r.Context(), actor(r).ID, a)
 	return map[string]int64{"id": id}, err
-}
-
-func (r *snapshot) matchesRevision(sha string) bool {
-	for name, hash := range r.Files {
-		if hash == sha && !r.bad[name] {
-			return true
-		}
-	}
-	return sha != "" && (r.Fingerprints[6] == sha || r.Fingerprints[7] == sha)
 }
 
 func (s *Server) verdicts(r *http.Request) (any, error) {

@@ -270,24 +270,32 @@ func readArtifact(root *os.Root, name string, maxBytes int64) ([]byte, error) {
 	return nil, errRotation
 }
 
+// RefereeStatus is distinct from artifact completeness and human verdicts.
+type RefereeStatus struct {
+	FormalistVerdict string `json:"formalist_verdict,omitempty"`
+	RefereeVerdict   string `json:"referee_verdict,omitempty"`
+	Approved         bool   `json:"approved"`
+}
+
 type RunSummary struct {
-	ID                 string    `json:"id"`
-	Title              string    `json:"title"`
-	Track              string    `json:"track"`
-	Stages             [7]string `json:"stages"`
-	IntegrityOK        bool      `json:"integrity_ok"`
-	Issues             []string  `json:"integrity_issues"`
-	HistoricalComplete bool      `json:"historical_complete"`
-	Eligible           bool      `json:"eligible_for_new_compute"`
-	WavesUsed          int       `json:"waves_used"`
-	GuardWaves         int       `json:"guard_waves_completed"`
-	WavesDisplay       int       `json:"waves_display"`
-	WallMinutes        int       `json:"wall_minutes"`
-	SorryCount         int       `json:"sorry_count"`
-	BudgetCap          Budget    `json:"budget_cap"`
-	EffectiveBudget    Budget    `json:"effective_budget"`
-	ParentRunID        string    `json:"parent_run_id,omitempty"`
-	Running            bool      `json:"running"`
+	ID                 string         `json:"id"`
+	Title              string         `json:"title"`
+	Track              string         `json:"track"`
+	Stages             [7]string      `json:"stages"`
+	RefereeStatus      *RefereeStatus `json:"referee_status,omitempty"`
+	IntegrityOK        bool           `json:"integrity_ok"`
+	Issues             []string       `json:"integrity_issues"`
+	HistoricalComplete bool           `json:"historical_complete"`
+	Eligible           bool           `json:"eligible_for_new_compute"`
+	WavesUsed          int            `json:"waves_used"`
+	GuardWaves         int            `json:"guard_waves_completed"`
+	WavesDisplay       int            `json:"waves_display"`
+	WallMinutes        int            `json:"wall_minutes"`
+	SorryCount         int            `json:"sorry_count"`
+	BudgetCap          Budget         `json:"budget_cap"`
+	EffectiveBudget    Budget         `json:"effective_budget"`
+	ParentRunID        string         `json:"parent_run_id,omitempty"`
+	Running            bool           `json:"running"`
 }
 
 // A snapshot owns the bytes it hashed. Serving a document never reopens a
@@ -323,7 +331,7 @@ type snapshot struct {
 
 func newSnapshot(id string) *snapshot {
 	r := &snapshot{RunSummary: RunSummary{ID: id, Issues: []string{}}, Files: map[string]string{}, Fingerprints: map[int]string{}, bad: map[string]bool{}, raw: map[string][]byte{}}
-	r.lean = LeanIndex{Sources: map[string]string{}, Nodes: []LeanNode{}, Claims: []PaperClaim{}}
+	r.lean = LeanIndex{Sources: map[string]string{}, FileDigests: map[string]string{}, Nodes: []LeanNode{}, Claims: []PaperClaim{}}
 	for i := range r.Stages {
 		r.Stages[i] = "missing"
 	}
@@ -344,12 +352,15 @@ func (r *snapshot) set(stage int, status string) {
 	}
 }
 
-func (r *snapshot) capture(root *os.Root, stage int, name string) {
-	limit := int64(32 << 20)
+func artifactLimit(name string) int64 {
 	if name == pdfFile || name == explorerFile {
-		limit = 128 << 20
+		return 128 << 20
 	}
-	b, err := readArtifact(root, name, min(limit, maxRunBytes-r.size))
+	return 32 << 20
+}
+
+func (r *snapshot) capture(root *os.Root, stage int, name string) {
+	b, err := readArtifact(root, name, min(artifactLimit(name), maxRunBytes-r.size))
 	if errors.Is(err, fs.ErrNotExist) {
 		return
 	}
@@ -554,12 +565,17 @@ func (r *snapshot) verify() {
 
 func (r *snapshot) index() {
 	for path, b := range r.raw {
+		var file string
 		switch {
 		case path == admission.ChallengePath:
-			r.lean.Sources["Challenge.lean"] = string(b)
+			file = "Challenge.lean"
 		case strings.HasPrefix(path, solutionDir+"/"):
-			r.lean.Sources[strings.TrimPrefix(path, "04_proof/")] = string(b)
+			file = strings.TrimPrefix(path, "04_proof/")
+		default:
+			continue
 		}
+		r.lean.Sources[file] = string(b)
+		r.lean.FileDigests[file] = r.Files[path]
 	}
 	// In-progress edits can leave imports or comments temporarily unfinished.
 	// Keep source visible, but never present an invented dependency graph.
@@ -610,20 +626,25 @@ func (r *snapshot) paper() {
 	}
 }
 
-func (r *snapshot) review(receipt, report string) bool {
+func (r *snapshot) review(receipt, report string) (string, bool) {
 	var review pipeline.Review
 	if !r.decode(7, receipt, &review) {
-		return false
+		return "", false
+	}
+	verdict := review.Verdict
+	// Run lists bypass projection. Never turn a redacted string into an approval.
+	if cleanText(verdict) != verdict {
+		verdict = ""
 	}
 	if !r.bound(7, report, review.ReportSHA256) {
-		return false
+		return verdict, false
 	}
 	actual := pipeline.Bindings{PaperTeXSHA256: r.Files[texFile], PaperPDFSHA256: r.Files[pdfFile], ClaimMapSHA256: r.Files[claimsFile], AuditReceiptSHA256: r.Files[auditFile]}
 	if review.Bindings != actual || actual.PaperTeXSHA256 == "" || actual.PaperPDFSHA256 == "" || actual.ClaimMapSHA256 == "" || actual.AuditReceiptSHA256 == "" {
 		r.invalid(7, receipt)
-		return false
+		return verdict, false
 	}
-	return true
+	return verdict, true
 }
 
 func (r *snapshot) fingerprint(stage int, paths ...string) {
@@ -638,10 +659,17 @@ func (r *snapshot) fingerprint(stage int, paths ...string) {
 }
 
 func (r *snapshot) reviews() {
-	formal := r.review(formalFile, formalReport)
-	referee := r.review(refereeFile, refereeReport)
-	if formal && referee && len(bytes.TrimSpace(r.raw[defenseFile])) >= 200 {
+	formal, formalBound := r.review(formalFile, formalReport)
+	referee, refereeBound := r.review(refereeFile, refereeReport)
+	// A complete set of reports is reviewable even when it requests changes.
+	if formalBound && refereeBound && len(bytes.TrimSpace(r.raw[defenseFile])) >= 200 {
 		r.set(7, "complete")
+	}
+	if r.Stages[6] != "missing" {
+		r.RefereeStatus = &RefereeStatus{
+			FormalistVerdict: formal, RefereeVerdict: referee,
+			Approved: r.Stages[6] == "complete" && formal == "APPROVE" && referee == "APPROVE",
+		}
 	}
 	r.fingerprint(6, pdfFile, texFile, claimsFile)
 	r.fingerprint(7, formalReport, refereeReport, defenseFile, pdfFile, texFile, claimsFile, auditFile)
@@ -705,6 +733,13 @@ func (s *Scanner) Scan(id string) (*snapshot, error) {
 		return nil, err
 	}
 	defer root.Close()
+	r := scanEvidence(root, id)
+	r.Eligible = s.eligible(r)
+	r.project()
+	return r, nil
+}
+
+func scanEvidence(root *os.Root, id string) *snapshot {
 	r := newSnapshot(id)
 	r.inventory(root)
 	r.intake()
@@ -717,9 +752,7 @@ func (s *Scanner) Scan(id string) (*snapshot, error) {
 	r.reviews()
 	r.IntegrityOK = len(r.Issues) == 0
 	r.HistoricalComplete = r.IntegrityOK && r.Stages[4] == "complete"
-	r.Eligible = s.eligible(r)
-	r.project()
-	return r, nil
+	return r
 }
 
 func (r *snapshot) leanConflict() bool {
@@ -755,11 +788,15 @@ func (r *snapshot) docConflict(path string) bool {
 	}
 }
 
-func (r *snapshot) document(name string) ([]byte, string, error) {
-	path := documentPaths[name]
+func documentPath(name string) string {
 	if fs.ValidPath(name) && strings.HasPrefix(name, "Solution/") && strings.HasSuffix(name, ".lean") {
-		path = "04_proof/" + name
+		return "04_proof/" + name
 	}
+	return documentPaths[name]
+}
+
+func (r *snapshot) document(name string) ([]byte, string, error) {
+	path := documentPath(name)
 	if path == "" {
 		return nil, "", fs.ErrNotExist
 	}

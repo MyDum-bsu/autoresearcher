@@ -16,15 +16,24 @@ const (
 	hintACK   = proofDir + "/hints_ack.jsonl"
 )
 
+// HintContext identifies the evidence the author was looking at when queuing a hint.
+type HintContext struct {
+	Stage          int    `json:"stage,omitempty"`
+	DeclarationID  string `json:"declaration_id,omitempty"`
+	Anchor         string `json:"anchor,omitempty"`
+	RevisionSHA256 string `json:"revision_sha256,omitempty"`
+}
+
 // HintEvent is the on-disk contract shared by the controller and Studio.
-// Only queued records carry prose; lifecycle records refer to them by ID.
+// Only queued records carry prose and context; lifecycle records refer to them by ID.
 type HintEvent struct {
-	HintID     string `json:"hint_id"`
-	Status     string `json:"status"`
-	ActorLogin string `json:"actor_login,omitempty"`
-	Body       string `json:"body,omitempty"`
-	Wave       int    `json:"wave"`
-	Timestamp  string `json:"ts_utc"`
+	HintID     string       `json:"hint_id"`
+	Status     string       `json:"status"`
+	ActorLogin string       `json:"actor_login,omitempty"`
+	Body       string       `json:"body,omitempty"`
+	Wave       int          `json:"wave"`
+	Timestamp  string       `json:"ts_utc"`
+	Context    *HintContext `json:"context,omitempty"`
 }
 
 func readHintLines(root *os.Root, name string) ([]HintEvent, error) {
