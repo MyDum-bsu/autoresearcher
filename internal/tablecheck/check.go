@@ -75,8 +75,8 @@ func Run(path, producer, metrics, label string) error {
 		if producer != "" && m.Producer != producer {
 			return errors.New("producer mismatch")
 		}
-	} else if producer == "star-convex" {
-		m = StarConvex()
+	} else if produce := builtin(producer); produce != nil {
+		m = produce()
 	} else {
 		return errors.New("provide --metrics or a registered --producer")
 	}
@@ -119,13 +119,12 @@ func Check(tex string, m Metrics) error {
 	if m.Version != "ar.metrics.v1" || m.Producer == "" || !digest.MatchString(m.Digest) || len(m.Tables)+len(m.Scalars) == 0 {
 		return errors.New("invalid metrics identity or empty checks")
 	}
-	if m.Producer == "star-convex" {
-		canonical := StarConvex()
-		if m.Digest != canonical.Digest || len(m.Tables) != 1 || !sameTable(m.Tables[0], canonical.Tables[0]) {
-			return errors.New("star-convex producer parameters differ")
+	if canonical, ok := BuiltinMetrics(m.Producer); ok {
+		if m.Digest != canonical.Digest || !slices.EqualFunc(m.Tables, canonical.Tables, sameTable) || !slices.Equal(m.Scalars, canonical.Scalars) {
+			return fmt.Errorf("%s producer parameters differ", m.Producer)
 		}
 	}
-	lines := strings.Split(tex, "\n")
+	lines := texLines(tex)
 	tags := map[string][]int{}
 	for i, line := range lines {
 		body, comment := splitLine(line)
@@ -141,7 +140,7 @@ func Check(tex string, m Metrics) error {
 			return errors.New("invalid or repeated table")
 		}
 		seen[t.Label] = true
-		if err := checkTable(clean, t, m.Producer == "star-convex"); err != nil {
+		if err := checkTable(clean, t, m.Producer); err != nil {
 			return fmt.Errorf("%s: %w", t.Label, err)
 		}
 	}
@@ -208,7 +207,8 @@ func unwrap(s string) string {
 		}
 	}
 }
-func checkTable(tex string, t Table, star bool) error {
+func checkTable(tex string, t Table, producer string) error {
+	star, bsu := producer == "star-convex", producer == "bsu-t1-noisy-adr"
 	key := `\label{` + t.Label + `}`
 	if strings.Count(tex, key) != 1 {
 		return errors.New("missing or ambiguous label")
@@ -264,9 +264,12 @@ func checkTable(tex string, t Table, star bool) error {
 	if len(headers) == 0 || star && (len(headers) != 2 || len(rows) != 10 || !skip["Slope"]) {
 		return errors.New("unexpected header or horizon rows")
 	}
+	if bsu && (len(headers) != 1 || width != len(t.Headers) || len(rows)*width != len(t.Cells)) {
+		return errors.New("unexpected BSU table dimensions")
+	}
 	names := map[int]string{}
 	for _, h := range t.Headers {
-		if h.Col < 1 || h.Col > width || h.Contains == "" || !strings.Contains(headers[0][h.Col-1], h.Contains) || star && headers[0][h.Col-1] != h.Contains {
+		if h.Col < 1 || h.Col > width || h.Contains == "" || !strings.Contains(headers[0][h.Col-1], h.Contains) || (star || bsu) && headers[0][h.Col-1] != h.Contains {
 			return fmt.Errorf("header col %d expected %s", h.Col, h.Contains)
 		}
 		names[h.Col] = h.Contains

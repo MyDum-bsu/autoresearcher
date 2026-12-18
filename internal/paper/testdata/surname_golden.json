@@ -1,0 +1,20 @@
+[
+  {"author":"Kharin, A. A. and Brown, B.","surname":"Kharin","registry":"А. А. Харин","match":true},
+  {"author":"А. А. Харин","surname":"Харин","registry":"A. Harin","match":true},
+  {"author":"Harin, A.","surname":"Harin","registry":"A. Kharin","match":false},
+  {"author":"Пётр Щукин","surname":"Щукин","registry":"P. Shchukin","match":true},
+  {"author":"Ю. Н. Яковлев and И. Петров","surname":"Яковлев","registry":"Iakovlev, Y.","match":true},
+  {"author":"Л. И. Ильин","surname":"Ильин","registry":"Il'in, L.","match":true},
+  {"author":"Н. М. Дмитрук","surname":"Дмитрук","registry":"N. M. Dmitruk","match":true},
+  {"author":"Дмитрук Н.М.","surname":"Дмитрук","registry":"N. M. Dmitruk","match":true},
+  {"author":"Е. П. Чернышёв","surname":"Чернышёв","registry":"E. Chernyshev","match":true},
+  {"author":"Чайковский, П. И.","surname":"Чайковский","registry":"P. Chaikovskiy","match":true},
+  {"author":"А. Александров","surname":"Александров","registry":"Alexandrov, A.","match":true},
+  {"author":"A. Aleksandrov","surname":"Aleksandrov","registry":"Alexandrov, A.","match":false},
+  {"author":"A. Ben-Tal and L. El Ghaoui","surname":"Ben-Tal","registry":"Ben-Tal, A.","match":true},
+  {"author":"de la Cruz, Jr, Juan","surname":"de la Cruz","registry":"Juan de la Cruz","match":true},
+  {"author":"Ludwig van Beethoven","surname":"van Beethoven","registry":"van Beethoven, Ludwig","match":true},
+  {"author":"Mary {Smith Jones}","surname":"Smith Jones","registry":"Smith Jones, M.","match":true},
+  {"author":"O'Neil, James","surname":"O'Neil","registry":"James O’Neil","match":true},
+  {"author":"Brown, Jane and White, A.","surname":"Brown","registry":"A. White","match":false}
+]
