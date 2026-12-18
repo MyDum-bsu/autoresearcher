@@ -21,8 +21,9 @@ import (
 )
 
 const (
-	policyFile = "clearance-policy.json"
-	runnerFile = "ar-redteam-runner.py"
+	policyFile   = "clearance-policy.json"
+	runnerFile   = "ar-redteam-runner.py"
+	pcRunnerFile = "ar-pc-runner.py"
 )
 
 const neonReadOnly = `---
@@ -41,7 +42,7 @@ var reviewRoutes = [...]struct{ family, template, model string }{
 
 type trustConfig struct {
 	dir, templates, space, hc, bwrap string
-	script                           []byte
+	script, pcScript                 []byte
 	force                            bool
 }
 
@@ -83,7 +84,10 @@ func (c *trustConfig) resolve() error {
 	if err != nil {
 		return err
 	}
-	if c.script, err = readRunner(repo); err != nil {
+	if c.script, err = readRunner(repo, runnerFile); err != nil {
+		return err
+	}
+	if c.pcScript, err = readRunner(repo, pcRunnerFile); err != nil {
 		return err
 	}
 	home, err := os.UserHomeDir()
@@ -106,8 +110,8 @@ func (c *trustConfig) resolve() error {
 	return nil
 }
 
-func readRunner(repo string) ([]byte, error) {
-	path := filepath.Join(repo, "scripts", runnerFile)
+func readRunner(repo, name string) ([]byte, error) {
+	path := filepath.Join(repo, "scripts", name)
 	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
 		return nil, errors.New("unsafe or missing repository review runner")
 	}
@@ -249,17 +253,27 @@ func (c trustConfig) installRunners(runners *os.Root) error {
 	if err := installFile(runners, runnerFile, c.script, 0600); err != nil {
 		return err
 	}
-	script := filepath.Join(runners.Name(), runnerFile)
+	if err := installFile(runners, pcRunnerFile, c.pcScript, 0600); err != nil {
+		return err
+	}
 	for _, route := range reviewRoutes {
-		args := []string{script, "--trust-dir", c.dir, "--templates-dir", c.templates,
-			"--hc-space-bin", c.space, "--hc-bin", c.hc, "--bwrap-bin", c.bwrap,
-			"--family", route.family, "--template", route.template, "--model", route.model}
-		for i, arg := range args {
-			args[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
+		shim := func(name, script string, extra ...string) error {
+			args := append([]string{filepath.Join(runners.Name(), script), "--trust-dir", c.dir,
+				"--hc-space-bin", c.space, "--hc-bin", c.hc, "--bwrap-bin", c.bwrap,
+				"--family", route.family, "--model", route.model}, extra...)
+			for i, arg := range args {
+				args[i] = "'" + strings.ReplaceAll(arg, "'", `'"'"'`) + "'"
+			}
+			body := "#!/bin/sh\nexec python3 -I -B " + strings.Join(args, " ") + "\n"
+			return installFile(runners, name, []byte(body), 0700)
 		}
-		shim := "#!/bin/sh\nexec python3 -I -B " + strings.Join(args, " ") + "\n"
-		if err := installFile(runners, "redteam-"+route.family, []byte(shim), 0700); err != nil {
+		if err := shim("redteam-"+route.family, runnerFile, "--templates-dir", c.templates, "--template", route.template); err != nil {
 			return err
+		}
+		for _, role := range []string{"router", "formalist", "a_star", "editor", "drafter"} {
+			if err := shim("pc-"+role+"-"+route.family, pcRunnerFile, "--role", role); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -353,6 +367,14 @@ func checkExistingKeys(d, keys *os.Root, roles []string) error {
 	if err != nil || policy.Digest() != pinned.Digest() {
 		return invalid
 	}
+	files, err := keys.Open(".")
+	if err != nil {
+		return invalid
+	}
+	defer files.Close()
+	if entries, err := files.ReadDir(-1); err != nil || len(entries) != len(roles) {
+		return invalid
+	}
 	pubs := make(map[string][]byte)
 	for _, role := range roles {
 		pubs[role], err = trustedPublicKey(keys, role+".ed25519")
@@ -392,8 +414,9 @@ func trustedPublicKey(keys *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil || len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key[:ed25519.SeedSize])) {
+	defer clear(raw)
+	key, err := base64.StdEncoding.Strict().DecodeString(string(raw))
+	if err != nil || len(key) != ed25519.PrivateKeySize || base64.StdEncoding.EncodeToString(key)+"\n" != string(raw) || !bytes.Equal(key, ed25519.NewKeyFromSeed(key[:ed25519.SeedSize])) {
 		return nil, errors.New("invalid signing key")
 	}
 	return key[ed25519.SeedSize:], nil

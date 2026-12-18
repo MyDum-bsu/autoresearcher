@@ -11,6 +11,8 @@ import (
 
 	"autoresearcher/internal/admission"
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
+	"autoresearcher/internal/v6/verifier"
 )
 
 type CheckOptions struct {
@@ -36,6 +38,11 @@ type run struct {
 	meta       RunMeta
 	decls      map[string]bool
 	bindings   Bindings
+	receipt    verifier.Receipt
+	profile    paper.ProofProfile
+	spans      map[string]paper.LeanDecl
+	sealed     *sealedPaper
+	bindingsV2 paper.ReviewBindingsV2
 }
 
 func Check(ctx context.Context, opts CheckOptions) (Report, error) {
@@ -69,6 +76,17 @@ func Check(ctx context.Context, opts CheckOptions) (Report, error) {
 	}
 	out.Status = "PASS"
 	return out, nil
+}
+
+// Decode and hash one and the same bounded descriptor snapshot. Signatures
+// authenticate canonical objects; links between files pin their original bytes.
+func readJSON[T any](root *os.Root, name string) (T, string, error) {
+	var v T
+	raw, err := document(root, name, maxDocument)
+	if err != nil || novelty.Decode(raw, &v) != nil {
+		return v, "", fmt.Errorf("missing or invalid %s", name)
+	}
+	return v, digest(raw), nil
 }
 
 func (r *run) intake() error {

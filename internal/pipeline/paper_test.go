@@ -11,8 +11,8 @@ import (
 
 func TestTableCensusAndExecution(t *testing.T) {
 	t.Parallel()
-	f := complete(t)
-	r := checkedProof(t, f)
+	f := legacyComplete(t)
+	r := checkedArchiveProof(t, f)
 	must(t, r.audit())
 	base := artifact[BuildMeta](t, f, buildPath)
 	for name, tex := range map[string]string{
@@ -64,13 +64,13 @@ func TestTableCensusAndExecution(t *testing.T) {
 	// End-to-end Stage 6 rejection, including real metrics replay.
 	data := strings.Replace(string(load(t, f.Path(metric))), `"expected":"10"`, `"expected":"9"`, 1)
 	f.Put(t, metric, []byte(data))
-	runCheck(t, f, 7, 6, "")
+	runCheck(t, f, 7, 6, archive(t, f, f.P.TargetDecl))
 }
 
 func TestClaimAndBuildBindings(t *testing.T) {
 	t.Parallel()
-	f := complete(t)
-	r := checkedProof(t, f)
+	f := legacyComplete(t)
+	r := checkedArchiveProof(t, f)
 	must(t, r.audit())
 	m := artifact[ClaimMap](t, f, claimsPath)
 	c := m.Claims[0]
@@ -103,8 +103,8 @@ func TestClaimAndBuildBindings(t *testing.T) {
 
 func TestTwoIndependentReviews(t *testing.T) {
 	t.Parallel()
-	f := complete(t)
-	r := checkedProof(t, f)
+	f := legacyComplete(t)
+	r := checkedArchiveProof(t, f)
 	must(t, r.audit())
 	must(t, r.paper())
 	formal := artifact[FormalistAudit](t, f, formalistPath)
@@ -143,7 +143,7 @@ func TestTwoIndependentReviews(t *testing.T) {
 	bindReport(t, f, siam, "Final verdict: **APPROVED_FOR_ARCHIVE**.")
 	must(t, r.referee())
 	must(t, os.Remove(f.Path(refereePath)))
-	runCheck(t, f, 7, 7, "")
+	runCheck(t, f, 7, 7, archive(t, f, f.P.TargetDecl))
 	bindReport(t, f, siam, "Verdict: APPROVED_FOR_ARCHIVE")
 	for _, body := range []string{strings.Repeat("z", 199), "x" + strings.Repeat(" ", 249)} {
 		f.Put(t, defensePath, []byte(body))

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
 	"autoresearcher/internal/v6/tracks"
 )
 
@@ -263,7 +265,7 @@ func TestReadRunnerRejectsUnsafeSource(t *testing.T) {
 	if err := os.Symlink("/bin/true", name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRunner(repo); err == nil {
+	if _, err := readRunner(repo, runnerFile); err == nil {
 		t.Fatal("accepted symlinked script")
 	}
 	if err := os.Remove(name); err != nil {
@@ -272,7 +274,7 @@ func TestReadRunnerRejectsUnsafeSource(t *testing.T) {
 	if err := os.WriteFile(name, make([]byte, (1<<20)+1), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readRunner(repo); err == nil {
+	if _, err := readRunner(repo, runnerFile); err == nil {
 		t.Fatal("accepted oversized script")
 	}
 }
@@ -288,7 +290,7 @@ func fixtureRunner(t *testing.T, home string) string {
 	data := fmt.Sprintf("import pwd, types\npwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%q)\n", home)
 	data += trustRead(t, filepath.Join(repo, "scripts", runnerFile))
 	fixture := t.TempDir()
-	for rel, content := range map[string]string{"scripts/" + runnerFile: data, "research/v6/do_not_duplicate_2026_12.json": "{}"} {
+	for rel, content := range map[string]string{"scripts/" + runnerFile: data, "scripts/" + pcRunnerFile: trustRead(t, filepath.Join(repo, "scripts", pcRunnerFile)), "research/v6/do_not_duplicate_2026_12.json": "{}"} {
 		path := filepath.Join(fixture, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -342,6 +344,160 @@ elif cmd not in ('Autoresearcher', 'kill', 'rm'):
 		t.Fatal(err)
 	}
 	runInstalledShim(t, runners)
+}
+
+func TestPCInstallUpgradeAndSignatureInterop(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	fixtureRunner(t, home)
+	dir, bin := filepath.Join(home, "external trust"), filepath.Join(home, "fake core")
+	const core = `#!/usr/bin/python3 -B
+import json, os, pathlib, re, sys
+home = pathlib.Path(os.environ['HOME'])
+cmd = sys.argv[1]
+if cmd == 'keep':
+    print('{"keep":false}')
+elif cmd == 'wait':
+    print('{"ended":true,"status":"idle","reason":"status"}')
+elif cmd == 'send':
+    (home/'nonce').write_text(re.search(r'nonce=([a-f0-9]{32})',sys.argv[-1]).group(1))
+    (home/'role').write_text('router' if sys.argv[-1].startswith('Select a proof format') else 'editor')
+    print('{"started":true,"wait":{"ended":true,"status":"done","reason":"status"}}')
+elif cmd == 'read':
+    nonce = (home/'nonce').read_text()
+    if (home/'role').read_text() == 'editor':
+        audit = dict(schema_version='ar.editor_audit.v1', page_visual_checks=[], findings=[], prior_finding_resolutions=[], verdict='APPROVE', downgrade_to='')
+    else:
+        audit = dict(mode='full_proof',proof_allocation=dict(main_text=['Solution.main'],appendix=[],blueprint=[]))
+    payload = json.dumps(dict(report='A short proof of α < β.\n',structured=audit))
+    print(json.dumps(dict(complete=True, text=f'BEGIN-{nonce}\n{payload}\nEND-{nonce}')))
+elif cmd not in ('Autoresearcher','kill','rm'):
+    sys.exit(1)
+`
+	if err := os.WriteFile(bin, []byte(core), 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"trust-init", "--dir", dir, "--hc-space-bin", bin, "--hc-bin", bin, "--bwrap-bin", "/bin/false"}
+	keys := checkTrust(t, dir, runTrust(t, 0, args...))
+	runners := filepath.Join(dir, "runners")
+	policy := filepath.Join(dir, policyFile)
+	p, err := novelty.LoadPolicy(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]os.FileInfo{}
+	for name, key := range keys {
+		file := filepath.Join(dir, "keys", name+".ed25519")
+		if trustRead(t, file) != key+"\n" {
+			t.Fatal("noncanonical key")
+		}
+		before[file], err = os.Lstat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	before[policy], err = os.Lstat(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pass := range 2 {
+		if pass == 1 {
+			preserved := checkTrust(t, dir, runTrust(t, 0, args...))
+			for name, key := range keys {
+				if preserved[name] != key {
+					t.Fatal("key rotated", name)
+				}
+			}
+			for path, st := range before {
+				now, err := os.Lstat(path)
+				if err != nil || !os.SameFile(st, now) {
+					t.Fatal("replaced trust material", path)
+				}
+			}
+		}
+		installed := filepath.Join(runners, pcRunnerFile)
+		trustMode(t, installed, 0600)
+		if trustRead(t, installed) != trustRead(t, filepath.Join("scripts", pcRunnerFile)) {
+			t.Fatal("PC snapshot mismatch")
+		}
+		for _, route := range reviewRoutes {
+			for _, role := range []string{"router", "formalist", "a_star", "editor", "drafter"} {
+				file := filepath.Join(runners, "pc-"+role+"-"+route.family)
+				trustMode(t, file, 0700)
+				shim := trustRead(t, file)
+				if !strings.Contains(shim, "'--role' '"+role+"'") || !strings.Contains(shim, installed) || strings.Contains(shim, "--template") {
+					t.Fatal("unsafe PC shim", role)
+				}
+				if pass == 0 {
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		if pass == 0 {
+			if err := os.Remove(installed); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	verifyInstalledPC(t, runners, p)
+}
+
+func verifyInstalledPC(t *testing.T, runners string, p novelty.Policy) {
+	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	run := func(role string, bindings any, files map[string][]byte, env any) (string, string) {
+		t.Helper()
+		input, err := novelty.Canonical(map[string]any{"bindings": bindings, "task": "Review the mathematical evidence.", "evidence": files})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := novelty.RunCommand(t.Context(), runners, filepath.Join(runners, "pc-"+role+"-google"), nil, input, nil)
+		if err != nil {
+			t.Fatal("installed PC shim", role, err)
+		}
+		var result struct {
+			Envelope   any    `json:"envelope"`
+			Report     string `json:"report"`
+			Structured string `json:"structured"`
+		}
+		result.Envelope = env
+		if err := novelty.Decode(out, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result.Report, result.Structured
+	}
+	files := map[string][]byte{"06_paper/proof_profile.json": []byte("{}")}
+	var router paper.ModeDecisionEnvelope
+	report, structured := run("router", map[string]string{"venue_profile": "formal-math", "proof_profile_sha256": hash("{}")}, files, &router)
+	if router.Decision.Rationale != report || !novelty.VerifyV3(p, novelty.V3ModeDecision, router.Decision, router.Signature) || paper.ValidateModeDecision(router.Decision) != nil {
+		t.Fatal("invalid router signature")
+	}
+	raw, err := novelty.Canonical(router.Decision)
+	if err != nil || string(raw) != structured {
+		t.Fatal("wrong router payload")
+	}
+	for _, path := range []string{"01_intake/Challenge.lean", "01_intake/source_extracts.md", "07_referee/DEFENSE_RU.md", "06_paper/explorer/draft.html", "06_paper/paper.tex", "06_paper/paper.pdf", "06_paper/references.bib", "06_paper/mode_decision.json", "06_paper/claim_map.json", "06_paper/table_metrics.json", "06_paper/bib_verification.json", "06_paper/contour0_receipt.json"} {
+		files[path] = []byte("{}")
+	}
+	files["05_verify/audit-receipt.json"] = []byte(`{"solution_files":[]}`)
+	files["06_paper/build_meta.json"] = []byte(`{"figure_inputs":[]}`)
+	files["06_paper/pdf_visual_lint.json"] = []byte(`{"pages":[]}`)
+	h := hash("{}")
+	bindings := paper.ReviewBindingsV2{RunID: "test", Round: 1, VenueProfile: "formal-math", ChallengeSHA256: h, PaperTeXSHA256: h, ReferencesBibSHA256: h, PaperPDFSHA256: h, ClaimMapSHA256: h, TableMetricsSHA256: h, DefenseRUSHA256: h, SourceExtractsSHA256: h, ProofProfileSHA256: h, ModeDecisionSHA256: h, BibVerificationSHA256: h, ExplorerDraftSHA256: h, Contour0ReceiptSHA256: h, AuditReceiptSHA256: hash(string(files["05_verify/audit-receipt.json"])), BuildMetaSHA256: hash(string(files["06_paper/build_meta.json"])), PDFVisualLintSHA256: hash(string(files["06_paper/pdf_visual_lint.json"]))}
+	var review paper.PCReviewEnvelope
+	report, structured = run("editor", bindings, files, &review)
+	if review.Bindings != bindings || review.ReportSHA256 != hash(report) || review.StructuredOutputSHA256 != hash(structured) || !novelty.VerifyV3(p, novelty.V3PCReview, review, review.Signature) {
+		t.Fatal("policy did not authenticate installed PC shim")
+	}
+	for _, field := range []*string{&review.ReportSHA256, &review.StructuredOutputSHA256} {
+		saved := *field
+		*field = hash("changed")
+		if novelty.VerifyV3(p, novelty.V3PCReview, review, review.Signature) {
+			t.Fatal("unsigned digest")
+		}
+		*field = saved
+	}
 }
 
 func runInstalledShim(t *testing.T, runners string) {
