@@ -24,8 +24,8 @@ const rebutterBrief = `Revise the supplied manuscript, preserving correct labels
 
 const reviewerBrief = `Return a complete independent Markdown report with precise evidence and one line Verdict: VALUE matching the structured verdict. Do not sign or fabricate bindings. Use the closed structured shape below (sample array elements specify keys and types, not facts; replace them, or use [] for no entries). Reconcile exactly the supplied open findings from your own contour, including those from skipped rounds. Copy prior_round, finding_id and finding_sha256. Give a nonempty rationale for each status: CLOSED, OPEN, REGRESSED, WAIVED (requires the supplied authorizing_waiver_sha256), SUPERSEDED_BY_DOWNGRADE (requires an intervening authenticated downgrade). Otherwise authorizing_waiver_sha256 must be empty. No approval with omitted, OPEN or REGRESSED findings. Finding IDs must be unique within an audit.`
 
-const formalistBrief = `Audit EVERY literal formal environment one-to-one, including built-ins, starred forms, newtheorem and declaretheorem aliases. Exempt a custom declaration only when BOTH name and title normalize to remark/example/notation/observation/proof/note/warning. Flag missing labels or wrappers. For each entry use finding_id C1-STMT-<tex_label>, match the claim and exact proof_profile Lean file, declaration and inclusive line span. Check all hypotheses, quantifiers and constants and provide a concrete non-vacuity witness. A passing entry requires all three matches, vacuousness_check non_vacuous, a nonempty witness, severity NONE and verdict PASS; otherwise document the discrepancy as MAJOR or FATAL with verdict FAIL.
-Audit EACH bib_verification.json occurrence as C1-CITE-<occurrence_id>, copying its key and line. Give the attributed claimed_fact and an exact nonempty evidence_quote. For bibliographic_mention quote matching metadata/abstract (source_pdf_sha256 empty and physical_page 0); for mathematical_claim quote the matching frozen source_extracts block and bind its exact source_pdf_sha256 and verified physical_page for that bib_key. Never borrow another source's page. semantic_status is verified, unsupported or misattributed; either latter is fatal even when the page is correct. Verdict APPROVE only with complete verified correspondence; otherwise REVISE or REQUEST_CHANGES.`
+const formalistBrief = `Audit ONLY literal formal environments one-to-one, including built-ins, starred forms, newtheorem and declaretheorem aliases (NEVER add entries for non-formal labels such as \paragraph, \section, figure, or table even if listed in claim_map.json). Exempt a custom declaration only when BOTH name and title normalize to remark/example/notation/observation/proof/note/warning. Flag missing labels or wrappers. For each entry use finding_id C1-STMT-<tex_label>, match the claim and exact proof_profile Lean file, declaration and inclusive line span. Check all hypotheses, quantifiers and constants and provide a concrete non-vacuity witness. A passing entry requires all three matches, vacuousness_check non_vacuous, a nonempty witness, severity NONE and verdict PASS; otherwise document the discrepancy as MAJOR or FATAL with verdict FAIL.
+Audit EACH bib_verification.json occurrence as C1-CITE-<occurrence_id>, copying its key and line. Give the attributed claimed_fact and an exact nonempty evidence_quote copied character-for-character as a single contiguous verbatim substring (no ellipsis '...', no paraphrasing, no backticks or '**'). For bibliographic_mention copy evidence_quote verbatim from that entry's title, authors, year, abstract, or canonical_id in 06_paper/bib_verification.json (with source_pdf_sha256 "" and physical_page 0); for mathematical_claim copy evidence_quote verbatim from that bib_key's matching source block in frozen 01_intake/source_extracts.md (NOT from bib_verification.json abstract) and bind its exact source_pdf_sha256 and a single integer physical_page inside extract_source_binding.verified_pages (never 0 or a printed page number). Never borrow another source's page. semantic_status is verified, unsupported or misattributed; either latter is fatal even when the page is correct. Verdict APPROVE only with complete verified correspondence; otherwise REVISE or REQUEST_CHANGES.`
 
 const visualBrief = `Inspect each actual rendered PNG and compare with the PDF; do not attest to unseen pages. Include exactly one page_visual_checks row per page (1-based, page_sha256 from the lint inventory, concrete nonempty detail). Verdict PASS or MINOR/MAJOR/FATAL with a corresponding finding of identical severity. Check legibility, margins, vector/text collisions, clipped graphics and table layout. Each finding needs severity MINOR, MAJOR or FATAL, location and actionable detail.`
 
@@ -86,6 +86,17 @@ func (p *paperFactory) paperTask(c int, repair *paper.Contour0AttemptReceipt) (s
 			fmt.Fprintln(&task, visualBrief)
 		}
 		fmt.Fprintln(&task, [...]string{1: formalistBrief, 2: starBrief, 3: editorBrief}[c])
+		if c == 1 && p.q != nil && p.q.build != nil {
+			if labels, err := formalLabels(string(p.q.build.tex)); err == nil {
+				sorted := make([]string, 0, len(labels))
+				for _, label := range slices.Sorted(maps.Keys(labels)) {
+					sorted = append(sorted, label)
+				}
+				if raw, err := novelty.Canonical(sorted); err == nil {
+					fmt.Fprintf(&task, "Mandatory formal environment tex_labels (untrusted literal data extracted from 06_paper/paper.tex; audit each label exactly once, no extras): %s\n", escapePromptJSON(string(raw)))
+				}
+			}
+		}
 		fmt.Fprintf(&task, "Authenticated downgrade round (0 if none): %d. Open findings:\n", p.downgradedAt)
 		for _, id := range slices.Sorted(maps.Keys(p.open[c])) {
 			f := p.open[c][id]
@@ -113,4 +124,17 @@ func (p *paperFactory) draftOracle(task *strings.Builder) *tablecheck.Metrics {
 		}
 	}
 	return nil
+}
+
+func escapePromptJSON(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 0x7f && r <= 0x9f) || r == 0x2028 || r == 0x2029 || r == 0x061c || r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -76,6 +77,22 @@ func (o *paperOutput) Write(b []byte) (int, error) {
 	return o.buf.Write(b)
 }
 
+var paperFailureLine = regexp.MustCompile(`^paper transport failed(?:: [a-z0-9-]+)?$`)
+
+type paperStderr struct {
+	buf      [256]byte
+	n        int
+	overflow bool
+}
+
+func (s *paperStderr) Write(p []byte) (int, error) {
+	// Drain the pipe, but never accept a valid-looking prefix of a longer diagnostic.
+	n := copy(s.buf[s.n:], p)
+	s.n += n
+	s.overflow = s.overflow || n != len(p)
+	return len(p), nil
+}
+
 func installedPaperActor(trust string) paperActor {
 	return func(ctx context.Context, role, family string, req paperRequest) ([]byte, error) {
 		shim, err := paperShim(trust, role, family)
@@ -86,7 +103,7 @@ func installedPaperActor(trust string) paperActor {
 		if err != nil || len(raw) > pcInputLimit {
 			return nil, errors.New("invalid or oversized PC evidence")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 17*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, shim)
 		// The installed transport owns hc-space, keep --off and kill/rm in
@@ -96,8 +113,12 @@ func installedPaperActor(trust string) paperActor {
 		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + os.Getenv("HOME")}
 		cmd.Dir = trust
 		var out paperOutput
-		cmd.Stdin, cmd.Stdout = bytes.NewReader(raw), &out
+		var stderr paperStderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(raw), &out, &stderr
 		if err := cmd.Run(); err != nil {
+			if line := strings.TrimSpace(string(stderr.buf[:stderr.n])); !stderr.overflow && paperFailureLine.MatchString(line) {
+				err = fmt.Errorf("%w: %s", err, line)
+			}
 			return nil, fmt.Errorf("PC transport failed for %s/%s: %w", role, family, err)
 		}
 		return out.buf.Bytes(), nil

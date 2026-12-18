@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"autoresearcher/internal/novelty"
 	"autoresearcher/internal/tablecheck"
@@ -358,10 +359,28 @@ func pageBounds(info []byte) ([]box, error) {
 	return out, nil
 }
 
-func assessPage(l *PDFVisualLint, page int, bounds box, words []box) {
+type wordBox struct {
+	box
+	text string
+}
+
+// TeX can draw a negated relation as two overstruck glyphs.
+func texNegation(a, b wordBox) bool {
+	if a.x1-a.x0 > 16 || a.y1-a.y0 > 16 || b.x1-b.x0 > 16 || b.y1-b.y0 > 16 {
+		return false
+	}
+	if b.text == "/" {
+		a, b = b, a
+	}
+	const relations = "∈=<>≤≥⊂⊆⊃⊇≡∼≈≅⊨∥⊥≺≻⪯⪰⊏⊑⊐⊒→↔⇒⇔∣"
+	r, size := utf8.DecodeRuneInString(b.text)
+	return a.text == "/" && size == len(b.text) && strings.ContainsRune(relations, r)
+}
+
+func assessPage(l *PDFVisualLint, page int, bounds box, words []wordBox) {
 	// Only active vertical intervals can intersect. Identical coordinates
 	// still count if two distinct word elements occupy that rectangle.
-	slices.SortFunc(words, func(a, b box) int {
+	slices.SortFunc(words, func(a, b wordBox) int {
 		if a.y0 < b.y0 {
 			return -1
 		}
@@ -379,7 +398,7 @@ func assessPage(l *PDFVisualLint, page int, bounds box, words []box) {
 			if b.y0+0.5 >= a.y1 {
 				break
 			}
-			if min(a.x1, b.x1) > max(a.x0, b.x0)+0.5 && min(a.y1, b.y1) > b.y0+0.5 {
+			if min(a.x1, b.x1) > max(a.x0, b.x0)+0.5 && min(a.y1, b.y1) > b.y0+0.5 && !texNegation(a, b) {
 				overlap++
 			}
 		}
@@ -395,11 +414,37 @@ func assessPage(l *PDFVisualLint, page int, bounds box, words []box) {
 	}
 }
 
+func readWordText(d *xml.Decoder) (string, error) {
+	var text strings.Builder
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return "", errPDFTool
+		}
+		switch t := tok.(type) {
+		case xml.CharData:
+			text.Write(t)
+		case xml.EndElement:
+			return strings.TrimSpace(text.String()), nil
+		case xml.StartElement:
+			return "", errPDFTool // Never swallow nested words or pages.
+		}
+	}
+}
+
 func checkLayout(l *PDFVisualLint, bounds []box, raw []byte) error {
+	// Poppler can emit raw Computer Modern font slots in word text.
+	// '@' survives TrimSpace but cannot act as XML whitespace or a name character.
+	raw = bytes.Clone(raw)
+	for i, b := range raw {
+		if (b < 0x20 && b != '\t' && b != '\n' && b != '\r') || b == 0x7f {
+			raw[i] = '@'
+		}
+	}
 	d := xml.NewDecoder(bytes.NewReader(raw))
 	page := 0
 	inside := false
-	var words []box
+	var words []wordBox
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -429,7 +474,11 @@ func checkLayout(l *PDFVisualLint, bounds []box, raw []byte) error {
 				if err != nil {
 					return err
 				}
-				words = append(words, b)
+				text, err := readWordText(d)
+				if err != nil {
+					return err
+				}
+				words = append(words, wordBox{b, text})
 			}
 		case xml.EndElement:
 			if t.Name.Local == "page" {

@@ -965,6 +965,30 @@ func TestPaperShimConfinement(t *testing.T) {
 	}
 }
 
+func TestPaperTransportSanitizesStderr(t *testing.T) {
+	trust := t.TempDir()
+	must(t, os.Chmod(trust, 0700))
+	must(t, os.Mkdir(filepath.Join(trust, "runners"), 0700))
+	shim := filepath.Join(trust, "runners", "pc-formalist-google")
+	const base = "PC transport failed for formalist/google: exit status 2"
+	const safe = "paper transport failed: transcript-io"
+	for _, tc := range []struct{ stderr, want string }{
+		{" \t" + safe + "\n", base + ": " + safe},
+		{"paper transport failed\n", base + ": paper transport failed"},
+		{"private-value", base},
+		{safe + "\nprivate-value", base},
+		{safe + "/private-value", base},
+		{safe + strings.Repeat(" ", 256) + "private-value", base},
+	} {
+		script := "#!/bin/sh\nprintf '%s' '" + tc.stderr + "' >&2\nexit 2\n"
+		must(t, os.WriteFile(shim, []byte(script), 0700))
+		_, err := installedPaperActor(trust)(t.Context(), "formalist", "google", paperRequest{})
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("got %v, want %q", err, tc.want)
+		}
+	}
+}
+
 func TestPaperActorRequiresTrustedFamily(t *testing.T) {
 	p := &paperFactory{pcHistory: &pcHistory{run: &run{}}, q: &roundReplay{}}
 	p.problem.ProverFamily, p.problem.RefereeFamily = "google", "unregistered"

@@ -481,6 +481,72 @@ func TestLayoutEdgesAndMultiplePages(t *testing.T) {
 	}
 }
 
+func TestLayoutFontSlotsAndStrictXML(t *testing.T) {
+	bounds := []box{{0, 0, 100, 200}}
+	raw := strings.Replace(bboxOutput, "one", "\x01", 1)
+	input := []byte(raw)
+	var l PDFVisualLint
+	if err := checkLayout(&l, bounds, input); err != nil || l.PageCount != 1 || len(l.Findings) != 0 {
+		t.Fatal(l, err)
+	}
+	if string(input) != raw {
+		t.Error("checkLayout mutated its input")
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, "<page ", "<page\x01", 1),
+		strings.Replace(raw, "<word ", "<word\x01", 1),
+		strings.Replace(raw, " yMin", "\x01yMin", 1),
+		strings.Replace(raw, "</word>", "</word\x01>", 1),
+		strings.Replace(raw, "</page>", "</page\x7f>", 1),
+		strings.Replace(raw, "</word>", "</line>", 1),
+		strings.Replace(raw, `xMin="10"`, `xMin="bad"`, 1),
+		strings.Replace(raw, "two", "\xff", 1),
+		strings.Replace(raw, "two", "<page/>", 1),
+		`<doc/>`,
+	} {
+		if err := checkLayout(&PDFVisualLint{}, bounds, []byte(bad)); !errors.Is(err, errPDFTool) {
+			t.Errorf("expected errPDFTool for %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestLayoutTeXNegationOverstrike(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		width, height       float64
+		overlaps            int
+	}{
+		{"notin", "∈", "/", 16, 16, 0},
+		{"reversed and trimmed", " / ", " &lt;\n", 10, 10, 0},
+		{"slot before equals", "\x01=", "/", 10, 10, 1},
+		{"slot after slash", "/\x01", "=", 10, 10, 1},
+		{"DEL before less than", "\x7f&lt;", "/", 10, 10, 1},
+		{"slash on slash", "/", "/", 10, 10, 1},
+		{"slash and prose", "/", "foo", 10, 10, 1},
+		{"non-relation glyph", "/", "+", 10, 10, 1},
+		{"wide relation", "∈", "/", 16.01, 10, 1},
+		{"tall slash", "/", "=", 10, 16.01, 1},
+		{"multiple relations", "/", "≤≥", 10, 10, 1},
+		{"multiple slashes", "//", "=", 10, 10, 1},
+		{"font slot still occupies space", "\x01", "/", 10, 10, 1},
+		{"prose", "one", "two", 10, 10, 1},
+		{"numbers", "1", "2", 10, 10, 1},
+	} {
+		first := fmt.Sprintf(`<word xMin="0" yMin="0" xMax="%g" yMax="%g">%s</word>`, tc.width, tc.height, tc.first)
+		second := fmt.Sprintf(`<word xMin="0" yMin="0" xMax="10" yMax="10">%s</word>`, tc.second)
+		check := func(t *testing.T, a, b string) {
+			t.Helper()
+			raw := "<page>" + a + b + "</page>"
+			var l PDFVisualLint
+			if err := checkLayout(&l, []box{{0, 0, 100, 100}}, []byte(raw)); err != nil || l.TextOverlapCount != tc.overlaps || hasCode(l.Findings, C0TextOverlap) != (tc.overlaps > 0) {
+				t.Fatal(l, err)
+			}
+		}
+		t.Run(tc.name, func(t *testing.T) { check(t, first, second) })
+		t.Run(tc.name+" reversed", func(t *testing.T) { check(t, second, first) })
+	}
+}
+
 func previousRenders(t *testing.T, f *fixtureTools, count int) PDFVisualLint {
 	t.Helper()
 	dir := t.TempDir()

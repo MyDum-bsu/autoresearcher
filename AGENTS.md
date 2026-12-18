@@ -25,7 +25,7 @@ Only the controller's verified non-`hardened` fast track may shorten this flow: 
 
 ## Scientific evidence
 
-Follow the [seven-stage research pipeline](docs/PIPELINE_V020.md) under `runs/<id>/` (`01_intake` through `07_referee`). Provision external trust with `trust-init`, then check registry health with `novelty-doctor`. Run `novelty-check` on the frozen intake, then `falsify-run` and `admit`. Only a positive live admission permits `proof-run`. Use `pipeline-check` at each handoff, ending with `--through-stage 7` after both reviews.
+Follow the [seven-stage research pipeline](docs/PIPELINE_V030.md) under `runs/<id>/` (`01_intake` through `07_referee`). Provision external trust with `trust-init`, then check registry health with `novelty-doctor`. Run `novelty-check` on the frozen intake, then `falsify-run` and `admit`. Only a positive live admission permits `proof-run`. After verified proof, run `paper-run` for Stages 6–7; only the owner may use `paper-override-sign` for eligible non-soundness exceptions. Use `pipeline-check` at each handoff, ending with `--through-stage 7` after the PC decision.
 
 Use the [roadmap](docs/ROADMAP.md), [domain pack](domains/ogu_aro/), [profiles](pipeline/profiles.json) and [skills](.agents/skills/). Write code, research, guides and factory artifacts in English; reserve Russian for owner chat and optional final translation.
 

@@ -10,7 +10,9 @@ or {files: {staging-relative path: base64}} for trusted parent publication.
 
 import argparse
 import base64
+from contextlib import contextmanager, ExitStack
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -23,7 +25,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 from urllib.parse import unquote
 
 
@@ -35,6 +36,10 @@ call = TRANSPORT["call"]
 decode = TRANSPORT["decode"]
 read_owned = TRANSPORT["read_owned"]
 LIMIT = TRANSPORT["LIMIT"]
+TRANSCRIPT_LIMIT = 16 << 20
+TRANSCRIPT = "/run/ar-transcript"
+AGY_DIR = Path(".gemini/antigravity-cli")
+AGY_TOKEN = "antigravity-oauth-token"
 EVIDENCE_LIMIT = 256 << 20
 MODELS = {"google": "gemini-4-neon", "openai": "gpt-6.3-astra", "anthropic": "claude-opus-5-5-high"}
 KEYS = ("owner.ed25519", "sweep.ed25519", *(f"redteam-{f}.ed25519" for f in MODELS))
@@ -63,6 +68,23 @@ EXTRA = {"01_intake/problem.json", "02_novelty/novelty-clearance.json", "03_fals
          "04_proof/guard_state.json", "prior/round_receipt.json", "prior/rebuttal_delta.json", "prior/rebuttal_delta.md"}
 FIGURE = re.compile(r"figure_inputs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:pdf|eps|svg)", re.ASCII)
 DRAFT = {"paper.tex", "references.bib", "claim_map.json", "DEFENSE_RU.md"}
+
+
+class TransportFailure(ValueError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+@contextmanager
+def diagnostic(code):
+    # Only literal stage codes cross the trust boundary, never exception text.
+    try:
+        yield
+    except (TransportFailure, TimeoutError, subprocess.TimeoutExpired):
+        raise
+    except Exception:
+        raise TransportFailure(code) from None
 
 
 def configuration():
@@ -134,14 +156,14 @@ def sign(args, domain, payload):
     return base64.b64encode(sig).decode()
 
 
-def command(args, home):
+def command(args, home, transcript=None):
     if args.family == "anthropic":
-        return [str(home / ".local/bin/devin"), "--model", args.model, "--permission-mode", "auto",
-                "--process-model", "in-process", "--respect-workspace-trust", "false"]
+        return [str(home / ".local/bin/agy"), "--no-server", "--dangerously-skip-permissions", "--model", args.model]
+    session = ["--session-dir", TRANSCRIPT] if transcript is not None else ["--no-session"]
     provider = "google-ai-ultra" if args.family == "google" else "openai"
     tools = "read,grep,find,ls" + (",write,edit" if args.role == "drafter" else "")
     return ["/usr/local/bin/pi", "--provider", provider, "--model", args.model, "--thinking", "high",
-            "--tools", tools, "--no-mcp", "--no-extensions", "--no-session", "--no-context-files",
+            "--tools", tools, "--no-mcp", "--no-extensions", *session, "--no-context-files",
             "--no-skills", "--no-approve"]
 
 
@@ -156,43 +178,67 @@ def oauth_values(data, field=""):
         yield data
 
 
+def write_private_json(path, data):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(canonical(data))
+
+
 def oauth_mount(args, home, private):
-    devin = args.family == "anthropic"
-    target = home / (".local/share/devin/credentials.toml" if devin else ".pi/agent/auth.json")
+    agy = args.family == "anthropic"
+    target = home / (AGY_DIR / AGY_TOKEN if agy else ".pi/agent/auth.json")
     try:
         raw = read_owned(target, LIMIT, private=True)
     except FileNotFoundError:
         return [], ()
-    if devin:
-        data = tomllib.loads(raw.decode())
+    data = decode(raw)
+    if agy:
+        if not isinstance(data, dict) or not data:
+            raise ValueError
     else:
         provider = "google-ai-ultra" if args.family == "google" else "openai"
-        data = {provider: decode(raw)[provider]}
+        data = {provider: data[provider]}
         if not isinstance(data[provider], dict) or not data[provider]:
             raise ValueError
-        raw = canonical(data)
     filtered = private / target.name
-    with os.fdopen(os.open(filtered, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
-        out.write(raw)
-    return ["--ro-bind", str(filtered), str(target)], tuple(oauth_values(data))
+    write_private_json(filtered, data)
+    # Both CLIs refresh in place. Only the disposable provider copy is writable.
+    return ["--bind", str(filtered), str(target)], tuple(oauth_values(data))
 
 
-def sandbox(args, home, evidence, auth_mount, staging=None):
+def agy_config_mounts(args, home, evidence, private, staging=None):
+    if args.family != "anthropic":
+        return []
+    settings, onboarding = private / "settings.json", private / "onboarding.json"
+    workspaces = [str(evidence)] + (["/out"] if staging is not None else [])
+    write_private_json(settings, {"altScreenMode": "never", "toolPermission": "always-proceed",
+                                  "trustedWorkspaces": workspaces, "useG1Credits": False})
+    write_private_json(onboarding, {"consumerOnboardingComplete": True, "enterpriseOnboardingComplete": False,
+                                    "onboardingComplete": True})
+    return ["--ro-bind", str(settings), str(home / AGY_DIR / "settings.json"),
+            "--ro-bind", str(onboarding), str(home / AGY_DIR / "cache/onboarding.json")]
+
+
+def sandbox(args, home, evidence, auth_mount, staging=None, transcript=None, config_mounts=()):
     if (args.role == "drafter") != (staging is not None):
         raise ValueError
+    if args.family == "anthropic" and not config_mounts:
+        raise ValueError  # Never run agy with default credit settings.
     trust = Path(args.trust_dir)
     cmd = [args.bwrap_bin, "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
            "--unshare-cgroup-try", "--unshare-user", "--disable-userns", "--cap-drop", "ALL", "--clearenv",
            "--setenv", "HOME", str(home), "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
            "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "xterm-256color", "--proc", "/proc",
            "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", str(home)]
-    runtime = home / (".local/bin/devin" if args.family == "anthropic" else ".npm-global")
+    runtime = home / (".local/bin/agy" if args.family == "anthropic" else ".npm-global")
     for system in ("/usr", "/bin", "/lib", "/lib64", "/etc", "/run/systemd/resolve", str(runtime)):
         cmd += ["--ro-bind-try", system, system]
-    cmd += auth_mount + ["--tmpfs", str(trust / "keys")]
+    cmd += [*auth_mount, *config_mounts, "--tmpfs", str(trust / "keys")]
     for path in (trust / "credentials.env", home / ".local/state/ar-observer/observer.token"):
         cmd += ["--ro-bind", "/dev/null", str(path)]
     cmd += ["--ro-bind", str(evidence), str(evidence)]
+    if transcript is not None:
+        target = str(home / AGY_DIR / "brain") if args.family == "anthropic" else TRANSCRIPT
+        cmd += ["--bind", str(transcript), target]
     if staging is not None:
         cmd += ["--bind", str(staging), "/out"]
     return cmd + ["--chdir", str(evidence), "--"]
@@ -308,38 +354,155 @@ def reject_echo(raw, sensitive):
         text = unquote(text)
 
 
+@contextmanager
+def ephemeral_fd(path, flags, *, dir_fd=None):
+    # Only host-created roots use absolute paths. Pin each sandbox-controlled
+    # component separately: O_NOFOLLOW protects only the last component.
+    try:
+        if dir_fd is None:
+            if flags & os.O_DIRECTORY and os.path.realpath(path, strict=True) != os.fspath(path):
+                raise ValueError
+        elif os.fspath(path) in ("", ".", "..") or "/" in os.fspath(path):
+            raise ValueError
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | flags, dir_fd=dir_fd)
+        try:
+            st = os.fstat(fd)
+            if st.st_uid != os.getuid():
+                raise ValueError
+            yield fd, st
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise ValueError from exc
+
+
+def read_ephemeral(path, dir_fd=None, limit=LIMIT):
+    # Herdr can create 0664 transcripts and drafts under the private 0700 tree.
+    with ephemeral_fd(path, os.O_NONBLOCK, dir_fd=dir_fd) as (fd, st):
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not 0 < st.st_size <= limit:
+            raise ValueError
+        raw = os.read(fd, st.st_size)
+        current = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+        if len(raw) != st.st_size or current.st_size != st.st_size or not os.path.samestat(st, current):
+            raise ValueError
+        return raw
+
+
+def read_transcript(args, transcript):
+    with ExitStack() as stack:
+        parent, _ = stack.enter_context(ephemeral_fd(transcript, os.O_DIRECTORY))
+        with os.scandir(parent) as entries:
+            entry = next(entries, None)
+            # Only Pi permits PTY fallback. agy requires one model-verified conversation.
+            if entry is None:
+                if args.family in ("google", "openai"):
+                    return None
+                raise TransportFailure("transcript-empty")
+            if next(entries, None) is not None:
+                raise ValueError
+        if args.family == "anthropic":
+            for part in (entry.name, ".system_generated", "logs"):
+                parent, _ = stack.enter_context(ephemeral_fd(part, os.O_DIRECTORY, dir_fd=parent))
+            return read_ephemeral("transcript_full.jsonl", dir_fd=parent, limit=TRANSCRIPT_LIMIT)
+        if Path(entry.name).suffix != ".jsonl":
+            raise ValueError
+        return read_ephemeral(entry.name, dir_fd=parent, limit=TRANSCRIPT_LIMIT)
+
+
+def transcript_text(args, transcript, sensitive=()):
+    raw = read_transcript(args, transcript)
+    if raw is None:
+        return None
+    with diagnostic("transcript-echo"):
+        reject_echo(raw, sensitive)
+
+    def record(data):
+        obj = decode(data)
+        if not isinstance(obj, dict):
+            raise ValueError
+        # Also catch JSON-escaped credentials in non-assistant records.
+        with diagnostic("transcript-echo"):
+            reject_echo(canonical(obj), sensitive)
+        return obj
+
+    def field(obj, key, kind):
+        if not isinstance(obj, dict) or not isinstance(obj.get(key), kind):
+            raise ValueError
+        return obj[key]
+
+    blocks = []
+    if args.family == "anthropic":
+        seen_planner = False
+        for line in BytesIO(raw):
+            item = record(line)
+            if field(item, "type", str) != "PLANNER_RESPONSE":
+                continue
+            seen_planner = True
+            # Check every turn, including tool calls without content: agy can fall back to Gemini.
+            with diagnostic("transcript-model"):
+                if field(item, "source", str) != "MODEL" or field(item, "model", str) != args.model:
+                    raise ValueError
+            if item.get("content") is not None:
+                content = field(item, "content", str)
+                if content:
+                    blocks.append(content)
+        if not seen_planner:
+            raise TransportFailure("transcript-empty")
+        return "\n".join(blocks)
+    for line in BytesIO(raw):
+        item = record(line)
+        if field(item, "type", str) != "message":
+            continue
+        message = field(item, "message", dict)
+        if field(message, "role", str) != "assistant":
+            continue
+        for part in field(message, "content", list):
+            if field(part, "type", str) == "text":
+                blocks.append(field(part, "text", str))
+    return "\n".join(blocks)
+
+
 def response(result, nonce, sensitive):
     # A bounded full-history channel, not the last N lines of a screen. Reject
     # missing frames, overflow, truncation and hard-wrapped invalid JSON; never
     # splice fragments, guess missing bytes, or sign a partial audit.
-    text = result["text"]
-    if result["complete"] is not True or result.get("truncated", False) is not False or not isinstance(text, str):
-        raise ValueError
-    first, last = "BEGIN-" + nonce, "END-" + nonce
-    if text.count(first) != 1 or text.count(last) != 1:
-        raise ValueError
-    lines = [s.strip() for s in text.split("\n")]
-    obj = decode("\n".join(lines[lines.index(first)+1:lines.index(last)]).encode())
-    if not isinstance(obj, dict):
-        raise ValueError
-    reject_echo(canonical(obj), sensitive)
-    return obj
+    text = result.get("text")
+    if result.get("complete") is not True or result.get("truncated", False) is not False or not isinstance(text, str):
+        raise TransportFailure("response-incomplete")
+    with diagnostic("response-frame"):
+        first, last = "BEGIN-" + nonce, "END-" + nonce
+        if text.count(first) != 1 or text.count(last) != 1:
+            raise ValueError
+        lines = [s.strip() for s in text.split("\n")]
+        start, end = lines.index(first), lines.index(last)
+        if start >= end:
+            raise ValueError
+    with diagnostic("response-json"):
+        obj = decode("\n".join(lines[start+1:end]).encode())
+        if not isinstance(obj, dict):
+            raise ValueError
+        reject_echo(canonical(obj), sensitive)
+        return obj
+
+
+def draft_entries(directory, *, dir_fd=None, prefix=""):
+    with ephemeral_fd(directory, os.O_DIRECTORY, dir_fd=dir_fd) as (fd, _), os.scandir(fd) as entries:
+        for entry in entries:
+            name = prefix + entry.name
+            if entry.is_dir(follow_symlinks=False):
+                if name != "figure_inputs" and not name.startswith("figure_inputs/"):
+                    raise ValueError
+                yield from draft_entries(entry.name, dir_fd=fd, prefix=name + "/")
+                continue
+            if name not in DRAFT | {"rebuttal_delta.json", "rebuttal_delta.md"} and not FIGURE.fullmatch(name):
+                raise ValueError
+            yield name, read_ephemeral(entry.name, dir_fd=fd)
 
 
 def drafts(staging, sensitive):
     files = {}
     total = 0
-    for path in staging.rglob("*"):
-        name = path.relative_to(staging).as_posix()
-        if path.is_symlink():
-            raise ValueError
-        if path.is_dir() and (name == "figure_inputs" or name.startswith("figure_inputs/")):
-            continue
-        if name not in DRAFT | {"rebuttal_delta.json", "rebuttal_delta.md"} and not FIGURE.fullmatch(name):
-            raise ValueError
-        if path.lstat().st_nlink != 1:
-            raise ValueError
-        raw = read_owned(path, LIMIT)
+    for name, raw in draft_entries(staging):
         total += len(raw)
         if total > LIMIT or len(files) >= 256:
             raise ValueError
@@ -366,7 +529,8 @@ def envelope(args, bindings, session, obj):
         structured = dict(structured, **identity, **bindings, schema_version="ar.mode_decision.v1", rationale=report,
                           downgrade_count=0, previous_mode="", prior_mode_decision_sha256="", c3_review_sha256="")
         subject = {"decision": structured, "report_sha256": digest(report.encode()), "structured_output_sha256": digest(canonical(structured))}
-        env = {"decision": structured, "signature": sign(args, "mode-decision", subject)}
+        with diagnostic("sign"):
+            env = {"decision": structured, "signature": sign(args, "mode-decision", subject)}
     else:
         schema, verdicts, fields = AUDITS[args.role]
         if (set(structured) != fields | {"schema_version", "verdict", "prior_finding_resolutions"} or
@@ -375,38 +539,68 @@ def envelope(args, bindings, session, obj):
         env = dict(identity, schema_version="ar.pc_review.v1", role=args.role, round=bindings["round"],
                    bindings=bindings, verdict=structured["verdict"], report_sha256=digest(report.encode()),
                    structured_output_sha256=digest(canonical(structured)), structured_output_schema=schema)
-        env["signature"] = sign(args, "pc-review", env)
+        with diagnostic("sign"):
+            env["signature"] = sign(args, "pc-review", env)
     return {"envelope": env, "report": report, "structured": canonical(structured).decode()}
 
 
 def review(args, home, evidence, private, staging, bindings):
     name, nonce = "ar-pc-" + secrets.token_hex(10), secrets.token_hex(16)
+    transcript = private / "transcript"
+    transcript.mkdir(mode=0o700, parents=True)
     mount, sensitive = oauth_mount(args, home, private)
+    config_mounts = agy_config_mounts(args, home, evidence, private, staging)
     launch = [args.hc_space_bin, "Autoresearcher", "--bg", "--raw", "--no-notify", "--name", name,
-              "--cwd", str(evidence), "--", *sandbox(args, home, evidence, mount, staging), *command(args, home)]
+              "--cwd", str(evidence), "--", *sandbox(args, home, evidence, mount, staging, transcript, config_mounts),
+              *command(args, home, transcript)]
     hc = args.hc_bin
     try:
-        call(launch)
-        if decode(call([hc, "keep", "--off", "--json", name]))["keep"] is not False:
-            raise ValueError
-        ready = decode(call([hc, "wait", "--json", "--timeout", "480", name]))
-        if ready["ended"] is not True or ready["status"] != "idle" or ready["reason"] != "status":
-            raise ValueError
-        sent = decode(call([hc, "send", "--json", "--if", "idle", "--wait", "--timeout", "480", name, prompt(args.role, nonce)]))
-        done = sent["wait"]
-        if sent["started"] is not True or done["ended"] is not True or done["reason"] != "status" or done["status"] not in ("idle", "done"):
-            raise ValueError
-        obj = response(decode(call([hc, "read", "--json", "--lines", "100000", name])), nonce, sensitive)
+        with diagnostic("herdr-launch"):
+            call(launch)
+            if decode(call([hc, "keep", "--off", "--json", name]))["keep"] is not False:
+                raise ValueError
+        with diagnostic("herdr-wait"):
+            ready = decode(call([hc, "wait", "--json", "--timeout", "480", name]))
+            if ready["ended"] is not True or ready["status"] != "idle" or ready["reason"] != "status":
+                raise ValueError
+        with diagnostic("herdr-send"):
+            sent = decode(call([hc, "send", "--json", "--if", "idle", "--wait", "--timeout", "900", name, prompt(args.role, nonce)]))
+            done = sent["wait"]
+            if sent["started"] is not True or done["ended"] is not True or done["reason"] != "status" or done["status"] not in ("idle", "done"):
+                raise ValueError
+        with diagnostic("herdr-read"):
+            result = decode(call([hc, "read", "--json", "--lines", "100000", name]))
+            if not isinstance(result, dict):
+                raise ValueError
     finally:
-        TRANSPORT["cleanup"](hc, name)
+        with diagnostic("herdr-cleanup"):
+            TRANSPORT["cleanup"](hc, name)
+    # Stop all sandbox writers before inspecting the disposable mounts.
+    if mount:
+        # Reject echoes of both the original and any refreshed credentials.
+        with diagnostic("oauth-reread"):
+            copy = private / (AGY_TOKEN if args.family == "anthropic" else "auth.json")
+            sensitive += tuple(oauth_values(decode(read_owned(copy, LIMIT, private=True))))
+    if isinstance(result.get("text"), str):
+        with diagnostic("pty-echo"):
+            reject_echo(result["text"].encode(), sensitive)
+    with diagnostic("transcript-io"):
+        text = transcript_text(args, transcript, sensitive)
+    if text is not None:
+        # Scrollback rotation affects only the Pi PTY fallback, not a verified file.
+        result = {"complete": True, "truncated": False, "text": text}
+    obj = response(result, nonce, sensitive)
     if args.role == "drafter":
         if set(obj) != {"complete"} or obj["complete"] is not True:
-            raise ValueError
-        return drafts(staging, sensitive)
-    return envelope(args, bindings, name, obj)
+            raise TransportFailure("drafter-complete")
+        with diagnostic("drafts"):
+            return drafts(staging, sensitive)
+    with diagnostic("envelope"):
+        return envelope(args, bindings, name, obj)
 
 
-def main(timeout=540):
+def main(timeout=960):
+    code = "config"
     try:
         os.umask(0o077)
         home = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -415,6 +609,7 @@ def main(timeout=540):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGALRM):
             signal.signal(sig, TRANSPORT["interrupt"])
         signal.setitimer(signal.ITIMER_REAL, timeout)
+        code = "stage"
         with tempfile.TemporaryDirectory(prefix="ar-pc-", dir="/tmp") as root:
             evidence, private = Path(root) / "evidence", Path(root) / "private"
             evidence.mkdir(0o700)
@@ -426,11 +621,15 @@ def main(timeout=540):
             bindings = stage(sys.stdin.buffer.read(EVIDENCE_LIMIT + 1), args.role, evidence)
             result = canonical(review(args, home, evidence, private, staging, bindings))
         if len(result) >= LIMIT:
-            raise ValueError
+            raise TransportFailure("output-limit")
         sys.stdout.buffer.write(result + b"\n")
         return 0
-    except Exception:
-        print("paper transport failed", file=sys.stderr)
+    except Exception as exc:
+        if isinstance(exc, TransportFailure):
+            code = exc.code
+        elif isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+            code = "timeout"
+        print(f"paper transport failed: {code}", file=sys.stderr)
         return 2
 
 
