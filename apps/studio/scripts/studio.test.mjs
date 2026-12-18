@@ -17,10 +17,11 @@ import { hash, leak, pdfHash, pilotID, target, withPilot } from './pilot.mjs'
 const rgb = hex => hex.slice(1).match(/../g).map(s => parseInt(s, 16))
 const limits = { ink: 90, muted: 60, soft: 38, accent: 60 }
 
-test('Orca dark and warm paper: all 180 curated combinations + 120 custom hex extremes pass APCA', () => {
+test('Dark and Light: UI and Lean syntax pass APCA for 180 curated combinations + 120 custom hex extremes', () => {
   assert.deepEqual(defaults, { preset: 'dark', surface_tone: 0, accent: 'neutral', contrast: 'standard', custom_themes: [] })
   assert.deepEqual(Object.values(tokens(defaults)), [
     '#050506','#070708','#0A0A0B','#0F0F11','#141416','#1A1A1C','#171719','#1E1E21','#2C2C2F','#F2F2EE','#B4B4B8','#8A8A8F','#D4D4CE',
+    'rgba(255, 255, 255, 0.085)','#DFAB9F','#A3C6AA','#A4C1DD','#D0BD91','#E2AD79',
   ])
   const light = tokens({ ...defaults, preset: 'light' })
   assert.deepEqual(['well','rail','canvas','panel','ink','muted','soft','accent'].map(k => light[k]),
@@ -40,6 +41,14 @@ test('Orca dark and warm paper: all 180 curated combinations + 120 custom hex ex
       if (preset === 'dark') for (const key of [...planes, 'line', 'rule']) {
         const [r,,b] = rgb(palette[key])
         assert(Math.abs(r - b) <= 3, `${key}: blue cast`)
+      }
+      assert.equal(palette['grid-dot'], preset === 'dark' ? 'rgba(255, 255, 255, 0.085)' : 'rgba(30, 27, 24, 0.11)')
+      // The dark code frame raises its local comment ink to --muted.
+      const comment = preset === 'dark' ? 'muted' : 'soft'
+      for (const fg of ['syn-kw','syn-tactic','syn-type','syn-op','syn-num',comment]) {
+        assert.match(palette[fg], /^#[a-f\d]{6}$/i)
+        const lc = Math.abs(APCAcontrast(sRGBtoY(rgb(palette[fg])), sRGBtoY(rgb(palette.well))))
+        assert(lc >= 60, `${preset}, tone ${surface_tone}: ${fg} on well Lc ${lc}`)
       }
       for (const bg of planes) for (const [fg, minimum] of Object.entries(limits)) {
         const lc = Math.abs(APCAcontrast(sRGBtoY(rgb(palette[fg])), sRGBtoY(rgb(palette[bg]))))

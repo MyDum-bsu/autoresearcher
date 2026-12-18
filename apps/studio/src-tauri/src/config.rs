@@ -1,8 +1,13 @@
 use crate::Result;
 use axum::http::uri::Authority;
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
-use std::{fs, io, net::Ipv4Addr, path::Path};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fs,
+    io::{self, Read},
+    net::Ipv4Addr,
+    path::Path,
+};
 
 const INVALID: &str = "Expected an HTTPS origin or http://127.0.0.1:<port>";
 
@@ -47,33 +52,129 @@ impl ServerConfig {
     }
 
     pub fn load(path: &Path) -> io::Result<Option<Self>> {
-        match path.symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-            Ok(meta) if !meta.is_file() || meta.len() > 4096 => return Ok(None),
-            Ok(_) => {}
-        }
         // A malformed or obsolete file must lead to Server Connect, never an
         // implicit fallback server or an outbound request to an unchecked URL.
-        let saved = serde_json::from_slice::<Self>(&fs::read(path)?).ok();
-        Ok(saved.and_then(|c| Self::parse(&c.url).ok()))
+        Ok(load_json::<Self>(path, false)?.and_then(|c| Self::parse(&c.url).ok()))
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.as_file()
-                .set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        serde_json::to_writer(&mut file, self)?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
-        Ok(())
+        save_json(path, self)
     }
+
+    pub fn load_cookie(&self, path: &Path) -> Option<SessionCookie> {
+        let saved = load_json::<SessionFile>(path, true).ok()??;
+        (saved.url == self.url && valid_cookie(saved.cookie.pair().1)).then_some(saved.cookie)
+    }
+
+    pub fn save_cookie(&self, path: &Path, cookie: SessionCookie) -> io::Result<()> {
+        save_json(
+            path,
+            &SessionFile {
+                url: self.url.clone(),
+                cookie,
+            },
+        )
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct SessionFile {
+    url: String,
+    #[serde(flatten)]
+    cookie: SessionCookie,
+}
+
+// The Go server in internal/studio/rbac.go uses studio_session. Remember the
+// wire spelling in the field name, never send a token under both names.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum SessionCookie {
+    Current { session_cookie: String },
+    Studio { studio_session: String },
+}
+
+impl SessionCookie {
+    pub fn parse(name: &str, value: &str) -> Option<Self> {
+        if !valid_cookie(value) {
+            return None;
+        }
+        match name {
+            "ar_studio_session" => Some(Self::Current {
+                session_cookie: value.into(),
+            }),
+            "studio_session" => Some(Self::Studio {
+                studio_session: value.into(),
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn pair(&self) -> (&'static str, &str) {
+        match self {
+            Self::Current { session_cookie } => ("ar_studio_session", session_cookie),
+            Self::Studio { studio_session } => ("studio_session", studio_session),
+        }
+    }
+}
+
+fn valid_cookie(value: &str) -> bool {
+    // RFC 6265 cookie-octet: no whitespace, control bytes or delimiters.
+    (1..=512).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b',' | b';' | b'\\'))
+}
+
+pub fn remove_cookie(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn load_json<T: DeserializeOwned>(path: &Path, private: bool) -> io::Result<Option<T>> {
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_file() || meta.len() > 4096 => return Ok(None),
+        Ok(meta) => meta,
+    };
+    let file = fs::File::open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata()?;
+        if opened.dev() != meta.dev()
+            || opened.ino() != meta.ino()
+            || (private && (opened.mode() & 0o077 != 0 || opened.nlink() != 1))
+        {
+            return Ok(None);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (meta, private);
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes)?;
+    if bytes.len() > 4096 {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice(&bytes).ok())
+}
+
+fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    serde_json::to_writer(&mut file, value)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 fn valid_host(raw: &str, parsed: &str) -> bool {

@@ -33,6 +33,16 @@ const palettes = {
   dark: ['050506','070708','0A0A0B','0F0F11','141416','1A1A1C','171719','1E1E21','2C2C2F','F2F2EE','B4B4B8','8A8A8F'],
   light: ['EEECE7','F3F1EC','F6F4EF','FAF9F5','F4F2EC','EFECE5','F0EDE7','DEDAD1','C6C2B9','1E1B18','4E5053','66686B'],
 }
+const details = {
+  dark: {
+    'grid-dot': 'rgba(255, 255, 255, 0.085)',
+    'syn-kw': '#DFAB9F', 'syn-tactic': '#A3C6AA', 'syn-type': '#A4C1DD', 'syn-op': '#D0BD91', 'syn-num': '#E2AD79',
+  },
+  light: {
+    'grid-dot': 'rgba(30, 27, 24, 0.11)',
+    'syn-kw': '#8A3E3E', 'syn-tactic': '#376347', 'syn-type': '#405C7C', 'syn-op': '#75551B', 'syn-num': '#8D490F',
+  },
+} as const
 const swatches = {
   neutral: ['D4D4CE','2E2D2A'], stone: ['C7BAAE','56493E'], ochre: ['D2B684','765019'],
   slate: ['AABBCB','435565'], terracotta: ['DCAE9E','813E34'], sage: ['A6C1AF','365F4A'],
@@ -68,12 +78,12 @@ export function tokens(p: Appearance) {
     const amount = i < planes.length ? surface : i < 9 ? surface + contrast * 12 : ink
     result[key] = shift(palettes[p.preset][i], amount)
   })
-  return { ...result, accent: accentColor(p.accent, light) }
+  return { ...result, accent: accentColor(p.accent, light), ...details[p.preset] }
 }
 
 export function applyTheme(p: Appearance) {
   const root = document.documentElement
   root.dataset.preset = p.preset
   root.style.colorScheme = p.preset
-  for (const [name, hex] of Object.entries(tokens(p))) root.style.setProperty(`--${name}`, hex)
+  for (const [name, value] of Object.entries(tokens(p))) root.style.setProperty(`--${name}`, value)
 }

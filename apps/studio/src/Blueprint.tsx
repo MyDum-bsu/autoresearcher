@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Minus, Plus, Scan } from 'lucide-react'
 import { layout, type Scope } from './graph'
 import { range, theorem } from './model'
@@ -58,7 +58,8 @@ function useCamera() {
     else set(v => ({ ...v, x: v.x + after.x - before.x, y: v.y + after.y - before.y }))
   }
   function end(e: PointerEvent<SVGSVGElement>) { pointers.current.delete(e.pointerId) }
-  return { ref, size, view, zoom, dragged, reset: () => set(initial), start, move, end }
+  const reset = useCallback(() => set(initial), [])
+  return { ref, size, view, zoom, dragged, reset, start, move, end }
 }
 
 export function Blueprint() {
@@ -66,15 +67,24 @@ export function Blueprint() {
   const [scope, setScope] = useState<Scope>('Overview')
   const [hover, setHover] = useState('')
   const camera = useCamera()
-  const { view, size } = camera
+  const { view, size, reset } = camera
+  const focused = useRef(node?.id)
   const goal = lean.nodes.find(n => n.id === run.problem?.target_decl) ?? lean.nodes.find(n => n.id === run.problem?.challenge_decl) ?? lean.nodes.at(-1)
   const narrow = size.width < 500
   const graph = useMemo(() => node && goal && layout(lean.nodes, goal, node, scope, narrow), [lean, goal, node, scope, narrow])
+  useLayoutEffect(() => {
+    // Inspector jumps can target declarations omitted from the overview.
+    if (!graph || !node || focused.current === node.id) return
+    focused.current = node.id
+    if (!graph.vertices.some(v => v.node === node)) setScope('Neighbors')
+    reset()
+  }, [graph, node, reset])
   if (!graph) return null
   const fit = Math.min(size.width / graph.width, size.height / graph.height, 1.4)
   const scale = fit * view.scale
   const x = (size.width - graph.width * scale) / 2 + view.x
   const y = (size.height - graph.height * scale) / 2 + view.y
+  const transform = `translate(${x} ${y}) scale(${scale})`
   const active = hover || node?.id
   const stateOf = (id?: string) => id === goal?.id && run.stages[3] === 'barrier' ? 'barrier' : run.historical_complete ? 'complete' : 'partial'
   const selected = stateOf(node?.id)
@@ -85,10 +95,16 @@ export function Blueprint() {
     </div>
     <svg className="map" ref={camera.ref} aria-label="Theorem dependency graph" onPointerDown={camera.start} onPointerMove={camera.move}
       onPointerUp={camera.end} onPointerCancel={camera.end} onPointerLeave={camera.end}>
-      <defs>{['edge','active'].map(key => <marker id={`${key}-tip`} key={key} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
-        <path className={`edge ${key}`} d="M1 1L7 4L1 7" />
-      </marker>)}</defs>
-      <g transform={`translate(${x} ${y}) scale(${scale})`}>
+      <defs>
+        <pattern id="blueprint-grid" patternUnits="userSpaceOnUse" width="24" height="24" patternTransform={transform}>
+          <circle cx="12" cy="12" r={1 / Math.max(1, scale)} />
+        </pattern>
+        {['edge','active'].map(key => <marker id={`${key}-tip`} key={key} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+          <path className={`edge ${key}`} d="M1 1L7 4L1 7" />
+        </marker>)}
+      </defs>
+      <rect width="100%" height="100%" fill="url(#blueprint-grid)" pointerEvents="none" />
+      <g transform={transform}>
         {graph.edges.map(({ from, to, path }) => {
           const lit = from.node.id === active || to.node.id === active
           return <path key={`${from.node.id}:${to.node.id}`} className={lit ? 'edge active' : 'edge'} d={path} markerEnd={`url(#${lit ? 'active' : 'edge'}-tip)`} />
@@ -96,7 +112,7 @@ export function Blueprint() {
         {graph.vertices.map(v => {
           const n = v.node
           const label = display(`${n.id} · ${n.file} ${range(n)}`)
-          const pick = () => { jump(n.id); if (scope === 'Neighbors') camera.reset() }
+          const pick = () => { focused.current = n.id; jump(n.id); if (scope === 'Neighbors') reset() }
           const state = stateOf(n.id)
           const isTheorem = theorem(n)
           return <g key={n.id} role="button" tabIndex={0} className={`vertex ${state}${isTheorem ? '' : ' definition'}`} aria-label={label} aria-pressed={node?.id === n.id}

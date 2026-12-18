@@ -1,6 +1,7 @@
 use super::*;
 use axum::body::Bytes;
 use futures_util::stream;
+use std::fs;
 use tokio::time::timeout;
 
 const APP: &str = "tauri://localhost";
@@ -25,16 +26,32 @@ async fn endpoint(State(origin): State<String>, req: Request) -> Response {
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let query = req.uri().query();
+    let expected = if query == Some("studio") {
+        "studio_session=opaque"
+    } else {
+        "ar_studio_session=opaque"
+    };
     match (req.method(), req.uri().path()) {
         (&Method::GET, "/api/health") => "healthy".into_response(),
         (&Method::GET, "/api/redirect") => {
             axum::response::Redirect::temporary("/api/health").into_response()
         }
+        (&Method::POST, "/api/auth/login") if query == Some("denied") => (
+            StatusCode::UNAUTHORIZED,
+            [(SET_COOKIE, "ar_studio_session=opaque; Path=/")],
+        )
+            .into_response(),
         (&Method::POST, "/api/auth/login") => (
             [
+                (SET_COOKIE, "unrelated=ignored; Path=/"),
                 (
                     SET_COOKIE,
-                    "studio_session=opaque; HttpOnly; Path=/; SameSite=Lax; Secure",
+                    if query == Some("studio") {
+                        "studio_session=opaque; HttpOnly; Path=/; SameSite=Lax; Secure"
+                    } else {
+                        "ar_studio_session=opaque; HttpOnly; Path=/; SameSite=Lax; Secure"
+                    },
                 ),
                 (ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
                 (ACCESS_CONTROL_ALLOW_CREDENTIALS, "false"),
@@ -42,13 +59,11 @@ async fn endpoint(State(origin): State<String>, req: Request) -> Response {
             r#"{"user":{"role":"owner"},"csrf_token":"test-csrf"}"#,
         )
             .into_response(),
-        _ if headers
-            .get(COOKIE)
-            .is_none_or(|h| h != "studio_session=opaque") =>
-        {
+        _ if headers.get(COOKIE).is_none_or(|h| h != expected) || query == Some("revoked") => {
             StatusCode::UNAUTHORIZED.into_response()
         }
         (&Method::GET, "/api/auth/me") => StatusCode::OK.into_response(),
+        (&Method::POST, "/api/auth/logout") => StatusCode::NO_CONTENT.into_response(),
         (&Method::PUT, "/api/me/preferences") => {
             if headers.get("x-csrf-token").is_none_or(|v| v != "test-csrf")
                 || headers
@@ -121,6 +136,16 @@ impl Fixture {
 
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base())
+    }
+
+    fn saved(&self) -> PathBuf {
+        self.dir.path().join("session.json")
+    }
+
+    async fn restart(self) -> Self {
+        drop(self.bridge);
+        let bridge = Bridge::bind(self.dir.path().to_owned()).await.unwrap();
+        Self { bridge, ..self }
     }
 
     async fn login(&self) {
@@ -258,13 +283,13 @@ async fn rejects_non_api_paths_absolute_form_traversal_and_redirects() {
 }
 
 #[tokio::test]
-async fn jar_is_launch_scoped_and_replaced_even_when_only_port_changes() {
+async fn jar_and_disk_are_cleared_even_when_only_port_changes() {
     let f = Fixture::new().await;
     let old = f.base();
     let res = f
         .web
         .get(f.url("/api/auth/me"))
-        .header(COOKIE, "studio_session=opaque")
+        .header(COOKIE, "ar_studio_session=opaque")
         .send()
         .await
         .unwrap();
@@ -274,14 +299,9 @@ async fn jar_is_launch_scoped_and_replaced_even_when_only_port_changes() {
     assert_eq!(f.me().await, StatusCode::OK);
     assert!(f.bridge.configure("http://remote").is_err());
     assert_eq!(f.base(), old);
-    let other = Bridge::bind(f.dir.path().to_owned()).await.unwrap();
-    assert_eq!(other.config().unwrap(), f.bridge.config().unwrap());
-    let url = format!("{}/api/auth/me", other.proxy_info().unwrap().base_url);
-    assert_eq!(
-        f.web.get(url).send().await.unwrap().status(),
-        StatusCode::UNAUTHORIZED
-    );
+    assert!(f.saved().is_file());
     f.bridge.configure(&upstream().await).unwrap();
+    assert!(!f.saved().exists());
     assert_ne!(old, f.base());
     assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -294,6 +314,167 @@ async fn jar_is_launch_scoped_and_replaced_even_when_only_port_changes() {
         StatusCode::FORBIDDEN
     );
     f.bridge.configure(&f.origin).unwrap();
+    assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn restart_restores_only_private_session_and_logout_forgets_it() {
+    let f = Fixture::new().await;
+    f.login().await;
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(f.saved()).unwrap()).unwrap();
+    assert!(saved == serde_json::json!({"url": f.origin, "session_cookie": "opaque"}));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            f.saved().metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let old = f.base();
+    let f = f.restart().await;
+    assert_ne!(old, f.base());
+    assert_eq!(f.me().await, StatusCode::OK);
+    let logout = f.web.post(f.url("/api/auth/logout")).send().await.unwrap();
+    assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+    assert!(!f.saved().exists());
+    assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+    assert_eq!(f.restart().await.me().await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn anonymous_me_during_logout_does_not_cancel_server_revocation() {
+    let f = Fixture::new().await;
+    f.login().await;
+    let (resume, wait) = tokio::sync::oneshot::channel();
+    // Withhold the body until the SSE disconnect has prompted a second /me.
+    let body = reqwest::Body::wrap_stream(stream::once(async move {
+        let _ = wait.await;
+        Ok::<_, io::Error>(Bytes::from_static(b"{}"))
+    }));
+    let logout = f.web.post(f.url("/api/auth/logout")).body(body).send();
+    let probe = async {
+        while f.saved().exists() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+        let _ = resume.send(());
+    };
+    let (response, check) = tokio::join!(logout, timeout(Duration::from_secs(3), probe));
+    check.unwrap();
+    assert_eq!(response.unwrap().status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn restores_go_server_cookie_under_its_original_name() {
+    let f = Fixture::new().await;
+    let login = f
+        .web
+        .post(f.url("/api/auth/login?studio"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let f = f.restart().await;
+    let me = f
+        .web
+        .get(f.url("/api/auth/me?studio"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn failed_login_cannot_set_cookies_and_me_401_clears_both_stores() {
+    let f = Fixture::new().await;
+    let denied = f
+        .web
+        .post(f.url("/api/auth/login?denied"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert!(!f.saved().exists());
+    assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+    f.login().await;
+    let revoked = f
+        .web
+        .get(f.url("/api/auth/me?revoked"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+    assert!(!f.saved().exists());
+    assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+    assert_eq!(f.restart().await.me().await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn malformed_or_wrong_origin_sessions_are_not_loaded() {
+    let mut f = Fixture::new().await;
+    let other = upstream().await;
+    for json in [
+        "not json".to_owned(),
+        serde_json::json!({"url": other, "session_cookie": "opaque"}).to_string(),
+        serde_json::json!({"url": f.origin, "session_cookie": "opaque", "extra": 1}).to_string(),
+        serde_json::json!({"url": f.origin, "session_cookie": "opaque; other=cookie"}).to_string(),
+        serde_json::json!({"url": f.origin, "session_cookie": "opaque\n"}).to_string(),
+        serde_json::json!({"url": f.origin, "session_cookie": "x".repeat(513)}).to_string(),
+    ] {
+        f.login().await;
+        fs::write(f.saved(), json).unwrap();
+        f = f.restart().await;
+        assert!(
+            f.bridge
+                .active()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|s| s.jar.cookies(&s.config.origin()).is_none())
+        );
+        assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn symlinked_or_public_sessions_are_not_loaded() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let f = Fixture::new().await;
+    f.login().await;
+    let target = f.dir.path().join("other.json");
+    fs::rename(f.saved(), &target).unwrap();
+    symlink(&target, f.saved()).unwrap();
+    let f = f.restart().await;
+    assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
+    assert!(target.is_file());
+    f.login().await;
+    fs::set_permissions(f.saved(), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(f.restart().await.me().await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn stale_responses_cannot_restore_a_forgotten_session() {
+    let f = Fixture::new().await;
+    f.login().await;
+    let mut old = f
+        .bridge
+        .active()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .lifetime
+        .subscribe();
+    let result = f.web.post(f.url("/api/auth/logout")).send().await.unwrap();
+    assert_eq!(result.status(), StatusCode::NO_CONTENT);
+    let cookie = SessionCookie::parse("ar_studio_session", "opaque");
+    assert_eq!(
+        f.bridge
+            .gateway
+            .replace_cookie(&mut old, Route::Login, cookie),
+        Err(StatusCode::GONE)
+    );
+    assert!(!f.saved().exists());
     assert_eq!(f.me().await, StatusCode::UNAUTHORIZED);
 }
 

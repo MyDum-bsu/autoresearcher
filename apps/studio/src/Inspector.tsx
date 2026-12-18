@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Check, MessageSquarePlus } from 'lucide-react'
 import { excerpt, paperPath, range, related, runPath, sourcePath, type Claim, type Declaration, type Run } from './model'
 import { useArtifact } from './live'
@@ -7,16 +7,69 @@ import { display } from './safety'
 import { Icon, Pending, Raw, Select } from './ui'
 import { Statement } from './Reader'
 
-const keywords = /^(?:private|protected|def|abbrev|theorem|structure|class|namespace|end|import|open|noncomputable|variable|lemma|where|if|then|else|instance)$/
-const tactics = /^(?:by|have|exact|linarith|nlinarith|intro|constructor|rw|obtain|show|by_contra|apply|refine|rintro|simp|only|simpa|calc|field_simp|ring|by_cases|let|fun|rcases|change|rfl|cases|induction|unfold)$/
-function syntax(line: string, refs: Set<string>) {
-  return display(line).split(/(--.*|"(?:[^"\\]|\\.)*"|[\p{L}\p{N}_']+(?:\.[\p{L}\p{N}_']+)*)/gu).map((s, i) => {
-    const kind = keywords.test(s) ? 'keyword' : tactics.test(s) ? 'tactic' : refs.has(s) ? 'ok'
-      : s.startsWith('--') ? 'comment' : /^\d|^"/.test(s) ? 'number' : ''
-    return kind ? <span className={kind} key={i}>{s}</span> : s
+const keywords = /^(?:def|theorem|lemma|private|protected|noncomputable|abbrev|structure|class|namespace|open|end|import|variable|where|by|have|let|fun|match|with|if|then|else|in|do|show|from|calc|instance|section)$/
+const tactics = /^(?:exact|intro|rintro|apply|refine|rw|simp|simpa|only|linarith|nlinarith|ring|field_simp|omega|positivity|by_contra|by_cases|constructor|obtain|rcases|unfold|change|ext|norm_num|aesop|trivial|rfl|decide|cases|induction)$/
+const types = /^(?:ℕ|ℝ|ℤ|ℚ|ℂ|Prop|Type|Sort|Set|Matrix|Fin|Bool|Nat|Real|Int|List|Option|Monotone|Convex|Continuous)$/u
+const operators = /^(?:⁻¹|:=|[∀∃→↔∧∨¬≤≥≠∈∉⊆⊂∪∩∑∏ᵀ⊢⟨⟩])$/u
+
+function identifier(text: string) {
+  if (!text.includes('_')) return text
+  return text.split(/(?<=_)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)
+}
+
+function tokenKind(text: string) {
+  if (text === '/-' || text.startsWith('--')) return 'comment'
+  if (text === '"' || /^\d/.test(text)) return 'syn-num'
+  if (keywords.test(text)) return 'syn-kw'
+  if (tactics.test(text)) return 'syn-tactic'
+  if (types.test(text)) return 'syn-type'
+  return operators.test(text) ? 'syn-op' : ''
+}
+
+function syntax(source: string, nodes: Declaration[], active: Declaration | undefined, jump: (id: string) => void) {
+  // Only link unambiguous short names. A qualified reference can still point
+  // from a Solution theorem to the identically named Challenge definition.
+  const refs = new Map<string, string | undefined>()
+  for (const n of nodes) refs.set(n.name, refs.has(n.name) ? undefined : n.id)
+  for (const n of nodes) refs.set(n.id, n.id)
+  if (active) { refs.delete(active.name); refs.delete(active.id) }
+
+  // Keep Lean's nested block comments and strings opaque across physical lines.
+  // ᵀ is a Unicode letter but acts as a postfix operator, even in Aᵀ.
+  const tokens = /--.*|\/-|"|:=|⁻¹|ᵀ|\d+(?:\.\d+)?|(?:(?!ᵀ)[\p{L}\p{M}\p{N}_']|\.(?=[\p{L}_]))+|\S/gu
+  const block = /\/-|-\//g
+  const string = /\\.|"/g
+  let depth = 0, quoted = false
+  return display(source).split('\n').map(line => {
+    const parts: ReactNode[] = []
+    let at = 0
+    while (at < line.length) {
+      const scan = depth ? block : quoted ? string : tokens
+      scan.lastIndex = at
+      const match = scan.exec(line)
+      const text = match?.[0]
+      const end = match ? scan.lastIndex : line.length
+      if (depth || quoted) {
+        parts.push(<span key={at} className={depth ? 'comment' : 'syn-num'}>{line.slice(at, end)}</span>)
+        if (text === '"') quoted = false
+        if (text === '/-') depth++
+        if (text === '-/') depth--
+      } else if (match && text) {
+        if (at < match.index) parts.push(line.slice(at, match.index))
+        if (text === '/-') depth++
+        if (text === '"') quoted = true
+        const target = refs.get(text)
+        const kind = tokenKind(text)
+        if (target) parts.push(<button className="lean-ref" title={display(target)} key={at} onClick={() => jump(target)}>{identifier(text)}</button>)
+        else parts.push(kind ? <span className={kind} key={at}>{text}</span> : identifier(text))
+      } else parts.push(line.slice(at))
+      at = end
+    }
+    return parts
   })
 }
-function Source({ node, file }: { node?: Declaration; file: string }) {
+type SourceProps = { node?: Declaration; file: string; wrap: boolean; toggleWrap: () => void }
+function Source({ node, file, wrap, toggleWrap }: SourceProps) {
   const { run, lean, annotate, jump, claim, inspect } = useStudy()
   const [full, showFull] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
@@ -26,33 +79,41 @@ function Source({ node, file }: { node?: Declaration; file: string }) {
   const source = lean.sources[file]
   const selection = node && !full
   const visible = selection ? excerpt(source, node) : source
-  const refs = new Set(lean.nodes.flatMap(n => [n.name, n.id]))
+  const title = display(node?.name ?? file)
   const linked = node && claim && related(lean.nodes, [claim], node.id).length > 0
   useLayoutEffect(() => {
-    if (viewport.current && first.current) viewport.current.scrollTop = first.current.offsetTop
-  }, [node?.id, full])
+    viewport.current?.scrollTo({ top: full ? first.current?.offsetTop ?? 0 : 0, left: 0, behavior: 'instant' })
+  }, [node?.id, full, wrap])
   return <>
     <div className="source-heading">
-      <div className="row"><strong>{display(node?.name ?? file)}</strong><span className="grow" />
+      <div className="row">
+        {node && <span className="declaration-kind">{node.kind}</span>}
+        <strong title={title}>{identifier(title)}</strong>
         <Icon label="Annotate declaration" disabled={!run.files[filePath]}
           onClick={() => annotate(filePath + (node ? `#${node.id}` : ''), run.files[filePath])}><MessageSquarePlus /></Icon>
       </div>
-      <div className="row"><span>{node?.kind ?? 'Source'}{node && ` · ${range(node)}`}</span><span className="grow" />
+      <div className="row"><span>{node ? range(node) : 'Source'}</span><span className="grow" />
         {node && <button onClick={() => showFull(!full)}>{full ? 'Selection' : 'Full file'}</button>}
+        <button aria-pressed={wrap} onClick={toggleWrap}>Wrap</button>
         <button onClick={async () => {
           try { await navigator.clipboard.writeText(visible); copiedText('Copied') } catch { copiedText('Select text') }
           window.setTimeout(() => copiedText(''), 1600)
         }}>{copied || 'Copy'}</button>
       </div>
     </div>
-    <div className="source scroll" data-source={display(file)} ref={viewport}>
-      {visible.split('\n').map((line, i) => {
-        const number = (selection ? node.start : 1) + i
-        return <div key={number} className={`line ${node && number >= node.start && number <= node.end ? 'selected' : ''}`}
-          ref={number === node?.start ? first : null} data-line={number}>
-          <i aria-hidden="true">{number}</i><code>{syntax(line, refs)}{'\n'}</code>
+    <div className="source" data-source={display(file)}>
+      <div className="source-scroll scroll" ref={viewport} tabIndex={0} role="region" aria-label="Lean source">
+        <div className={wrap ? 'lines wrap' : 'lines'}>
+          {syntax(visible, lean.nodes, node, jump).map((line, i) => {
+            const number = (selection ? node.start : 1) + i
+            const selected = full && node && number >= node.start && number <= node.end
+            return <div key={number} className={selected ? 'line selected' : 'line'}
+              ref={number === node?.start ? first : null} data-line={number}>
+              <i aria-hidden="true">{number}</i><code>{line}{'\n'}</code>
+            </div>
+          })}
         </div>
-      })}
+      </div>
     </div>
     {linked && <button className="linked-claim" onClick={() => inspect({ tab: 'Verify', claimId: claim.tex_label })}>
       <span className="row">Linked claim<span className="grow" /><code>{display(claim.tex_label)}</code><ArrowUpRight /></span>
@@ -69,6 +130,7 @@ function Source({ node, file }: { node?: Declaration; file: string }) {
 }
 export function Lean() {
   const { lean, node, jump, view, inspect, leanError, retryLean } = useStudy()
+  const [wrap, setWrap] = useState(false)
   const files = Object.keys(lean.sources)
   const file = view.file && files.includes(view.file) ? view.file : node?.file ?? files[0]
   if (leanError) return <Pending error={leanError} retry={retryLean} />
@@ -82,7 +144,7 @@ export function Lean() {
       {active && <Select value={active.id} label="Declaration" onChange={jump}
         options={declarations.map(n => ({ value: n.id, label: `${n.start} · ${display(n.name)}` }))} />}
     </div>
-    <Source file={file} node={active} />
+    <Source file={file} node={active} wrap={wrap} toggleWrap={() => setWrap(!wrap)} />
   </div>
 }
 
