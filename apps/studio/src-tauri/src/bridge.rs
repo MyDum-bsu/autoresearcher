@@ -18,7 +18,7 @@ use std::{
 use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 
 const ALLOWED_METHODS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
-const ALLOWED_HEADERS: &str = "Content-Type, X-CSRF-Token";
+const ALLOWED_HEADERS: &str = "Content-Type, X-CSRF-Token, Last-Event-ID";
 const ARTIFACT_HASH: &str = "x-artifact-sha256";
 const UNAVAILABLE: &str = "Studio bridge unavailable";
 

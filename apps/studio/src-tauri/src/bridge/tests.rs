@@ -207,7 +207,7 @@ async fn preflight_is_local_and_only_reflects_tauri_origins() {
         assert_eq!(h[ACCESS_CONTROL_ALLOW_CREDENTIALS], "true");
         assert_eq!(
             h[ACCESS_CONTROL_ALLOW_HEADERS],
-            "Content-Type, X-CSRF-Token"
+            "Content-Type, X-CSRF-Token, Last-Event-ID"
         );
         assert_eq!(
             h[ACCESS_CONTROL_ALLOW_METHODS],

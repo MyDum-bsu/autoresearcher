@@ -70,28 +70,29 @@ function Annotations() {
   ]
   function bind(anchor: string): Anchor { return { anchor, revision_sha256: run.files[anchor.split('#')[0]] } }
   const [selection, select] = useState(() => view.anchor ?? bind(node ? `${sourcePath(node.file)}#${node.id}` : options[0] ?? ''))
-  const stale = isStale(run, selection)
+  const active = selection.anchor ? selection : bind(node ? `${sourcePath(node.file)}#${node.id}` : options[0] ?? '')
+  const stale = isStale(run, active)
   const [body, edit] = useState('')
-  if (selection.anchor && !options.includes(selection.anchor)) options.unshift(selection.anchor)
-  const current = bind(selection.anchor)
+  if (active.anchor && !options.includes(active.anchor)) options.unshift(active.anchor)
+  const current = bind(active.anchor)
   return <section>
     <h3>Anchored annotations</h3>
     {options.length ? <form className="stack" onSubmit={e => {
       e.preventDefault()
       void task.run(async () => {
-        await api.change(path, { ...selection, body }, 'annotations')
+        await api.change(path, { ...active, body }, 'annotations')
         edit('')
         inspect({ anchor: undefined })
       })
     }}>
-      <label>Anchor<select aria-label="Anchor" value={selection.anchor} onChange={e => select(bind(e.target.value))}>
+      <label>Anchor<select aria-label="Anchor" value={active.anchor} onChange={e => select(bind(e.target.value))}>
         {options.map((key, i) => <option value={key} key={i}>{display(key.split('#').at(-1)!)}</option>)}
       </select></label>
-      <small>{display(selection.anchor)} · {selection.revision_sha256?.slice(0, 12)}</small>
+      <small>{display(active.anchor)} · {active.revision_sha256?.slice(0, 12)}</small>
       {stale && <span className="warn">Stale revision. {current.revision_sha256 && <button type="button" className="link" onClick={() => select(current)}>Use current revision</button>}</span>}
       <textarea name="body" aria-label="Annotation" placeholder="Comment on this revision…" value={body} rows={3}
         autoFocus={Boolean(view.anchor)} onChange={e => edit(e.target.value)} disabled={task.busy} required />
-      <button className="key" disabled={task.busy || !selection.revision_sha256 || stale}>Add annotation</button>
+      <button className="key" disabled={task.busy || !active.revision_sha256 || stale}>Add annotation</button>
       <Failure error={task.error} />
     </form> : <p>No source or paper to anchor yet.</p>}
     {items.data ? items.data.toReversed().map(note => <article className="entry annotation" key={note.id}>

@@ -1,7 +1,7 @@
 # Autoresearcher Research Studio v2 — Atomic Execution Tickets
 
 - **Spec Reference:** [RESEARCH_STUDIO_V2_SPEC.md](RESEARCH_STUDIO_V2_SPEC.md) (`v1.3 — FROZEN`)
-- **Worktree:** `/home/naglecpopetz_gmail_com/worktrees/ar-studio-v2` (branch `feat/research-studio-v2`)
+- **Worktree:** `<WORKTREE_DIR>` (branch `feat/research-studio-v2`)
 - **Strict Execution Order:** `T1 -> T2 -> T3 -> T4 -> T5` (strictly sequential dependency chain; zero overlapping file ownership).
 - **Scope Fence Notation:** All `AllowedPaths` use Darkfactory controller-compatible exact filenames or directory prefixes ending in `/` (no `**` globs).
 - **Do-Not-Touch (All Tickets):** `apps/observer/`, `internal/observer/`, `cmd/ar-observer/`, `internal/v6/verifier/`, `internal/admission/`, live systemd `ar-observer.service` on `:8447`, `~/projects/autoresearcher`, `~/worktrees/ar-phase-b-pilot` (read-only inspection only).
@@ -123,6 +123,6 @@
 - **Deliverables:**
   1. Remove `apps/studio-prototype/` and `.studio-v2-phase1-task.md` (explicitly authorized by Phase 2 Kickoff Prompt once `apps/studio/` is green and pinned oracles are in `apps/studio/scripts/studio.test.mjs`).
   2. Write `docs/STUDIO_V2_RUNBOOK.md` covering TLS/reverse-proxy cutover from `:8447`, `ar-studio user add`, rollback, and 3-OS CI artifact & smoke verification.
-  3. Phase 6A (Read-Only Real Pilot): run `ar-studio --runner readonly --read-only-runs` against real `/home/naglecpopetz_gmail_com/worktrees/ar-phase-b-pilot/runs` and prove unchanged SHA-256 tree before/after.
+  3. Phase 6A (Read-Only Real Pilot): run `ar-studio --runner readonly --read-only-runs` against real `<PILOT_RUNS_DIR>` and prove unchanged SHA-256 tree before/after.
   4. Phase 6B (Full Read+Write + Local TLS Staging on `127.0.0.1:18450`): run `ar-studio` against `/tmp/ar-studio-staging-runs/` with real `owner` + `advisor` accounts, verifying login, RBAC, `hints.jsonl`, annotations, proposals, verdicts, PDF, SSE, and HTTPS `Secure` cookie + HSTS end-to-end.
 - **L1 Verification:** Zero broken references to `apps/studio-prototype`, all Go + Pipeline + Frontend + Playwright + Rust + `code-quality` checks green, Phase 6A & 6B live evidence captured cleanly.

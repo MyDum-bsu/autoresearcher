@@ -6,7 +6,7 @@
 ## 1. Build Binaries & Embedded Web Assets
 
 ```bash
-cd /home/naglecpopetz_gmail_com/worktrees/ar-studio-v2
+cd <WORKTREE_DIR>
 
 # 1. Build shared React 19 / Vite bundle (consumed by both Go embed and Tauri v2)
 (cd apps/studio && npm ci && npm test && npm run build)
@@ -15,9 +15,9 @@ cd /home/naglecpopetz_gmail_com/worktrees/ar-studio-v2
 go build -o bin/ar-studio ./cmd/ar-studio
 sha256sum bin/ar-studio
 
-# 3. Build Linux Tauri v2 desktop packages (.deb + .AppImage, high-UID safe)
-(cd apps/studio && npm run tauri:build)
-cat apps/studio/src-tauri/target/packages/SHA256SUMS
+# 3. Build Linux Tauri v2 desktop binary and high-UID-safe .deb package
+(cd apps/studio && npm run tauri:build && npm run tauri:deb)
+ls -lh apps/studio/src-tauri/target/packages/
 ```
 
 ## 2. User Provisioning (Zero CLI-Argv Password Leakage)
@@ -30,12 +30,12 @@ mkdir -p ~/.local/state/ar-studio && chmod 0700 ~/.local/state/ar-studio
 # Owner account
 printf '%s\n' '<STRONG_OWNER_PASSWORD>' | ./bin/ar-studio user add \
   --db ~/.local/state/ar-studio/studio.db \
-  --login dmitry --display-name "Dmitry" --role owner --password-stdin
+  --login <OWNER_LOGIN> --role owner --password-stdin
 
 # Scientific advisor account
 printf '%s\n' '<STRONG_ADVISOR_PASSWORD>' | ./bin/ar-studio user add \
   --db ~/.local/state/ar-studio/studio.db \
-  --login advisor --display-name "Scientific Advisor" --role advisor --password-stdin
+  --login <ADVISOR_LOGIN> --role advisor --password-stdin
 
 # List / rotate / disable
 ./bin/ar-studio user list --db ~/.local/state/ar-studio/studio.db
@@ -46,7 +46,7 @@ printf '%s\n' '<STRONG_ADVISOR_PASSWORD>' | ./bin/ar-studio user add \
 - **Phase 6A (Read-Only Real Pilot Check):**
   ```bash
   ./bin/ar-studio serve \
-    --runs-dir /home/naglecpopetz_gmail_com/worktrees/ar-phase-b-pilot/runs \
+    --runs-dir <PILOT_RUNS_DIR> \
     --db /tmp/ar-studio-ro/studio.db \
     --addr 127.0.0.1:18451 \
     --runner readonly --read-only-runs --insecure-dev-cookie

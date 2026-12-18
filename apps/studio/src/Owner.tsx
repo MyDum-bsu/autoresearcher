@@ -24,8 +24,8 @@ function BudgetForm({ run }: { run: Run }) {
     <h3>Budget for the next launch</h3>
     <p>Intake cap: {cap.max_waves} waves · {cap.max_wall_minutes} min</p>
     <fieldset disabled={!valid || task.busy} className="row budget" key={`${current.max_waves}-${current.max_wall_minutes}`}>
-      <label>Waves<input name="waves" type="number" min={1} max={current.max_waves} required defaultValue={current.max_waves} /></label>
-      <label>Minutes<input name="minutes" type="number" min={1} max={current.max_wall_minutes} required defaultValue={current.max_wall_minutes} /></label>
+      <label>Waves<input name="waves" type="number" min={1} max={cap.max_waves} required defaultValue={current.max_waves} /></label>
+      <label>Minutes<input name="minutes" type="number" min={1} max={cap.max_wall_minutes} required defaultValue={current.max_wall_minutes} /></label>
       <button className="key">Tighten cap</button>
     </fieldset>
     {saved && <span role="status" className="ok">Budget saved</span>}

@@ -187,7 +187,12 @@ func TestHTTPStreamAccountRevocation(t *testing.T) {
 		var err error
 		other, err = s.auth.UpdateUser(t.Context(), owner.ID, other.ID, patch)
 		mustOK(t, err)
-		_, err = r.ReadByte()
-		wantErr(t, err, io.EOF)
+		s.broker.publish("runs", "after-revoke")
+		rest, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		mustOK(t, err)
+		if strings.Contains(string(rest), "after-revoke") {
+			t.Fatalf("revoked stream received post-revocation event: %q", rest)
+		}
 	}
 }

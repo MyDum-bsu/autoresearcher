@@ -1,7 +1,7 @@
 # Autoresearcher Research Studio v2 — Contract Specification
 
 - **Spec Version:** `v1.3 — FROZEN` (Stage 3 Complete: `pi-neon-ro` APPROVE R2 + all 5 `pi-astra-persist-ro` R3 precision items incorporated verbatim)
-- **Branch / Worktree:** `feat/research-studio-v2` (`/home/naglecpopetz_gmail_com/worktrees/ar-studio-v2`)
+- **Branch / Worktree:** `feat/research-studio-v2` (`<WORKTREE_DIR>`)
 - **Ground Truth Inputs:**
   - [STUDIO_V2_BRIEF_AND_REFS.md](../STUDIO_V2_BRIEF_AND_REFS.md) (Owner-approved Stage 1 `Q1–Q9` + Phase 1 Visual Verdict §4, 2026-12-17..18)
   - Phase 2 Kickoff Prompt (2026-12-18): explicitly authorizes retiring `apps/studio-prototype/` once `apps/studio/` is verified green, staging on `127.0.0.1:18450`, and stopping with an Owner Live Cutover Pack before touching `:8447` or pushing/tagging a public release.
@@ -26,7 +26,7 @@
 4. **Prototype Retirement & Stage 6 Live Staging Proof (`D-118`):**
    - Preserve all pinned pilot regression oracles in `apps/studio/scripts/studio.test.mjs` BEFORE retiring `apps/studio-prototype/` and `.studio-v2-phase1-task.md` (explicitly authorized by Phase 2 Kickoff Prompt once `apps/studio/` is green).
    - Two-phase live staging verification without mutating `~/worktrees/ar-phase-b-pilot`:
-     - **Phase 6A (Read-Only Real Pilot):** `ar-studio --runner readonly --read-only-runs` against real `/home/naglecpopetz_gmail_com/worktrees/ar-phase-b-pilot/runs`, proving zero bytes modified via before/after SHA-256 tree digest.
+     - **Phase 6A (Read-Only Real Pilot):** `ar-studio --runner readonly --read-only-runs` against real `<PILOT_RUNS_DIR>`, proving zero bytes modified via before/after SHA-256 tree digest.
      - **Phase 6B (Full Read+Write + Local TLS Staging):** `ar-studio` on `127.0.0.1:18450` (and local TLS smoke with self-signed cert verifying HTTPS + `Secure` cookie + HSTS) against dedicated writable copy `/tmp/ar-studio-staging-runs/`, plus packaged Linux Tauri client smoke test.
    - Deliver a complete **Owner Live Cutover Pack** (marking `:8447` public HTTPS cutover and 3-OS GitHub Actions CI run as pending explicit owner authorization).
 
@@ -49,8 +49,8 @@
   - `internal/pipeline/worker.go:123-125` defines the production Herdr `/goal` prompt (`Edit only 04_proof/Solution/*.lean and 04_proof/BARRIER_REPORT.md`).
   - `internal/pipeline/paper.go:17-21,63-81` checks Stage 6 handoff (`paper.tex`, `paper.pdf`, `claim_map.json`, `build_meta.json`, `table_metrics.json`, `explorer/index.html`).
   - `internal/pipeline/referee.go:18-30,43-63` binds `FORMALIST_AUDIT.md` (`formalist_audit.json:report_sha256`), `REFEREE_AUDIT.md` (`siam_referee_audit.json:report_sha256`), and `review.Bindings`; `DEFENSE_RU.md` has a length check (`>= 200` trimmed bytes) with no receipt SHA binding.
-- **Real Pilot Corpus:** `/home/naglecpopetz_gmail_com/worktrees/ar-phase-b-pilot/runs/` (5 real runs: `BSU T-1`, `BSU T-2`, `BSU T-3`, `Tuza 1981`, `Quasar GD`). Pinned `BSU T-1` oracle: 20 Lean declarations (`Solution/Main.lean` = 11), 54 explicit dependency edges, 3 claims mapped to `Solution.noisy_adr_characterization`.
-- **Host UI/Browser/Tauri Stack:** Node + npm, Playwright Chromium (`/home/naglecpopetz_gmail_com/.cache/ms-playwright/chromium-1259/chrome-linux64/chrome`), Rust/Cargo 2024, `dpkg-deb` (`--root-owner-group`), `/dev/fuse`, WebKitGTK `2.52.6`, GTK+ `3.24.41`. Host UID `337042339` (`> 2097151` ustar limit; `fakeroot` not installed).
+- **Real Pilot Corpus:** `<PILOT_RUNS_DIR>` (5 real runs: `BSU T-1`, `BSU T-2`, `BSU T-3`, `Tuza 1981`, `Quasar GD`). Pinned `BSU T-1` oracle: 20 Lean declarations (`Solution/Main.lean` = 11), 54 explicit dependency edges, 3 claims mapped to `Solution.noisy_adr_obstruction_and_chamber_lp`.
+- **Host UI/Browser/Tauri Stack:** Node + npm, Playwright Chromium (`$HOME/.cache/ms-playwright/chromium-1259/chrome-linux64/chrome`), Rust/Cargo 2024, `dpkg-deb` (`--root-owner-group`), `/dev/fuse`, WebKitGTK `2.52.6`, GTK+ `3.24.41`. High host UID (`> 2097151` ustar limit; `fakeroot` not installed).
 - **Verified APCA Contrast (`apca-w3`, SAPC-8):**
   - Orca Obsidian `#141416`/`#1E1E20` (`|B-R|=2`): `#ECECE8` `|Lc|=94.5/93.4`, `#B5B5B8` `|Lc|=61.7/60.6`, `#8B8B90` `|Lc|=39.5/38.4`, `#6EC89F` `|Lc|=62.7/61.6`.
   - Graphite `#1B1D20`: `#F0F2F4` `|Lc|=97.5`, `#B8BDC4` `|Lc|=64.9`, `#8F969F` `|Lc|=43.6`, `#78CFA7` `|Lc|=65.9`.
