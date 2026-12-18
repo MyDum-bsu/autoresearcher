@@ -7,6 +7,8 @@ import { display } from './safety'
 import { Brand, Dialog, Icon, Panel, Pending } from './ui'
 import { Proposals, Settings, useAppearance, type ServerSettings } from './Dialogs'
 import { PaneLayout, Splitter, Workspace } from './Workspace'
+import type { Sessions } from './study'
+import { DraftProvider } from './Notes'
 
 export type Overlay = 'Account' | 'Settings' | 'Inbox' | 'Run controls' | 'Search' | null
 export type Open = (overlay: Overlay) => void
@@ -152,10 +154,15 @@ export function Studio({ server }: { server: ServerSettings }) {
   const theme = useAppearance()
   const panels = usePanels()
   const [overlay, open] = useState<Overlay>(null)
-  const [mode, setMode] = useState<Mode>('Split')
+  const [layouts, setLayouts] = useState(() => new Map<string, Mode>())
   const [id, select] = useState('')
+  const [sessions] = useState<Sessions>(() => new Map())
   const runs = list.data?.runs ?? []
   const selected = runs.find(r => r.id === id) ?? runs[0]
+  const mode = layouts.get(selected?.id) ?? 'Split'
+  function setMode(next: Mode) {
+    if (selected) setLayouts(old => new Map(old).set(selected.id, next))
+  }
   const close = () => open(null)
   function choose(next: string) {
     select(next)
@@ -180,14 +187,14 @@ export function Studio({ server }: { server: ServerSettings }) {
     window.addEventListener('keydown', action)
     return () => window.removeEventListener('keydown', action)
   })
-  return <PaneLayout panels={panels}>
+  return <DraftProvider><PaneLayout panels={panels}>
     {panels.left && <Panel compact={panels.compact} close={panels.dismiss} title="Runs">
       <Sidebar runs={runs} selected={selected} choose={choose} panels={panels} open={open} />
     </Panel>}
     {panels.left && !panels.compact && <Splitter pane="sidebar" />}
     <div className="harness">
       <Header run={selected} open={open} panels={panels} count={proposals.data?.filter(p => !p.promoted).length ?? 0} />
-      {!list.data ? <Pending {...list} /> : selected ? <Workspace key={selected.id} id={selected.id} list={list.data}
+      {!list.data ? <Pending {...list} /> : selected ? <Workspace key={selected.id} id={selected.id} list={list.data} sessions={sessions}
         panels={panels} choose={choose} mode={mode} setMode={setMode} overlay={overlay} open={open} />
         : <div className="empty">No research runs yet. <button className="link" onClick={() => open('Inbox')}>Propose an idea</button></div>}
     </div>
@@ -198,5 +205,5 @@ export function Studio({ server }: { server: ServerSettings }) {
       {proposals.data ? <Proposals items={proposals.data} /> : <Pending {...proposals} />}
     </Dialog>}
     {overlay === 'Search' && !selected && <Dialog title="Search" close={close}><button onClick={() => open('Inbox')}>Inbox</button></Dialog>}
-  </PaneLayout>
+  </PaneLayout></DraftProvider>
 }

@@ -1,6 +1,37 @@
-import { theorem, type Declaration } from './model.ts'
+import { adjacency, reachable, theorem, type Declaration } from './model.ts'
 
-export type Scope = 'Overview' | 'Neighbors' | 'All'
+export type Scope = 'Overview' | 'Neighbors' | 'Path' | 'All' | 'Sorry' | 'Partial'
+export type GraphView = { scope: Scope; center?: string; camera?: { x: number; y: number; scale: number } }
+export function paths(index: ReturnType<typeof adjacency>, id: string) {
+  const ancestors = reachable(index.inputs, id)
+  const descendants = reachable(index.outputs, id)
+  function edge(from: string, to: string) {
+    if (to === id) return 'direct'
+    if (ancestors.has(to)) return 'ancestor'
+    if (descendants.has(from)) return 'downstream'
+    return 'unrelated'
+  }
+  return { ancestors, descendants, edge }
+}
+export function partialResult(n: Declaration) {
+  return theorem(n) && n.file.startsWith('Solution/') && !n.has_sorry
+}
+export function scoped(nodes: Declaration[], goal: Declaration | undefined, selected: Declaration, scope: Scope) {
+  switch (scope) {
+    case 'Overview': return overview(nodes, goal ?? selected)
+    case 'Neighbors': return nodes.filter(n => n === selected || selected.deps.includes(n.id) || n.deps.includes(selected.id))
+    case 'Sorry': return nodes.filter(n => n.has_sorry)
+    case 'Partial': return nodes.filter(partialResult)
+    case 'Path': {
+      if (!goal) return [selected]
+      const index = adjacency(nodes)
+      const toGoal = reachable(index.inputs, goal.id)
+      const fromSelection = reachable(index.outputs, selected.id)
+      return nodes.filter(n => n === selected || (toGoal.has(n.id) && (selected === goal || fromSelection.has(n.id))))
+    }
+    case 'All': return nodes
+  }
+}
 type Vertex = { node: Declaration; label: string; x: number; y: number; width: number; height: number; main: boolean }
 type Edge = { from: Vertex; to: Vertex; path: string }
 
@@ -63,8 +94,7 @@ function links(vertices: Vertex[], reduce: boolean) {
   return edges
 }
 export function layout(nodes: Declaration[], goal: Declaration | undefined, selected: Declaration, scope: Scope, narrow: boolean) {
-  const visible = scope === 'Overview' ? overview(nodes, goal ?? selected) : scope === 'All' ? nodes
-    : nodes.filter(n => n === selected || selected.deps.includes(n.id) || n.deps.includes(selected.id))
+  const visible = scoped(nodes, goal, selected, scope)
   const rows = rowsFor(visible, scope === 'Overview')
   const step = narrow ? 70 : scope === 'Overview' ? 94 : 78
   let width = 0

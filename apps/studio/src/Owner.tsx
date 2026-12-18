@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useData, useLive, useTask } from './live'
-import { publishingLock } from './api'
+import { publishingLock, RequestError } from './api'
+import { availability, confirmationKey, stageNames } from './evidence'
+import { useStudy } from './study'
 import { code, date, pretty, restartMessage, runPath, type Audit, type Capabilities, type Role, type Run, type User } from './model'
 import { display } from './safety'
 import { Failure, Pending, Select } from './ui'
 
-function BudgetForm({ run }: { run: Run }) {
+function BudgetForm({ run, compact }: { run: Run; compact?: boolean }) {
   const { api } = useLive()
   const task = useTask()
   const cap = run.budget_cap
@@ -22,10 +24,11 @@ function BudgetForm({ run }: { run: Run }) {
       setSaved(true)
     })
   }}>
-    <h3>Next-launch limits</h3>
+    {!compact && <h3>Next-launch limits</h3>}
     <p>Intake ceiling: {cap.max_waves} waves · {cap.max_wall_minutes} min</p>
     {run.meta?.wall_minutes != null && <p>{run.wall_minutes} min used · Next limit: {current.max_wall_minutes} min</p>}
     <small>Changes apply to the next launch, not an active computation.</small>
+    {!valid && <p>Complete the intake and its budget before setting limits.</p>}
     <fieldset disabled={!valid || task.busy} className="row budget" key={`${current.max_waves}-${current.max_wall_minutes}`}>
       <label>Waves<input name="waves" type="number" min={1} max={cap.max_waves} required defaultValue={current.max_waves} /></label>
       <label>Minutes<input name="minutes" type="number" min={1} max={cap.max_wall_minutes} required defaultValue={current.max_wall_minutes} /></label>
@@ -36,34 +39,75 @@ function BudgetForm({ run }: { run: Run }) {
   </form>
 }
 
-const stageNames: Record<string, string> = { admit: 'Evaluate admission', 'proof-run': 'Start proof', 'paper-run': 'Build paper' }
-
-export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; choose: (id: string) => void }) {
+type ControlProps = { run: Run; caps: Capabilities; choose: (id: string) => void; refresh: () => void }
+function Execution({ run, caps, choose, refresh, stage, contextual }: ControlProps & { stage: string; contextual?: boolean }) {
   const { api } = useLive()
-  const task = useTask()
-  const [stage, setStage] = useState(caps.stages.find(value => Object.hasOwn(stageNames, value)) ?? 'admit')
+  const { execution: task } = useStudy()
   const [confirm, setConfirm] = useState('')
   const [notice, setNotice] = useState('')
   const [child, setChild] = useState('')
-  const existing = ['04_proof/wave_state.json','04_proof/run_meta.json','04_proof/guard_state.json','05_verify/audit-receipt.json'].some(path => run.files[path])
-  const valid = run.stages[0] === 'complete' && run.integrity_ok
-  const enabled = valid && caps.stages.includes(stage) && (stage !== 'proof-run' || run.eligible_for_new_compute)
-  const disabled: Record<string, boolean> = {
-    start: run.running || !enabled, stop: !run.running, restart: caps.mode === 'readonly' || !(existing ? valid : enabled),
-  }
-  const confirmation = (action: string) => `${action}:${stage}:${run.running}:${existing}:${valid}:${enabled}`
-  function execute(action: string) {
+  const policy = availability(run, caps, stage)
+  const actions = (['start','stop','restart'] as const).filter(name => !contextual || stage === 'proof-run' || name === 'start')
+  const reasons = [...new Set(actions.map(name => policy[name]).filter(Boolean))]
+  const confirmation = (action: string) => confirmationKey(run, caps, stage, action)
+  function execute(action: typeof actions[number]) {
+    if (policy[action]) return
     setNotice('')
     setChild('')
     if (confirm !== confirmation(action)) { setConfirm(confirmation(action)); return }
     void task.run(async () => {
       setConfirm('')
+      // A live invalidation can lag a peer starting or stopping the run. Never
+      // turn confirmation of an idle restart into an unannounced interruption.
+      const current = await api.get<Run>(runPath(run.id))
+      if (confirmationKey(current, caps, stage, action) !== confirm) {
+        refresh()
+        setNotice('Run state changed. Review the current state and confirm again.')
+        return
+      }
       const result = await api.change<{ run_id: string; requires_admission: boolean }>(
-        `${runPath(run.id)}/actions/${action}`, action === 'stop' ? {} : { stage }, 'runs')
+        `${runPath(run.id)}/actions/${action}`, action === 'stop' ? {} : { stage }, 'runs').catch(error => {
+        if (error instanceof RequestError && error.status === 409) refresh()
+        throw error
+      })
       if (result.requires_admission) setChild(result.run_id)
       else setNotice(action === 'stop' ? 'Stopped' : `${stageNames[stage]} · Launch accepted`)
     })
   }
+  const impact = contextual ? 'stage-impact' : 'restart-impact'
+  return <>
+    {!!reasons.length && <p>{stage === 'proof-run' && policy.start ? 'Proof unavailable. ' : ''}{reasons.join(' ')}</p>}
+    {actions.includes('restart') && (!contextual || confirm === confirmation('restart')) &&
+      <p id={impact} className={run.running ? 'warn' : undefined}>{restartMessage(run.running, policy.existing)}</p>}
+    {confirm === confirmation('stop') && <p className="warn">The active computation will stop. Existing artifacts will be preserved.</p>}
+    {confirm === confirmation('start') && <p>{stageNames[stage]} · {display(code(run))} · Next limit: {run.effective_budget.max_waves} waves, {run.effective_budget.max_wall_minutes} min</p>}
+    <div className="row actions">
+      {actions.map(name => <button key={name} className="key" disabled={task.busy || Boolean(policy[name])}
+        title={policy[name]} aria-describedby={name === 'restart' && (!contextual || confirm === confirmation(name)) ? impact : undefined}
+        onClick={() => execute(name)}>
+        {confirm === confirmation(name) ? `Confirm ${name}` : contextual && name === 'start' ? stageNames[stage] : pretty(name)}
+      </button>)}
+      {actions.some(name => confirm === confirmation(name)) && <button onClick={() => setConfirm('')}>Cancel</button>}
+    </div>
+    {child && <button className="link" onClick={() => choose(child)}>Open {display(code({ id: child }))} · requires admission</button>}
+    {notice && <span role="status">{notice}</span>}
+    <Failure error={task.error} />
+  </>
+}
+
+export function StageControls({ number, ...props }: ControlProps & { number: number }) {
+  const stage = ({ 3: 'admit', 4: 'proof-run', 6: 'paper-run' } as Record<number, string>)[number]
+  if (!stage && number !== 1) return null
+  return <div className="stage-controls stack">
+    {stage && <Execution {...props} stage={stage} contextual />}
+    {(number === 4 || number === 1) && <details><summary>Next-launch limits</summary><BudgetForm run={props.run} compact /></details>}
+  </div>
+}
+
+export function Controls(props: ControlProps) {
+  const { run, caps, choose } = props
+  const { execution } = useStudy()
+  const [stage, setStage] = useState(caps.stages.find(value => Object.hasOwn(stageNames, value)) ?? 'admit')
   return <div className="stack run-controls">
     <strong>{display(code(run))} · {run.running === true ? 'Computation active' : 'No active computation'}</strong>
     {run.parent_run_id && <button className="link" onClick={() => choose(run.parent_run_id!)}>Parent: {display(code({ id: run.parent_run_id }))}</button>}
@@ -71,19 +115,9 @@ export function Controls({ run, caps, choose }: { run: Run; caps: Capabilities; 
       <p>Computation is unavailable here. You can still inspect evidence.</p>
       <details><summary>Budget limits</summary><BudgetForm run={run} /></details>
     </> : <>
-      <label>Stage<Select label="Stage" value={stage} disabled={task.busy} onChange={value => { setStage(value); setConfirm('') }}
+      <label>Stage<Select label="Stage" value={stage} disabled={execution.busy} onChange={setStage}
         options={Object.entries(stageNames).map(([value, name]) => ({ value, label: name + (caps.stages.includes(value) ? '' : ' · unavailable') }))} /></label>
-      {stage === 'proof-run' && !run.eligible_for_new_compute && <p>Proof unavailable. Check admission, clearance and prior output.</p>}
-      <p id="restart-impact" className={run.running === true ? 'warn' : undefined}>{restartMessage(run.running, existing)}</p>
-      <div className="row">
-        {Object.entries(disabled).map(([name, off]) => <button key={name} className="key" disabled={task.busy || off}
-          aria-describedby={name === 'restart' ? 'restart-impact' : undefined} onClick={() => execute(name)}>
-          {confirm === confirmation(name) ? `Confirm ${name}` : pretty(name)}
-        </button>)}
-      </div>
-      {child && <button className="link" onClick={() => choose(child)}>Open {display(code({ id: child }))} · requires admission</button>}
-      {notice && <span role="status">{notice}</span>}
-      <Failure error={task.error} />
+      <Execution {...props} key={stage} stage={stage} />
       <BudgetForm run={run} />
     </>}
     <p className="section-heading warn">{publishingLock}</p>

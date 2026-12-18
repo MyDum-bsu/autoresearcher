@@ -38,6 +38,8 @@
   white-space: inherit; text-indent: 0; overflow-wrap: inherit; text-decoration: none; text-underline-offset: 3px; user-select: text;
 }
 .line .lean-ref:is(:hover, :focus-visible) { text-decoration: underline; color: var(--syn-ref); background: transparent; }
+.ref-preview { position: fixed; width: min(346px, 100vw - 16px); z-index: 4; pointer-events: none; padding: 10px; }
+.ref-preview pre { margin-top: 6px; padding: 0; color: var(--ink); background: none; max-height: 72px; line-height: 18px; overflow: hidden; }
 .syn-kw { color: var(--syn-kw); }
 .syn-tactic { color: var(--syn-tactic); }
 .syn-type { color: var(--syn-type); }
@@ -66,6 +68,13 @@
 .paper-tools, .pdf .row { padding: 7px 14px; border-bottom: 1px solid var(--rule); }
 .paper-tools .picker { flex: 1; }
 .paper-scroll { flex: 1; }
+.outline { border-bottom: 1px solid var(--rule); padding: 2px 8px; gap: 0; }
+.outline .picker > button { border: none; background: none; }
+.outline > button { white-space: nowrap; flex: none; }
+.prose h1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.report-ref, .math-source { display: inline; color: var(--accent); padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.report-ref { font: 12px var(--mono); overflow-wrap: anywhere; }
+.math-source { margin-inline: 5px; }
 .prose { margin: 0 auto; padding: 20px; max-width: 77ch; font-size: 15px; line-height: 1.68; color: var(--ink); }
 .prose p { color: inherit; margin: 1em 0; line-height: inherit; }
 .prose h2 { display: flex; justify-content: space-between; align-items: center; gap: 5px; font-size: 17px; margin: 1.45em 0 .6em; }
@@ -86,14 +95,17 @@
 .tex { padding: 14px 0; color: var(--ink); font: 12px/21px var(--mono); }
 .pdf { height: 100%; }
 .pdf iframe { width: 100%; min-height: 220px; flex: 1; border: 0; background: var(--well); }
-.wide { width: min(950px, 95vw); }
-.wide > section { height: 90dvh; max-height: 90dvh; }
-.wide .dialog-body, .drawer .dialog-body { padding: 0; display: flex; flex: 1; }
-.wide .prose { font-size: 17px; padding: 36px; }
+.drawer .dialog-body { padding: 0; display: flex; flex: 1; }
+.focused .reader .prose { font-size: 17px; line-height: 28px; padding: 32px; }
+.focused .verification, .focused .notes { width: min(100%, 780px); margin-inline: auto; }
+.focused .tex { font-size: 14px; line-height: 22px; }
+.draft-anchor, .revision-notice { padding: 8px 10px; border-left: 2px solid var(--warning); background: var(--surface); }
+.revision-notice pre { max-height: 25dvh; margin-block: 6px; }
+.draft-anchor button { text-decoration: underline; text-underline-offset: 3px; }
 .notes { padding: 14px 18px; }
-.notes > .modes { margin-bottom: 18px; }
+.notes > .modes { margin-bottom: 6px; }
 .notes .hint strong { color: var(--hint); }
-.notes h3 { margin-bottom: 10px; }
+.notes h3 { margin-bottom: 1px; }
 .notes form { margin: 12px 0 6px; gap: 9px; }
 .notes p, .notes small { font-size: 13px; }
 .notes .entry small { font-size: 12px; }

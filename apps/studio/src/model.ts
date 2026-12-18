@@ -49,7 +49,7 @@ export type Proposal = Entry & { title: string; promoted: boolean }
 export type Verdict = Entry & { stage: number; decision: string; fingerprint: string; superseded: boolean }
 export type Audit = { id: number; event: string; created_at: number; actor_id?: number; target_id?: number; run_id?: string; hint_id?: string }
 
-export const modes = ['Split', 'Graph', 'Worklog'] as const
+export const modes = ['Split', 'Graph', 'Activity'] as const
 export type Mode = typeof modes[number]
 export const tabs = ['Lean', 'Verify', 'Paper', 'Notes'] as const
 export type Tab = typeof tabs[number]
@@ -173,10 +173,24 @@ export function restartMessage(running: boolean, existing: boolean) {
 }
 
 // An upstream lemma supports a mapped declaration; it isn't itself a paper claim.
-export function consumers(nodes: Declaration[], id: string) {
+export function adjacency(nodes: Declaration[]) {
+  const inputs = new Map(nodes.map(n => [n.id, n.deps]))
+  const outputs = new Map(nodes.map(n => [n.id, [] as string[]]))
+  for (const n of nodes) for (const dep of n.deps) outputs.get(dep)?.push(n.id)
+  return { inputs, outputs }
+}
+export function reachable(edges: Map<string, string[]>, id: string) {
   const reached = new Set([id])
-  for (const node of nodes) if (node.deps.some(dep => reached.has(dep))) reached.add(node.id)
+  for (const key of reached) for (const next of edges.get(key) ?? []) reached.add(next)
   return reached
+}
+export function consumers(nodes: Declaration[], id: string) {
+  return reachable(adjacency(nodes).outputs, id)
+}
+export function relationship(nodes: Declaration[], id: string, claim: Claim) {
+  if (!nodes.some(n => n.id === id)) return 'No indexed dependency path'
+  if (claim.lean_decl === id) return 'Directly proves'
+  return consumers(nodes, id).has(claim.lean_decl) ? 'Used by the proof of' : 'No indexed dependency path'
 }
 export function related(nodes: Declaration[], claims: Claim[], id: string) {
   const reached = consumers(nodes, id)

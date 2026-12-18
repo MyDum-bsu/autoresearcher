@@ -36,7 +36,7 @@ export async function clean(page, label) {
     const ids = Array.from(document.querySelectorAll('[id]'), el => el.id)
     if (new Set(ids).size !== ids.length) errors.push('duplicate id')
     if (document.documentElement.scrollWidth > innerWidth) errors.push('horizontal page overflow')
-    for (const el of document.querySelectorAll('html,body,.studio,.mast,.stage-rail,.stage-rail nav,.metrics,.workspace,.tools,.blueprint,.zoom,.sidebar,.desk,.inspector,.inspector-tabs,.lean,.source,.source-tools,.source-scroll:has(.wrap),.journal,.events,.notes,.verification,.reader,.paper-scroll,.dialog-body,dialog[open]')) {
+    for (const el of document.querySelectorAll('html,body,.studio,.mast,.stage-rail,.stage-rail nav,.stage-detail,.stage-preview,.metrics,.workspace,.tools,.blueprint,.zoom,.node-popover,.sidebar,.desk,.inspector,.inspector > .bar,.inspector-tabs,.lean,.source,.source-tools,.source-scroll:has(.wrap),.ref-preview,.journal,.log-head,.events,.notes,.notes form,.verification,.reader,.outline,.paper-scroll,.dialog-body,dialog[open]')) {
       if (el.clientWidth && el.scrollWidth > el.clientWidth) errors.push(`${el.className || el.tagName} overflow: ${el.scrollWidth - el.clientWidth}`)
     }
     return errors

@@ -47,6 +47,8 @@ const errors: Record<string, string> = {
   invalid_preferences: 'These appearance settings are not supported.', invalid_record: 'Check the submitted fields.',
   runs_readonly: 'This collection is read-only.', runner_unavailable: 'This stage is unavailable. Check eligibility and configuration.',
   integrity_conflict: 'Artifact conflict. Refresh and check the current revision.', invalid_budget: 'The limit must be within the intake cap.',
+  stale_revision: 'Source changed while you were reading. Your draft is preserved.',
+  idempotency_conflict: 'This hint identity is already in use. Check delivery history before editing.',
   hard_red_stop: publishingLock, not_found: 'This record is no longer available.',
   body_too_large: 'This submission exceeds the size limit.',
 }
@@ -116,6 +118,9 @@ export class Client {
     if (topic) this.invalidate(topic)
     if (response.status === 204) return undefined as T
     return response.json()
+  }
+  postHint(runId: string, body: string, idempotencyKey: string, context: HintContext) {
+    return this.change(`/runs/${encodeURIComponent(runId)}/hints`, { body, idempotency_key: idempotencyKey, context }, 'hints')
   }
   async logout() {
     this.signingOut = true

@@ -1,7 +1,8 @@
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Check, Copy, Expand, MessageSquarePlus, Shrink, WrapText } from 'lucide-react'
-import { consumers, currentSource, excerpt, nodeEvidence, sourcePath, type Declaration } from './model'
-import { useStudy } from './study'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Check, Copy, MessageSquarePlus, WrapText } from 'lucide-react'
+import { consumers, currentSource, excerpt, nodeEvidence, type Declaration } from './model'
+import { defaultIntent, sourceTarget } from './drafts'
+import { useReadingPosition, useStudy } from './study'
 import { display } from './safety'
 import { Icon, Pending, Select } from './ui'
 
@@ -69,7 +70,7 @@ function syntax(source: string, nodes: Declaration[], active: Declaration | unde
         if (text === '"') quoted = true
         const target = refs.get(text)
         const kind = tokenKind(text)
-        if (target && !kind) parts.push(<button className="lean-ref" title={display(target)} key={at} onClick={() => jump(target)}>{identifier(text)}</button>)
+        if (target && !kind) parts.push(<button className="lean-ref" data-target={display(target)} key={at} onClick={() => jump(target)}>{identifier(text)}</button>)
         else parts.push(kind ? <span className={kind} key={at}>{text}</span> : identifier(text))
       } else parts.push(line.slice(at))
       at = end
@@ -88,10 +89,10 @@ function Breadcrumb({ file, node }: { file: string; node?: Declaration }) {
   }
   return <Select searchable label="Declaration" value={node?.id ?? `file:${file}`} options={options}
     title={display(node ? `${file} › ${node.id} · Lines ${node.start}–${node.end}` : file)}
-    onChange={value => value.startsWith('file:') ? inspect({ file: value.slice(5), claimId: undefined, anchor: undefined }) : jump(value)} />
+    onChange={value => value.startsWith('file:') ? inspect({ file: value.slice(5), anchor: undefined }) : jump(value)} />
 }
 function Dependencies({ node }: { node: Declaration }) {
-  const { run, lean, jump, inspect, claim } = useStudy()
+  const { run, lean, jump, selectClaim, claim } = useStudy()
   const target = run.problem?.target_decl
   const reached = consumers(lean.nodes, node.id)
   const linked = claim && reached.has(claim.lean_decl)
@@ -99,7 +100,7 @@ function Dependencies({ node }: { node: Declaration }) {
   return <div className="dependencies">
     {target && node.id !== target && reached.has(target) &&
       <button className="link" title={display(target)} onClick={() => jump(target)}>Used by main theorem →</button>}
-    {linked && <button className="link linked-claim" onClick={() => inspect({ tab: 'Verify', claimId: claim.tex_label })}>
+    {linked && <button className="link linked-claim" onClick={() => selectClaim(claim)}>
       {proves ? 'Proves' : node.id === claim.lean_decl ? 'Mapped claim' : 'Supports'}: {display(claim.title)} →
     </button>}
     {node.deps.length > 0 && <details><summary>Uses {node.deps.length} declaration{node.deps.length === 1 ? '' : 's'}</summary>
@@ -108,14 +109,13 @@ function Dependencies({ node }: { node: Declaration }) {
   </div>
 }
 
-function useSourceLayout() {
-  const viewport = useRef<HTMLDivElement>(null)
+function useSourceLayout(viewport: RefObject<HTMLDivElement | null>) {
   const [narrow, setNarrow] = useState(true)
   useLayoutEffect(() => {
     const el = viewport.current!
     const inspector = el.closest<HTMLElement>('.inspector')!
     const measure = () => {
-      setNarrow(inspector.getBoundingClientRect().width < 520)
+      if (!inspector.classList.contains('focused')) setNarrow(inspector.getBoundingClientRect().width < 520)
       el.parentElement!.classList.toggle('more-code', el.scrollWidth > el.clientWidth + el.scrollLeft + 1)
     }
     const observer = new ResizeObserver(measure)
@@ -124,25 +124,57 @@ function useSourceLayout() {
     el.addEventListener('scroll', measure, { passive: true })
     measure()
     return () => { observer.disconnect(); el.removeEventListener('scroll', measure) }
-  }, [])
-  return { viewport, narrow }
+  }, [viewport])
+  return narrow
 }
-type FocusProps = { focus: boolean; toggleFocus: () => void }
-function Source({ node, file, focus, toggleFocus }: FocusProps & { node?: Declaration; file: string }) {
-  const { run, lean, annotate, jump, view, inspect } = useStudy()
-  const [fullFile, showFull] = useState('')
-  const full = !node || fullFile === file
-  const { viewport, narrow } = useSourceLayout()
-  const wrap = view.wrap ?? (narrow && !focus)
+
+function useReferencePreview(id?: string) {
+  const { lean, preview, setPreview } = useStudy()
+  const [at, place] = useState({ left: 0, top: 0 })
+  const timeout = useRef<number>(undefined)
+  function clear() {
+    window.clearTimeout(timeout.current)
+    setPreview('')
+  }
+  useEffect(() => clear, [id])
+  function start(target: EventTarget) {
+    if (!(target instanceof Element)) return
+    const ref = target.closest<HTMLElement>('.lean-ref')
+    const next = ref?.dataset.target
+    if (!ref || !next) return
+    clear()
+    timeout.current = window.setTimeout(() => {
+      if (!ref.isConnected) return
+      const rect = ref.getBoundingClientRect()
+      place({ left: Math.max(8, Math.min(rect.left, innerWidth - 354)), top: rect.bottom + 128 < innerHeight ? rect.bottom + 6 : rect.top - 125 })
+      setPreview(next)
+    }, 300)
+  }
+  const n = lean.nodes.find(n => n.id === preview)
+  const tooltip = n && <div role="tooltip" className="ref-preview" style={at}>
+    <strong>{display(n.file)}:{n.start}</strong>
+    <pre>{display(excerpt(lean.sources[n.file], n).split('\n').slice(0, 3).join('\n'))}</pre>
+  </div>
+  return { start, clear, tooltip }
+}
+function Source({ node, file }: { node?: Declaration; file: string }) {
+  const { run, lean, compose, jump, view, inspect, focus, positions, refresh } = useStudy()
+  const full = !node || view.fullFile === file
   const first = useRef<HTMLDivElement>(null)
+  const viewport = useReadingPosition('Lean', true, full ? first : undefined, file)
+  const narrow = useSourceLayout(viewport)
+  const wrap = view.wrap ?? (narrow && !focus)
+  const preview = useReferencePreview(node?.id)
   const [copied, copiedText] = useState('')
   const revision = currentSource(run, lean, file)
   const source = lean.sources[file]
   const selection = node && !full
   const visible = selection ? excerpt(source, node) : source
-  useLayoutEffect(() => {
-    viewport.current?.scrollTo({ top: full ? first.current?.offsetTop ?? 0 : 0, left: 0, behavior: 'instant' })
-  }, [node?.id, full, viewport])
+  function showFull(value: string) {
+    positions.delete('Lean')
+    positions.delete('Lean:focus')
+    inspect({ fullFile: value === 'file' ? file : undefined })
+  }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(display(text)); copiedText('Copied') } catch { copiedText('Select text to copy') }
     window.setTimeout(() => copiedText(''), 1600)
@@ -151,18 +183,21 @@ function Source({ node, file, focus, toggleFocus }: FocusProps & { node?: Declar
     <div className="source-tools row">
       <Breadcrumb node={node} file={file} />
       {node && <Select label="Source range" title={full ? 'Full file' : 'Excerpt'} value={full ? 'file' : 'excerpt'}
-        onChange={value => value === 'location' ? copy(`${file}:${node.start}–${node.end}`) : showFull(value === 'file' ? file : '')}
+        onChange={value => value === 'location' ? copy(`${file}:${node.start}–${node.end}`) : showFull(value)}
         options={[{ value: 'excerpt', label: 'Excerpt' }, { value: 'file', label: 'Full file' }, { value: 'location', label: 'Copy location' }]} />}
       <Icon label="Wrap" aria-pressed={wrap} onClick={() => inspect({ wrap: !wrap })}><WrapText /></Icon>
       <Icon label="Copy" onClick={() => copy(visible)}>{copied === 'Copied' ? <Check /> : <Copy />}</Icon>
-      <Icon label="Annotate declaration" disabled={!revision} onClick={() => revision && annotate(sourcePath(file) + (node ? `#${node.id}` : ''), revision)}>
+      <Icon label={run.running === true ? 'Send hint…' : 'Annotate declaration'} disabled={!revision}
+        onClick={() => compose(defaultIntent(run), sourceTarget(lean, file, node))}>
         <MessageSquarePlus />
       </Icon>
-      <Icon label={focus ? 'Exit focus' : 'Focus Lean'} aria-pressed={focus} onClick={toggleFocus}>{focus ? <Shrink /> : <Expand />}</Icon>
     </div>
     <div className="source" data-source={display(file)}>
       {copied && <span className="copy-result" role="status">{copied}</span>}
-      <div className="source-scroll scroll" ref={viewport} tabIndex={0} role="region" aria-label="Lean source">
+      {preview.tooltip}
+      <div className="source-scroll scroll" ref={viewport} tabIndex={0} role="region" aria-label="Lean source"
+        onPointerOver={e => preview.start(e.target)} onPointerOut={preview.clear} onFocus={e => preview.start(e.target)}
+        onBlur={preview.clear} onScroll={preview.clear} onClick={preview.clear}>
         <div className={wrap ? 'lines wrap' : 'lines'}>
           {syntax(visible, lean.nodes, node, jump).map(({ parts, indent }, i) => {
             const number = (selection ? node.start : 1) + i
@@ -177,15 +212,16 @@ function Source({ node, file, focus, toggleFocus }: FocusProps & { node?: Declar
         </div>
       </div>
     </div>
-    {!revision && <small className="warn">Source revision unavailable or changed. Annotation disabled.</small>}
+    {!revision && <div className="warn revision-notice">Source changed while you were reading. Your draft is preserved.
+      <button className="link" onClick={refresh}>Review updated source →</button></div>}
     {node && <Dependencies key={node.id} node={node} />}
   </div>
 }
-export function Lean(props: FocusProps) {
+export function Lean() {
   const { lean, node, view, leanError, retryLean } = useStudy()
   const files = Object.keys(lean.sources)
   const file = view.file && files.includes(view.file) ? view.file : node?.file ?? files[0]
   if (leanError) return <Pending error={leanError} retry={retryLean} />
   if (!file) return <div className="empty">No Lean source available.</div>
-  return <Source file={file} node={node?.file === file ? node : undefined} {...props} />
+  return <Source file={file} node={node?.file === file ? node : undefined} />
 }

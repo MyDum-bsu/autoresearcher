@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, MessageSquarePlus } from 'lucide-react'
-import { excerpt, gaps, paperPath, range, related, runPath, verified, type Claim, type Run } from './model'
+import { excerpt, gaps, paperPath, range, relationship, runPath, verified, type Claim, type Run } from './model'
+import { artifactTarget } from './drafts'
 import { useArtifact } from './live'
-import { useStudy } from './study'
+import { useReadingPosition, useStudy } from './study'
 import { display } from './safety'
 import { Axioms, Icon, Pending, Raw, Select, StatusMark } from './ui'
 import { Statement } from './Reader'
@@ -30,24 +31,24 @@ function TableMetrics({ data }: { data: NonNullable<Run['tables']> }) {
   </details>
 }
 function ClaimMap({ claim }: { claim: Claim }) {
-  const { run, node, lean, read, inspect, annotate, jump } = useStudy()
+  const { run, node, lean, read, selectClaim, compose, jump } = useStudy()
   const path = paperPath('paper.tex')
   const tex = useArtifact(`${runPath(run.id)}/documents/paper.tex`, run.files[path])
   const target = lean.nodes.find(n => n.id === claim.lean_decl)
-  const supports = node && related(lean.nodes, [claim], node.id).length > 0
+  const relation = node && relationship(lean.nodes, node.id, claim)
   const index = run.claims.indexOf(claim)
-  const choose = (i: number) => inspect({ claimId: run.claims[i].tex_label })
+  const choose = (i: number) => selectClaim(run.claims[i])
   return <div className="claim-map">
     <div className="row claim-nav"><h3>Paper claims</h3><span className="grow" />
       <Icon label="Previous claim" disabled={index === 0} onClick={() => choose(index - 1)}><ChevronLeft /></Icon>
       <span>{index + 1} of {run.claims.length}</span>
       <Icon label="Next claim" disabled={index === run.claims.length - 1} onClick={() => choose(index + 1)}><ChevronRight /></Icon>
-      <Icon label="Annotate claim" disabled={!tex.data} onClick={() => annotate(`${path}#${claim.tex_label}`, run.files[path])}><MessageSquarePlus /></Icon>
+      <Icon label="Annotate claim" disabled={!tex.data} onClick={() => compose('Note', artifactTarget(run, `${path}#${claim.tex_label}`))}><MessageSquarePlus /></Icon>
     </div>
     <Select searchable label="Claim" title={display(claim.title)} value={index} onChange={choose}
       options={run.claims.map((c, value) => ({ value, label: display(c.title) }))} />
     {typeof tex.data === 'string' ? <Statement text={excerpt(tex.data, claim)} paper={tex.data} /> : <Pending {...tex} />}
-    {node && target && node !== target && <p>{supports ? `This proof uses ${display(node.name)}.` : `No indexed path from ${display(node.name)} to this proof.`}</p>}
+    {node && <p className="claim-relation"><code>{display(node.name)}</code> · {relation}{relation !== 'No indexed dependency path' && ' this claim'}</p>}
     <button className="link" title={`paper.tex · ${range(claim)}`} onClick={() => read('paper.tex', claim)}>Read theorem in paper →</button>
     <button className="link" disabled={!target} title={display(claim.lean_decl)} onClick={() => jump(claim.lean_decl)}>Open formal proof →</button>
     {run.problem?.challenge_decl && <button className="link" onClick={() => jump(run.problem!.challenge_decl)}>View frozen statement →</button>}
@@ -61,7 +62,8 @@ export function Verify() {
   const { run, claim } = useStudy()
   const a = run.audit
   const passed = verified(run)
-  return <div className="verification scroll pad">
+  const viewport = useReadingPosition('Verify')
+  return <div className="verification scroll pad" ref={viewport}>
     <h3 className="row"><StatusMark state={!run.integrity_ok ? 'invalid' : passed ? 'complete' : 'partial'} />
       {!run.integrity_ok ? 'Integrity conflict' : passed ? 'Kernel and comparator passed · No proof gaps' : 'Not verified'}
     </h3>

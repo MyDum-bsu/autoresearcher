@@ -8,7 +8,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { isDesktop, RequestError, resizeDirections, windowCommand } from '../src/api.ts'
 import { paperMacros, renderMath, statementBody } from '../src/math.ts'
-import { layout } from '../src/graph.ts'
+import { layout, paths, scoped } from '../src/graph.ts'
+import { adjacency, relationship } from '../src/model.ts'
+import { landing, resolveSelection } from '../src/study.ts'
+import { availability, confirmationKey, hintThreads, needsAttention, prerequisites, primaryActivity, referencedResults } from '../src/evidence.ts'
+import { currentTarget, defaultIntent, delivery, draftGroup, draftKey, editDraft, hintContext, rebindDraft, sourceTarget, updateDrafts, verdictTarget } from '../src/drafts.ts'
+import { markdownBlocks, texOutline } from '../src/outline.ts'
 import { code, currentSource, excerpt, gaps, isStale, nodeEvidence, outcome, outcomeLabel, progress, related, restartMessage, sourcePath, stageNumber, status, verified } from '../src/model.ts'
 import { display, inlineParts, mathOptions, proxyBase, serverOrigin } from '../src/safety.ts'
 import { accents, contrasts, defaults, planes, presets, readPreferences, tokens } from '../src/theme.ts'
@@ -247,6 +252,88 @@ test('revision checks are path-specific, not just membership in a set of hashes'
   assert(isStale(run, { anchor, revision_sha256: 'new' }))
 })
 
+test('activity prioritizes integrity, barriers, failed verification, run-wide activity, partial evidence and latest outcome', () => {
+  const run = { stages: Array(7).fill('complete'), running: false }
+  assert.equal(primaryActivity(run), 7)
+  run.stages[2] = 'partial'
+  assert.equal(primaryActivity(run), 3)
+  run.running = true
+  assert.equal(primaryActivity(run), 0)
+  run.audit = { status: 'failed' }
+  assert.equal(primaryActivity(run), 5)
+  run.stages[3] = 'barrier'
+  assert.equal(primaryActivity(run), 4)
+  run.stages[5] = 'invalid'
+  assert.equal(primaryActivity(run), 6)
+  for (const n of [3,4,5,6]) assert(needsAttention(run, n))
+  const hints = ['queued','delivered','acknowledged'].map((status, i) => ({ hint_id: 'first', status,
+    ...(!i && { context: { declaration_id: 'Solution.exactIff' }, body: 'An observation' }) }))
+  const threads = hintThreads([...hints, { hint_id: 'second', status: 'queued' }])
+  assert.equal(threads.length, 2)
+  assert.equal(threads[1].last.status, 'acknowledged')
+  assert.equal(threads[1].first.context.declaration_id, 'Solution.exactIff')
+  assert.equal(threads[1].first.body, 'An observation')
+})
+
+test('only actual dependency paths are lit; omitted, unrelated, ambiguous and placeholder nodes are not inferred', () => {
+  const [a,b,c,d,e] = ['a','b','c','d','e'].map((id, i) => ({ id, name: id, file: 'Solution/F.lean', kind: 'lemma', deps: i && i < 4 ? [String.fromCharCode(96 + i)] : [] }))
+  e.has_sorry = true
+  const nodes = [d,e,c,a,b]
+  const trace = paths(adjacency(nodes), 'c')
+  assert.deepEqual([...trace.ancestors], ['c','b','a'])
+  assert.deepEqual([...trace.descendants], ['c','d'])
+  assert.equal(trace.edge('a','b'), 'ancestor')
+  assert.equal(trace.edge('b','c'), 'direct')
+  assert.equal(trace.edge('c','d'), 'downstream')
+  assert.equal(trace.edge('a','e'), 'unrelated')
+  assert.equal(relationship(nodes, e.id, { lean_decl: d.id }), 'No indexed dependency path')
+  assert.deepEqual(scoped(nodes, d, b, 'Path'), [d,c,b])
+  assert.deepEqual(scoped(nodes, d, e, 'Path'), [e])
+  assert.deepEqual(scoped(nodes, d, b, 'Sorry'), [e])
+  assert.deepEqual(scoped(nodes, d, b, 'Partial'), [d,c,a,b])
+  assert.deepEqual(referencedResults('`a` `b` `e` `a`', [...nodes, { ...b, id: 'S.b' }]), [a])
+})
+
+test('only confirmed computation defaults to hint delivery; read-only and paused runs never promise it', () => {
+  assert.equal(defaultIntent({ running: true }), 'Hint')
+  assert.equal(delivery({ running: true }, true), 'Delivered at the next proof boundary')
+  for (const running of [false,undefined,'true',null]) {
+    assert.equal(defaultIntent({ running }), 'Note')
+    assert.match(delivery({ running }, true), /No active proof.*on this run, not on restarted children/)
+  }
+  assert.match(delivery({ running: true }, false), /read-only/)
+})
+
+test('session draft identities include run, intent, anchor and revision; a late response cannot steal another anchor', () => {
+  const target = { stage: 4, anchor: '04_proof/Solution/F.lean#S.a', declaration_id: 'S.a', revision_sha256: 'A' }
+  const draft = { runId: 'run', intent: 'Hint', body: 'An observation', target, idempotencyKey: 'pending' }
+  const revised = rebindDraft(draft, { ...target, revision_sha256: 'B' })
+  const another = rebindDraft(draft, { ...target, anchor: '04_proof/Solution/F.lean#S.b', declaration_id: 'S.b' })
+  const drafts = [draft, revised, another, { ...draft, intent: 'Note' }, { ...draft, runId: 'child' }]
+  assert.equal(new Set(drafts.map(draftKey)).size, 5)
+  assert.equal(editDraft(draft, draft.body).idempotencyKey, 'pending')
+  assert.equal(rebindDraft(draft, { ...target }).idempotencyKey, 'pending')
+  for (const changed of [revised, another, editDraft(draft, ''), editDraft(draft, 'changed')]) assert(!changed.idempotencyKey)
+  let book = { entries: new Map(), active: new Map() }
+  for (const d of drafts) book = updateDrafts(book, { action: 'save', draft: d })
+  book = updateDrafts(book, { action: 'settle', draft: { ...draft, error: 'uncertain' } })
+  assert.equal(book.entries.get(draftKey(draft)).idempotencyKey, 'pending')
+  assert.equal(book.active.get(draftGroup('run','Hint')), draftKey(another))
+  book = updateDrafts(book, { action: 'clear', draft })
+  assert.equal(book.entries.size, 4)
+  assert.equal(book.active.get(draftGroup('run','Hint')), draftKey(another))
+  assert.deepEqual(hintContext({ stage: 4, anchor: '', revision_sha256: '' }), { stage: 4 })
+  assert.throws(() => hintContext({ ...target, revision_sha256: '' }), /Missing source revision/)
+})
+
+test('document outlines retain physical lines, ignore fenced Markdown and commented TeX, and preserve balanced titles', () => {
+  const blocks = markdownBlocks('# Title\nParagraph\n## Next\n```lean\n# not a heading\n```\n\n## Last')
+  assert.deepEqual(blocks.flatMap(b => b.heading ? [[b.start, b.heading.section]] : []), [[1,'Title'],[3,'Next'],[8,'Last']])
+  assert.deepEqual(texOutline('% \\section{ignore}\n\\section{Main $x_{i}$}\\label{s}\n\\subsection*{Part}'), [
+    { section: 'Main $x_{i}$', start: 2, level: 1 }, { section: 'Part', start: 3, level: 2 },
+  ])
+})
+
 function checkGraph(run, lean) {
   const seen = new Set()
   for (const [file, source] of Object.entries(lean.sources)) {
@@ -303,6 +390,26 @@ function checkFirst(run, lean) {
   assert(run.claims.every(c => c.lean_decl === target))
   for (const n of nodes) assert.equal(related(nodes, run.claims, n.id).length, 3)
   assert.equal(related(nodes, run.claims, exact.id)[0].tex_label, 'thm:transition')
+  assert.equal(relationship(nodes, goal.id, run.claims[0]), 'Directly proves')
+  assert.equal(relationship(nodes, exact.id, run.claims[0]), 'Used by the proof of')
+  assert.deepEqual(scoped(nodes, goal, exact, 'Path'), [exact,goal])
+  const targetContext = sourceTarget(lean, exact.file, exact)
+  assert.deepEqual(hintContext(targetContext), { stage: 4, anchor: '04_proof/Solution/Main.lean#Solution.exactIff',
+    declaration_id: 'Solution.exactIff', revision_sha256: lean.file_digests[exact.file] })
+  assert.deepEqual(currentTarget(run, lean, targetContext), targetContext)
+  assert(!currentTarget(run, stale, targetContext))
+  assert(!currentTarget(run, { ...lean, nodes: [] }, targetContext))
+  assert(!currentTarget({ ...run, integrity_issues: [sourcePath(exact.file)] }, lean, targetContext))
+  assert.equal(currentTarget(run, lean, verdictTarget(run, 6)).revision_sha256, run.fingerprints[6])
+  const active = { ...run, running: true }
+  const caps = { mode: 'local', stages: ['proof-run'] }
+  const confirmation = state => confirmationKey(state, caps, 'proof-run', 'restart')
+  assert.notEqual(confirmation(active), confirmation(run))
+  assert.notEqual(confirmation(active), confirmation({ ...active, effective_budget: { max_waves: 1, max_wall_minutes: 1 } }))
+  const policy = availability(active, caps, 'proof-run')
+  assert(policy.existing && policy.start && !policy.restart && !policy.stop)
+  const locked = availability(active, { mode: 'readonly', stages: [] }, 'proof-run')
+  for (const key of ['start','stop','restart']) assert.match(locked[key], /Read-only/)
   const all = layout(nodes, goal, exact, 'All', false)
   assert.equal(all.vertices.length, 20)
   assert.equal(all.edges.length, 54)
@@ -340,7 +447,32 @@ test('live scanner: all pilot bindings, BSU T-1 20/54/3, Wave 1 and physical lin
       assert.deepEqual(run.referee_status, item.referee_status)
       assert.equal(run.referee_status.approved, run.formalist.verdict === 'APPROVE' && run.referee.verdict === 'APPROVE')
     }
+    const initial = landing(run)
+    const { node } = resolveSelection(run, index, initial.selection)
+    assert.equal(initial.selection.runId, run.id)
+    if (verified(run)) {
+      assert.equal(initial.view.tab, 'Lean')
+      assert.equal(node.id, run.problem.target_decl)
+      assert.equal(primaryActivity(run), 7)
+      assert.equal(resolveSelection(run, index, { declarationId: 'missing' }).node.id, node.id)
+      assert.equal(resolveSelection(run, index, { declarationId: index.nodes[0].id }).node.id, index.nodes[0].id)
+    }
+    if (code(run) === 'Tuza 1981') {
+      assert.equal(initial.view.tab, 'Paper')
+      assert.equal(initial.selection.document, 'BARRIER_REPORT.md')
+      assert.equal(primaryActivity(run), 4)
+      assert.equal(index.nodes.length, 216)
+      const cited = referencedResults(history.find(e => e.kind === 'barrier').detail, index.nodes)
+      assert.equal(cited[0].name, 'double_bound_four')
+      assert(cited.some(n => n.name === 'reduction_to_unit'))
+      const partial = layout(index.nodes, node, cited[0], 'Partial', false)
+      assert(partial.vertices.length > 3 && partial.vertices.every(v => v.node.file.startsWith('Solution/')))
+      assert(partial.edges.every(e => e.to.node.deps.includes(e.from.node.id)))
+    }
     if (code(run) === 'BSU T-3') {
+      assert.equal(node.id, run.problem.challenge_decl)
+      assert.equal(primaryActivity(run), 3)
+      assert.deepEqual(prerequisites(run).map(c => c.ready), [true,false,false,false])
       assert.equal(progress(run), 'Falsification receipt missing')
       assert.equal(outcomeLabel(run, 2), 'Incomplete')
       assert(!run.running)

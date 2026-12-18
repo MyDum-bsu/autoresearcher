@@ -1,11 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { excerpt, outcome, outcomeLabel, paperNames, pretty, range, receiptPassed, reviewLabel, stages, theorem, two, type Run, type WorkEvent } from './model'
+import { date, excerpt, isStale, outcome, outcomeLabel, paperNames, pretty, range, receiptPassed, reviewLabel, runPath, stages, theorem, type Annotation, type Run, type Verdict, type WorkEvent } from './model'
+import { hintThreads, needsAttention, prerequisites, primaryActivity, referencedResults, stageFiles, type Filter, type Thread } from './evidence'
+import { partialResult } from './graph'
+import { useData } from './live'
 import { display } from './safety'
 import { useStudy } from './study'
 import { Axioms, Raw, StatusMark, Timestamp } from './ui'
 
-function summary(r: Run, index: number) {
+export function summary(r: Run, index: number) {
   const state = r.stages[index]
   if (state === 'invalid') return 'Check artifact bindings'
   if (state === 'missing') return 'No evidence'
@@ -41,13 +44,34 @@ function Comparison() {
     })}
   </details>
 }
+export function Checklist() {
+  const { run } = useStudy()
+  return <ul className="checklist">{prerequisites(run).map(({ label, ready }) =>
+    <li key={label}>{ready ? '✓' : '○'} {label}</li>)}</ul>
+}
+export function BarrierLinks() {
+  const { run, lean, events, read, explore } = useStudy()
+  const report = events.find(e => e.kind === 'barrier')?.detail ?? ''
+  const cited = useMemo(() => referencedResults(report, lean.nodes), [report, lean])
+  const first = cited[0] ?? lean.nodes.find(partialResult)
+  return <div className="barrier-links">
+    {run.files['04_proof/BARRIER_REPORT.md'] && <button className="link" onClick={() => read('BARRIER_REPORT.md')}>Read barrier report →</button>}
+    {first && <button className="link" title={display(first.id)} onClick={() => explore(first)}>Explore partial results →</button>}
+  </div>
+}
+function BarrierSummary({ events }: { events: WorkEvent[] }) {
+  const report = events.find(e => e.kind === 'barrier')?.detail ?? ''
+  const lead = report.split(/\n\s*\n/).find(p => p.trim() && !p.startsWith('#'))
+  const text = lead?.replace(/\s*\([^()]*`[a-f0-9]{64}`\)/gi, '').replaceAll('`', '')
+  return <><p>{text ? display(text.slice(0, 480)) + (text.length > 480 ? '…' : '') : 'The target remains unproved.'}</p><BarrierLinks /></>
+}
 function Progress({ events }: { events: WorkEvent[] }) {
-  const { run, lean, read, jump } = useStudy()
+  const { run, lean, jump } = useStudy()
   const declarations = events.filter(e => e.declaration)
   const steps = lean.nodes.filter(n => theorem(n) && n.file !== 'Challenge.lean').length
   return <>
     {run.waves_display > 0 && <div>Wave {run.waves_display}{run.meta?.wall_minutes != null && ` · ${run.wall_minutes} min used`}</div>}
-    {run.files['04_proof/BARRIER_REPORT.md'] && <button className="link" onClick={() => read('BARRIER_REPORT.md')}>Read the barrier report →</button>}
+    {run.stages[3] === 'barrier' && <BarrierSummary events={events} />}
     {events.some(e => e.kind === 'comparison') && <Comparison />}
     {declarations.length > 0 && <details>
       <summary>Explore solution declarations ({declarations.length})</summary>
@@ -59,7 +83,7 @@ function Progress({ events }: { events: WorkEvent[] }) {
   </>
 }
 function Details({ index, events }: { index: number; events: WorkEvent[] }) {
-  const { run, inspect, read, jump } = useStudy()
+  const { run, inspect, read, jump, selectClaim, compose } = useStudy()
   if (run.stages[index] === 'missing') return <p>No artifacts for this stage yet.</p>
   if (run.stages[index] === 'invalid') return <button className="link" onClick={() => inspect({ tab: 'Verify' })}>Inspect integrity issues →</button>
   switch (index) {
@@ -67,6 +91,8 @@ function Details({ index, events }: { index: number; events: WorkEvent[] }) {
       {run.problem?.challenge_decl && <button className="link" onClick={() => jump(run.problem!.challenge_decl)}>Frozen statement →</button>}</>
     case 1: return run.novelty ? <Raw label="Search and comparison" value={run.novelty} /> : <p>Prior-art search is incomplete.</p>
     case 2: return <>
+      {run.stages[2] !== 'complete' && <><Checklist />
+        {run.files['03_falsify/falsify.py'] && <p>Test script present.</p>}</>}
       {run.falsify?.self_test_refuted && <p>Negative control refuted.</p>}
       {run.score && <>
         {run.score.sum != null && <p>Admission score: {run.score.sum}/40</p>}
@@ -81,73 +107,104 @@ function Details({ index, events }: { index: number; events: WorkEvent[] }) {
       <button className="link" onClick={() => inspect({ tab: 'Verify' })}>View verification →</button>
     </>
     case 5: return <>
-      {run.claims.map(c => <button key={c.tex_label} className="link" onClick={() => inspect({ tab: 'Verify', claimId: c.tex_label, nodeId: c.lean_decl, file: undefined })}>
+      {run.claims.map(c => <button key={c.tex_label} className="link" onClick={() => selectClaim(c)}>
         {display(c.title)} →
       </button>)}
       {run.files['06_paper/paper.pdf'] && <button className="link" onClick={() => read('paper.pdf')}>Read manuscript →</button>}
     </>
     default: return <>
-      {(['FORMALIST_AUDIT.md', 'REFEREE_AUDIT.md', 'DEFENSE_RU.md'] as const).map(file => run.files[`07_referee/${file}`] &&
+      <div className="row actions">{(['FORMALIST_AUDIT.md', 'REFEREE_AUDIT.md', 'DEFENSE_RU.md'] as const).map(file => run.files[`07_referee/${file}`] &&
         <button className="link" key={file} onClick={() => read(file)}>{paperNames[file]} →</button>)}
-      <button className="link" onClick={() => inspect({ tab: 'Notes', intent: 'Verdict' })}>Scientific review →</button>
+      <button className="link" onClick={() => compose('Verdict', undefined, 7)}>Scientific review →</button></div>
       {run.referee_status && <Raw label="Review verdicts" value={run.referee_status} />}
     </>
   }
 }
 
-function StageEvent({ index, events }: { index: number; events: WorkEvent[] }) {
-  const { run } = useStudy()
+function HintThread({ thread }: { thread: Thread }) {
+  const { first, last, entries } = thread
+  const anchor = first.context?.declaration_id || first.context?.anchor
+  return <details className="hint-thread">
+    <summary>Hint · {display(last.status)} {anchor && <code title={display(first.context?.anchor || anchor)}>{display(anchor)}</code>}
+      <span>{display(first.body ?? '').slice(0, 120)}</span>
+    </summary>
+    {entries.map((entry, i) => <div key={i}>{display(entry.status)} <Timestamp iso={entry.ts_utc} /></div>)}
+    <Raw label="Delivery details" value={entries} />
+  </details>
+}
+function StageEvent({ number, filter, threads, verdicts, open, toggle }: {
+  number: number; filter: Filter; threads: Thread[]; verdicts: Verdict[]; open: boolean; toggle: () => void
+}) {
+  const { run, events } = useStudy()
+  const index = number - 1
   const state = outcome(run, index)
   const times = [undefined, run.novelty?.checked_at, run.falsify?.executed_at, undefined, run.audit?.timestamp_utc]
   const exception = ['invalid', 'partial', 'barrier'].includes(state)
-  const files = Object.entries(run.files).filter(([key]) => key.startsWith(two(index + 1)))
-  const threads = new Map<string, WorkEvent[]>()
-  for (const event of events) if (event.kind === 'hint' && event.hint_id) {
-    if (!threads.has(event.hint_id)) threads.set(event.hint_id, [])
-    threads.get(event.hint_id)!.push(event)
-  }
-  return <details className={`event ${state}`} data-stage={index + 1}>
-    <summary>
+  const files = stageFiles(run, number)
+  return <details className={`event ${state}`} data-stage={number} open={open}>
+    <summary onClick={e => { e.preventDefault(); toggle() }}>
       <StatusMark state={state} /><strong>{stages[index]}</strong>
-      <span className="takeaway">{display(summary(run, index))}{threads.size > 0 && ` · ${threads.size} hint${threads.size === 1 ? '' : 's'}`}</span>
+      <span className="takeaway">{display(summary(run, index))}{threads.length > 0 && ` · ${threads.length} hint${threads.length === 1 ? '' : 's'}`}</span>
       {exception && <span className="event-state">{outcomeLabel(run, index)}</span>}
       <Timestamp iso={times[index]} /><ChevronDown />
     </summary>
     <div className="event-content">
-      <Details index={index} events={events} />
-      {Array.from(threads, ([id, records]) => <details key={id}>
-        <summary>{display(records.at(-1)!.summary)} · {display(records[0].detail ?? '').slice(0, 100)}</summary>
-        {records.map((entry, i) => <div key={i}>{display(entry.summary)} <Timestamp iso={entry.ts_utc} /></div>)}
-      </details>)}
+      {threads.map(thread => <HintThread key={thread.id} thread={thread} />)}
+      {verdicts.map(v => <p key={v.id}>Verdict: {display(pretty(v.decision))} {v.superseded && '· Superseded'} · {date(v.created_at)}</p>)}
+      {(filter !== 'Needs attention' || needsAttention(run, number)) && <Details index={index} events={events.filter(e => e.stage === number)} />}
       {files.length > 0 && <Raw label="Evidence details" value={Object.fromEntries(files)} />}
     </div>
   </details>
 }
 
-export function Worklog({ events, reveal }: { events: WorkEvent[]; reveal?: { stage: number } }) {
-  const { run } = useStudy()
+export function Worklog({ filter, reveal }: { filter: Filter; reveal?: { stage: number } }) {
+  const { run, events, hints, hintsError, retryHints } = useStudy()
+  const path = runPath(run.id)
+  const verdicts = useData<Verdict[]>(`${path}/verdicts`, 'verdicts').data ?? []
+  const notes = useData<Annotation[]>(`${path}/annotations`, 'annotations').data ?? []
   const log = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  const [manual, setManual] = useState<Partial<Record<Filter, Set<number>>>>({})
+  const threads = hintThreads(hints).filter(t => filter === 'All' || (filter === 'Needs attention' && t.last.status !== 'acknowledged'))
+  const reviews = verdicts.filter(v => filter !== 'Needs attention' || v.superseded)
+  const changes = notes.filter(n => filter !== 'Evidence' && isStale(run, n))
+  const numbers = stages.map((_, i) => i + 1)
+  const missing = numbers.filter(n => run.stages[n - 1] === 'missing' && !(n === 4 && threads.length) && !reviews.some(v => v.stage === n))
+  const shown = numbers.filter(n => filter === 'Needs attention'
+    ? needsAttention(run, n) || (n === 4 && threads.length) || reviews.some(v => v.stage === n) : !missing.includes(n)).reverse()
+  const primary = primaryActivity(run)
+  const active = run.running === true && filter === 'All'
+  const open = manual[filter] ?? new Set([(primary === 0 && active) || shown.includes(primary) ? primary : shown[0]])
+  useLayoutEffect(() => {
     if (!reveal) return
-    const row = log.current?.querySelector<HTMLDetailsElement>(`[data-stage="${reveal.stage + 1}"]`)
+    const row = log.current?.querySelector<HTMLDetailsElement>(`[data-stage="${reveal.stage}"]`)
     if (!row) return
     const group = row.closest<HTMLDetailsElement>('.without-evidence')
     if (group) group.open = true
-    row.open = true
+    setManual(old => ({ ...old, All: new Set([reveal.stage]) }))
     row.scrollIntoView({ block: 'start' })
   }, [reveal])
-  // Standalone hint records still belong in activity before proof artifacts exist.
-  const indices = stages.map((_, i) => i)
-  const missing = indices.filter(i => run.stages[i] === 'missing' && !events.some(e => e.stage === i + 1))
-  const row = (i: number) => <StageEvent key={i} index={i} events={events.filter(e => e.stage === i + 1)} />
+  function toggle(number: number) {
+    const next = new Set(open)
+    if (next.has(number)) next.delete(number)
+    else next.add(number)
+    setManual({ ...manual, [filter]: next })
+  }
+  const row = (n: number) => <StageEvent key={n} number={n} filter={filter} threads={n === 4 ? threads : []}
+    verdicts={reviews.filter(v => v.stage === n)} open={open.has(n)} toggle={() => toggle(n)} />
   return <div className="scroll events" ref={log}>
-    {indices.filter(i => !missing.includes(i)).reverse().map(row)}
-    {events.filter(e => e.kind === 'owner_action').map((e, i) => <div key={i} className="entry row">
+    {active && <details className="entry" open={open.has(0)}>
+      <summary onClick={e => { e.preventDefault(); toggle(0) }}>Computation active</summary>Execution stage not reported.
+    </details>}
+    {hintsError && filter !== 'Evidence' && <button onClick={retryHints}>Hint history unavailable · Retry</button>}
+    {changes.map(n => <p key={n.id} className="entry">Note on an earlier revision · {display(n.anchor)}</p>)}
+    {shown.map(row)}
+    {filter === 'All' && events.filter(e => e.kind === 'owner_action').reverse().map((e, i) => <div key={i} className="entry row">
       {display(pretty(e.summary))}<span className="grow" /><Timestamp iso={e.ts_utc} />
     </div>)}
-    {missing.length > 0 && <details className="without-evidence">
+    {filter === 'All' && missing.length > 0 && <details className="without-evidence">
       <summary>{missing.length} stage{missing.length === 1 ? '' : 's'} without evidence</summary>
       {missing.map(row)}
     </details>}
+    {!shown.length && !changes.length && filter !== 'All' && <p className="pad">{filter === 'Evidence' ? 'No evidence yet.' : 'Nothing needs attention.'}</p>}
   </div>
 }

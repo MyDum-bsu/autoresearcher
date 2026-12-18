@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { ChevronDown, Expand, PanelRight } from 'lucide-react'
-import { useData, useLive } from './live'
-import { code, completed, gaps, modes, outcome, outcomeLabel, progress, related, runPath, stages, tabs, two, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
-import { StudyContext, useStudy, type Study, type View } from './study'
+import { ArrowLeft, ChevronDown, Expand, PanelRight, Shrink } from 'lucide-react'
+import { useData, useLive, useTask } from './live'
+import { code, completed, gaps, modes, outcome, outcomeLabel, progress, runPath, stages, tabs, two, type Hint, type LeanIndex, type Mode, type Run, type RunList, type WorkEvent } from './model'
+import { StudyContext, useNavigation, useStudy, type Sessions, type Study } from './study'
+import { filters, type Filter } from './evidence'
+import { StageDetail, StagePreview } from './Stages'
 import type { Open, Overlay, Panels } from './Studio'
 import { Blueprint } from './Blueprint'
 import { Worklog } from './Worklog'
@@ -11,7 +13,7 @@ import { Verify } from './Verify'
 import { Reader } from './Reader'
 import { Notes } from './Notes'
 import { Controls } from './Owner'
-import { Dialog, Icon, Panel, Pending, StatusMark } from './ui'
+import { Dialog, Icon, Panel, Pending, Select, StatusMark } from './ui'
 import { display } from './safety'
 
 const initial = { sidebar: 240, inspector: 380, blueprint: .55 }
@@ -122,7 +124,7 @@ export function Splitter({ pane }: { pane: Pane }) {
 }
 
 interface WorkspaceProps {
-  id: string; list: RunList; panels: Panels; choose: (id: string) => void
+  id: string; list: RunList; panels: Panels; sessions: Sessions; choose: (id: string) => void
   mode: Mode; setMode: (mode: Mode) => void; overlay: Overlay; open: Open
 }
 
@@ -146,12 +148,17 @@ function Metrics() {
 }
 function StageRail({ selected, reveal }: { selected?: number; reveal: (index: number) => void }) {
   const { run } = useStudy()
-  return <section className="stage-rail">
+  const [preview, hover] = useState<number>()
+  return <section className="stage-rail" onKeyDown={e => { if (e.key === 'Escape') hover(undefined) }}>
     <nav aria-label="Research stages">{stages.map((name, i) => {
       const state = outcome(run, i)
       const caption = `${two(i + 1)} ${name} · ${outcomeLabel(run, i)}`
-      return <button key={name} className={state} aria-label={caption} title={caption} aria-pressed={i === selected} onClick={() => reveal(i)}>
+      const active = i === selected
+      return <button key={name} className={state} aria-label={caption} title={caption} aria-pressed={active} aria-expanded={active}
+        onPointerEnter={() => hover(i)} onPointerLeave={() => hover(undefined)} onFocus={() => hover(i)} onBlur={() => hover(undefined)}
+        onClick={() => { hover(undefined); reveal(i) }}>
         <StatusMark state={state} /><span>{two(i + 1)}</span><span>{name}</span>
+        {preview === i && selected == null && <StagePreview index={i} />}
       </button>
     })}</nav>
     <Metrics />
@@ -159,21 +166,29 @@ function StageRail({ selected, reveal }: { selected?: number; reveal: (index: nu
 }
 function Search({ list, open, choose, setMode }: WorkspaceProps) {
   const { user } = useLive()
-  const { lean, jump, inspect } = useStudy()
+  const { run, lean, jump, inspect, selectClaim, focus, setFocus, canGoBack, travel } = useStudy()
   const [query, setQuery] = useState('')
   const [cursor, move] = useState(0)
   const actions = [
     ...list.runs.map(r => ({ name: `${code(r)} · ${r.title || r.id}`, kind: 'Run', go: () => choose(r.id) })),
     ...(['Inbox', 'Settings', ...(user.role === 'owner' ? ['Run controls'] : [])] as const)
       .map(name => ({ name, kind: 'Open', go: () => open(name as Overlay) })),
-    ...modes.map(mode => ({ name: mode, kind: 'View', go: () => setMode(mode) })),
+    { name: 'Toggle Focus', kind: 'View', go: () => setFocus(!focus) },
+    { name: 'Navigate Back', kind: 'History', go: () => travel('back'), disabled: !canGoBack },
+    ...modes.map(mode => ({ name: `${mode} view`, kind: 'View', go: () => { setFocus(false); setMode(mode) } })),
+    ...run.claims.map(c => ({ name: c.title, kind: 'Claim', detail: c.tex_label, go: () => selectClaim(c) })),
     ...tabs.map(tab => ({ name: tab, kind: 'Inspector', go: () => inspect({ tab }) })),
     ...lean.nodes.map(n => ({ name: n.id, kind: n.kind, go: () => jump(n.id) })),
-  ].filter(a => `${a.kind} ${a.name}`.toLowerCase().includes(query.toLowerCase()))
-  function pick(i: number) { if (actions[i]) { open(null); actions[i].go() } }
+  ].filter(a => `${a.kind} ${a.name} ${'detail' in a ? a.detail : ''}`.toLowerCase().includes(query.trim().toLowerCase()))
+  function pick(i: number) {
+    const action = actions[i]
+    if (!action || ('disabled' in action && action.disabled)) return
+    open(null)
+    action.go()
+  }
   return <div className="commands">
     <small>{list.runs.length} runs</small>
-    <input type="search" data-focus value={query} aria-label="Search commands" placeholder="Find a run, declaration or command…"
+    <input type="search" data-focus value={query} aria-label="Search commands" placeholder="Find a run, declaration, claim or command…"
       onChange={e => { setQuery(e.target.value); move(0) }} onKeyDown={e => {
         if (e.key === 'Enter') pick(cursor)
         if (!['ArrowDown','ArrowUp'].includes(e.key) || !actions.length) return
@@ -182,87 +197,125 @@ function Search({ list, open, choose, setMode }: WorkspaceProps) {
         move(next)
         e.currentTarget.parentElement?.querySelectorAll('button')[next]?.scrollIntoView({ block: 'nearest' })
       }} />
-    <div className="scroll">{actions.map((a, i) => <button key={i} aria-current={i === cursor} onClick={() => pick(i)}>
+    <div className="scroll">{actions.map((a, i) => <button key={i} disabled={'disabled' in a && a.disabled} aria-current={i === cursor} onClick={() => pick(i)}>
       <span>{display(a.name)}</span><small>{a.kind}</small>
     </button>)}{!actions.length && <p>No matches</p>}</div>
   </div>
 }
 function Inspector({ close }: { close: () => void }) {
-  const { view, inspect } = useStudy()
-  const [focus, setFocus] = useState(false)
-  useEffect(() => {
-    if (view.tab !== 'Lean') setFocus(false)
-    if (!focus) return
-    function escape(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]:not(.drawer), :popover-open')) return
-      e.preventDefault()
-      setFocus(false)
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [focus, view.tab])
+  const { view, inspect, focus, setFocus, travel, canGoBack, loadingLean } = useStudy()
   return <aside className={`inspector${focus ? ' focused' : ''}`} aria-label="Inspector">
     <div className="bar">
+      {canGoBack && <Icon label="Back" aria-keyshortcuts="Alt+ArrowLeft" onClick={() => travel('back')}><ArrowLeft /></Icon>}
       <nav className="inspector-tabs" aria-label="Inspector tabs">
         {tabs.map(tab => <button key={tab} aria-pressed={tab === view.tab} onClick={() => inspect({ tab })}>{tab}</button>)}
       </nav>
+      <Icon label={focus ? 'Exit focus' : `Focus ${view.tab}`} aria-pressed={focus} onClick={() => setFocus(!focus)}>{focus ? <Shrink /> : <Expand />}</Icon>
       <Icon label="Collapse inspector" onClick={close}><PanelRight /></Icon>
     </div>
-    {view.tab === 'Lean' && <Lean focus={focus} toggleFocus={() => setFocus(!focus)} />}
+    {view.tab === 'Lean' && (loadingLean ? <Pending /> : <Lean />)}
     {view.tab === 'Verify' && <Verify />}
     {view.tab === 'Paper' && <Reader />}
-    {view.tab === 'Notes' && <Notes />}
+    {view.tab === 'Notes' && (loadingLean ? <Pending /> : <Notes />)}
   </aside>
 }
 
 const blank: LeanIndex = { nodes: [], claims: [], sources: {} }
 export function Workspace(props: WorkspaceProps) {
-  const { id, list, mode, setMode, panels, open, overlay, choose } = props
+  const snapshot = useData<Run>(runPath(props.id), 'runs')
+  return snapshot.data ? <Desk {...props} run={snapshot.data} retry={snapshot.retry} /> : <Pending {...snapshot} />
+}
+
+function useShortcuts(study: Study, detail: boolean, dismiss: () => void) {
+  useEffect(() => {
+    function handle(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]:not(.drawer), :popover-open')) return
+      if (e.key === 'Escape' && (detail || study.popover || study.focus)) {
+        e.preventDefault()
+        if (detail || study.popover) dismiss()
+        else study.setFocus(false)
+        return
+      }
+      if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable],[role=combobox][aria-expanded=true]')) return
+      if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        study.travel(e.key === 'ArrowLeft' ? 'back' : 'forward')
+      }
+      if (e.shiftKey && e.key === 'Enter' && study.node) {
+        e.preventDefault()
+        study.jump(study.node.id)
+        study.setFocus(true)
+      }
+      if (/^[123]$/.test(e.key)) study.setFocus(false)
+    }
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  })
+}
+
+function Desk(props: WorkspaceProps & { run: Run; retry: () => void }) {
+  const { id, run, list, mode, setMode, panels, open, overlay, choose } = props
   const { user } = useLive()
   const path = runPath(id)
-  const snapshot = useData<Run>(path, 'runs')
-  const run = snapshot.data
-  const unsafe = run && [0,3,4].some(i => run.stages[i] === 'invalid')
-  const index = useData<LeanIndex>(run && !unsafe ? `${path}/lean` : '', 'runs')
+  const unsafe = [0,3,4].some(i => run.stages[i] === 'invalid')
+  const index = useData<LeanIndex>(unsafe ? '' : `${path}/lean`, 'runs')
   const history = useData<WorkEvent[]>(`${path}/worklog`, 'hints')
-  const [view, setView] = useState<View>({ tab: 'Lean' })
+  const hints = useData<Hint[]>(`${path}/hints`, 'hints')
+  const execution = useTask()
+  const [filter, setFilter] = useState<Filter>('All')
+  const [focus, focusInspector] = useState(false)
+  const [preview, setPreview] = useState('')
+  const [popover, setPopover] = useState(false)
+  const [detail, setDetail] = useState(false)
   const [reveal, setReveal] = useState<{ stage: number }>()
-  if (!run) return <Pending {...snapshot} />
+  const dismiss = () => { setDetail(false); setPopover(false) }
   const lean = index.data ?? blank
-  const find = (id?: string) => lean.nodes.find(n => n.id === id)
-  const node = find(view.nodeId) ?? find(run.problem?.target_decl) ?? find(run.problem?.challenge_decl) ?? lean.nodes[0]
-  const links = node ? related(lean.nodes, run.claims, node.id) : []
-  const claim = run.claims.find(c => c.tex_label === view.claimId) ?? links[0] ?? run.claims[0]
-  function inspect(patch: Partial<View>) {
-    panels.showRight()
-    setView(old => ({ ...old, ...patch }))
-  }
+  const navigation = useNavigation(run, lean, props.sessions, () => { dismiss(); panels.showRight() })
   const study: Study = {
-    run, lean, node, view, claim, inspect, caps: list.capabilities, retryLean: index.retry,
+    ...navigation, run, lean, execution, caps: list.capabilities, retryLean: index.retry, events: history.data ?? [],
+    loadingLean: !unsafe && !index.data && !index.error,
+    hints: hints.data ?? [], hintsError: hints.error, retryHints: hints.retry,
     leanError: unsafe ? 'Source unavailable: check artifact integrity in Verify.' : index.error,
-    jump: nodeId => inspect({ tab: 'Lean', nodeId, claimId: undefined, file: undefined, anchor: undefined }),
-    read: (paper, focus) => inspect({ tab: 'Paper', paper, focus }),
-    annotate: (anchor, revision_sha256) => inspect({ tab: 'Notes', intent: 'Note', anchor: { anchor, revision_sha256 } }),
+    refresh: () => { props.retry(); index.retry() },
+    focus, setFocus: active => { dismiss(); if (active) panels.showRight(); focusInspector(active) },
+    preview, setPreview, popover, setPopover,
+    explore: target => { focusInspector(false); if (mode === 'Activity') setMode('Split'); navigation.jump(target.id, false, 'Partial') },
   }
+  useEffect(() => { if (!panels.right) focusInspector(false) }, [panels.right])
+  useEffect(() => { setPopover(false) }, [mode])
+  useShortcuts(study, detail, dismiss)
+  const stage = navigation.selection.stage
+  function showActivity(value: number) {
+    dismiss()
+    focusInspector(false)
+    if (mode === 'Graph') setMode('Split')
+    setFilter('All')
+    setReveal({ stage: value })
+  }
+  const filterMenu = <Select<Filter> label="Activity filter" value={filter} onChange={setFilter}
+    options={filters.map(value => ({ value, label: value }))} />
   const switcher = <><span className="grow" />
     <nav className="modes" aria-label="Workspace view">{modes.map((item, i) => <button key={item} title={`${item} · ${i + 1}`}
       aria-pressed={item === mode} onClick={() => setMode(item)}>{item}</button>)}</nav></>
   return <StudyContext.Provider value={study}>
-    <StageRail selected={reveal?.stage} reveal={stage => { if (mode === 'Graph') setMode('Split'); setReveal({ stage }) }} />
+    <StageRail selected={detail && stage ? stage - 1 : undefined} reveal={index => {
+      setPopover(false); setDetail(!detail || stage !== index + 1); navigation.selectStage(index + 1)
+    }} />
     <div className="desk">
-      <main className={`workspace ${mode.toLowerCase()}`}>
-        {mode !== 'Worklog' && lean.nodes.length > 0 ? <Blueprint>{switcher}</Blueprint> : <>
-          <div className="bar tools">{mode === 'Worklog' && <h2>Activity</h2>}{switcher}</div>
-          {mode !== 'Worklog' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
+      {detail && stage && <StageDetail key={stage} stage={stage} dismiss={dismiss} showActivity={showActivity} choose={choose} />}
+      <main className={`workspace ${mode === 'Activity' ? 'worklog' : mode.toLowerCase()}`}>
+        {mode !== 'Activity' && lean.nodes.length > 0 ? <Blueprint>{switcher}</Blueprint> : <>
+          <div className="bar tools">{mode === 'Activity' && filterMenu}{switcher}</div>
+          {mode !== 'Activity' && (!index.data ? <Pending error={study.leanError} retry={index.retry} />
             : <div className="empty">No indexed declarations yet. Check Lean for available source files.</div>)}
         </>}
         {mode === 'Split' && !panels.compact && <Splitter pane="blueprint" />}
         {mode !== 'Graph' && <section className="journal">
-          {mode === 'Split' && <div className="bar log-head"><h2>Activity</h2><span className="grow" />
-            <Icon label="Focus worklog" onClick={() => setMode('Worklog')}><Expand /></Icon>
+          {mode === 'Split' && <div className="bar log-head"><h2>Activity</h2><span className="grow" />{filterMenu}
+            <Icon label="Focus worklog" onClick={() => setMode('Activity')}><Expand /></Icon>
             <Icon label="Collapse worklog" onClick={() => setMode('Graph')}><ChevronDown /></Icon>
           </div>}
-          {history.data ? <Worklog events={history.data} reveal={reveal} /> : <Pending {...history} />}
+          {history.data ? <Worklog filter={filter} reveal={reveal} /> : <Pending {...history} />}
         </section>}
       </main>
       {panels.right && !panels.compact && <Splitter pane="inspector" />}
@@ -272,7 +325,7 @@ export function Workspace(props: WorkspaceProps) {
     </div>
     {overlay === 'Search' && <Dialog title="Search" close={() => open(null)}><Search {...props} /></Dialog>}
     {overlay === 'Run controls' && user.role === 'owner' && <Dialog title={overlay} close={() => open(null)}>
-      <Controls run={run} caps={list.capabilities} choose={choose} />
+      <Controls run={run} caps={list.capabilities} choose={choose} refresh={study.refresh} />
     </Dialog>}
   </StudyContext.Provider>
 }
