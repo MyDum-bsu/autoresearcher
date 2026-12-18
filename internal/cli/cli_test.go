@@ -41,7 +41,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := Run(t.Context(), []string{"--help"}, &out, &errBuf); code != 0 {
 		t.Fatalf("--help exited %d: %s", code, errBuf.String())
 	}
-	for _, sub := range []string{"version", "novelty-check", "verify", "repair", "compress", "track", "telemetry", "stats", "table-check", "explore", "publish", "loop"} {
+	for _, sub := range []string{"version", "novelty-check", "verify", "repair", "compress", "track", "telemetry", "stats", "table-check", "explore", "publish", "loop", "paper-run", "paper-override-sign", "proof-profile", "bib-verify", "pdf-lint"} {
 		if !strings.Contains(out.String(), sub) {
 			t.Fatalf("usage missing subcommand %q", sub)
 		}
