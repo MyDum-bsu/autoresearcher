@@ -1,4 +1,4 @@
-import type { HintContext } from './api.ts'
+import { message, RequestError, type HintContext } from './api.ts'
 import { currentSource, sourcePath, type Anchor, type Declaration, type LeanIndex, type Run } from './model.ts'
 
 export const intents = ['Note', 'Hint', 'Verdict'] as const
@@ -14,7 +14,7 @@ export function delivery(run: Pick<Run, 'running'>, writable: boolean) {
 export type Target = Anchor & { stage: number; declaration_id?: string }
 export type Draft = {
   runId: string; intent: Intent; target: Target; body: string; decision?: string
-  idempotencyKey?: string; busy?: boolean; error?: string; conflict?: boolean; keptFor?: string
+  idempotencyKey?: string; busy?: boolean; error?: string; conflict?: 'source' | 'verdict'; keptFor?: string
 }
 export function sourceTarget(lean: LeanIndex, file: string, node?: Declaration): Target {
   const anchor = sourcePath(file) + (node ? `#${node.id}` : '')
@@ -54,8 +54,23 @@ export const draftGroup = (runId: string, intent: Intent) => JSON.stringify([run
 export function editDraft(draft: Draft, body: string): Draft {
   return body === draft.body ? draft : { ...draft, body, idempotencyKey: undefined, error: undefined }
 }
+export function failedDraft(draft: Draft, error: unknown): Draft {
+  const failed: Draft = { ...draft, busy: false, conflict: undefined, error: message(error) }
+  if (!(error instanceof RequestError) || error.status !== 409) return failed
+  // Only a confirmed collision should rotate the key. A lost response may
+  // have followed a successful write and must replay the original request.
+  if (error.code === 'idempotency_conflict') return { ...failed, idempotencyKey: undefined }
+  if (draft.intent === 'Verdict' && (error.code === 'stale_revision' || error.code === 'integrity_conflict')) {
+    return { ...failed, conflict: 'verdict', error: error.code === 'integrity_conflict' ? 'Artifact conflict.' : undefined }
+  }
+  if (error.code !== 'stale_revision') return failed
+  if (!draft.target.anchor || !draft.target.revision_sha256) {
+    return { ...failed, error: 'Hint rejected. Check the stage and retry.' }
+  }
+  return { ...failed, conflict: 'source', error: undefined }
+}
 export function rebindDraft(draft: Draft, target: Target): Draft {
-  const next = { ...draft, target, conflict: false, error: undefined, keptFor: undefined }
+  const next = { ...draft, target, conflict: undefined, error: undefined, keptFor: undefined }
   if (draftKey(next) !== draftKey(draft)) next.idempotencyKey = undefined
   return next
 }

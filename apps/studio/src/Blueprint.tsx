@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { CircleHelp, Minus, Plus, X } from 'lucide-react'
 import { layout, partialResult, paths, scoped, type GraphView, type Scope } from './graph'
-import { adjacency, nodeEvidence, pretty, range, theorem, type Declaration } from './model'
+import { adjacency, currentSource, nodeEvidence, pretty, range, theorem, type Declaration } from './model'
 import { sourceTarget } from './drafts'
 import { referencedResults } from './evidence'
 import { display } from './safety'
@@ -130,6 +130,7 @@ function NodePopover({ node, at, keyboard, index }: {
     return () => document.removeEventListener('pointerdown', outside)
   }, [keyboard, setPopover])
   const target = sourceTarget(lean, node.file, node)
+  const revision = currentSource(run, lean, node.file)
   const consumers = index.outputs.get(node.id)?.length ?? 0
   const proof = paths(index, node.id).descendants
   const claims = run.claims.filter(c => proof.has(c.lean_decl))
@@ -151,8 +152,8 @@ function NodePopover({ node, at, keyboard, index }: {
     <div className="node-actions">
       <button className="link" onClick={() => jump(node.id)}>Open Lean</button>
       <button className="link" onClick={() => { setPopover(false); setScope('Neighbors') }}>Trace dependencies</button>
-      <button className="link" onClick={() => compose('Note', target)}>Add note</button>
-      <button className="link" disabled={!caps.hint_writes} title={caps.hint_writes ? undefined : 'Hint queue is read-only'}
+      <button className="link" disabled={!revision} onClick={() => compose('Note', target)}>Add note</button>
+      <button className="link" disabled={!revision || !caps.hint_writes} title={caps.hint_writes ? undefined : 'Hint queue is read-only'}
         onClick={() => compose('Hint', target)}>Send hint…</button>
     </div>
   </div>

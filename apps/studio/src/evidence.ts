@@ -1,5 +1,5 @@
 import { partialResult } from './graph.ts'
-import { receiptPassed, reviewLabel, two, type Capabilities, type Declaration, type Hint, type Run } from './model.ts'
+import { outcome, receiptPassed, two, type Capabilities, type Declaration, type Hint, type Run } from './model.ts'
 
 export const filters = ['All', 'Needs attention', 'Evidence'] as const
 export type Filter = typeof filters[number]
@@ -28,7 +28,7 @@ export function primaryActivity(run: Run) {
 export function needsAttention(run: Run, stage: number) {
   if (['invalid', 'barrier', 'partial'].includes(run.stages[stage - 1])) return true
   if (stage === 5 && run.audit) return !receiptPassed(run)
-  if (stage === 7 && ['Rejected', 'Changes requested'].includes(reviewLabel(run.referee_status))) return true
+  if (stage === 7 && outcome(run, 6) === 'review') return true
   return run.stages.indexOf('missing') + 1 === stage && !run.stages.includes('barrier')
 }
 export function stageFiles(run: Run, stage: number) {

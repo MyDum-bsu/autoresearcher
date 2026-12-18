@@ -106,18 +106,31 @@ async ({ url, login, password, run_id, pdf_sha256, check_quasar }) => {
     if (check_quasar) {
       // The local pilot contains Quasar GD. CI staging only requires BSU T-1.
       stage = 11
+      async function pickClaim(number, total) {
+        const picker = '[role=combobox][aria-label="Claim"]'
+        ;(await wait(picker)).click()
+        const menu = await wait('[role=listbox][aria-label="Claim"]')
+        const options = menu.querySelectorAll('[role=option]')
+        check(options.length === total)
+        options[number - 1].click()
+        await wait(`${picker}[aria-expanded="false"]`)
+        check(document.querySelector('.claim-nav span:not(.grow)')?.textContent === `${number} of ${total}`)
+      }
+      // The bound pilot maps contain three claims for BSU T-1 and four for Quasar GD.
+      check(document.querySelector('.run-row[aria-current="true"]')?.title.startsWith(run_id))
+      ;(await wait('.inspector-tabs button:nth-child(2)')).click()
+      for (const number of [1, 3]) await pickClaim(number, 3)
       const row = [...document.querySelectorAll('.run-row')].find(item => item.querySelector('strong')?.textContent === 'Quasar GD')
       row.click()
       await wait('.run-row[aria-current="true"][title*="quasar-gd"]')
       ;(await wait('.inspector-tabs button:nth-child(2)')).click()
       for (const [number, count] of [[1, 4], [3, 8]]) {
         stage = number === 1 ? 11 : 12
-        const selector = `.claim-tabs button:nth-child(${number})`
-        ;(await wait(selector)).click()
-        await wait(`${selector}[aria-pressed="true"]`)
+        await pickClaim(number, 4)
         await wait('.statement .katex')
         const box = document.querySelector('.statement')
         check(box.querySelectorAll('.katex').length === count && !box.querySelector('.math-fallback,.katex-error'))
+        check(box.querySelectorAll('.katex-display').length === (number === 1 ? 0 : 2))
         check(!/\\|UnitPair/.test(box.textContent))
       }
       await document.fonts.ready

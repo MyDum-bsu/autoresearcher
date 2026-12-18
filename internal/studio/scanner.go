@@ -658,6 +658,26 @@ func (r *snapshot) fingerprint(stage int, paths ...string) {
 	r.Fingerprints[stage] = sha([]byte(strings.Join(parts, ":")))
 }
 
+// Mirror pipeline.singleVerdict on the bound, unredacted bytes. Count even
+// empty or unknown verdict lines before interpreting the decision.
+var verdictLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:final|editorial)[ \t]+)?verdict[ \t]*:(.*)$`)
+
+func singleVerdict(report []byte, want string) bool {
+	matches := verdictLine.FindAllSubmatch(report, 2)
+	if len(matches) != 1 {
+		return false
+	}
+	value := strings.TrimSpace(string(matches[0][1]))
+	value = strings.TrimSpace(strings.TrimSuffix(value, "."))
+	return value == want || value == "**"+want+"**"
+}
+
+func (r *snapshot) reviewsApproved(formal, referee string) bool {
+	return r.Stages[6] == "complete" && formal == "APPROVE" &&
+		(referee == "READY_FOR_ARXIV" || referee == "APPROVED_FOR_ARCHIVE") &&
+		singleVerdict(r.raw[formalReport], formal) && singleVerdict(r.raw[refereeReport], referee)
+}
+
 func (r *snapshot) reviews() {
 	formal, formalBound := r.review(formalFile, formalReport)
 	referee, refereeBound := r.review(refereeFile, refereeReport)
@@ -668,7 +688,7 @@ func (r *snapshot) reviews() {
 	if r.Stages[6] != "missing" {
 		r.RefereeStatus = &RefereeStatus{
 			FormalistVerdict: formal, RefereeVerdict: referee,
-			Approved: r.Stages[6] == "complete" && formal == "APPROVE" && referee == "APPROVE",
+			Approved: r.reviewsApproved(formal, referee),
 		}
 	}
 	r.fingerprint(6, pdfFile, texFile, claimsFile)

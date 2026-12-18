@@ -1,12 +1,12 @@
-import { createContext, useContext, useReducer, useState, type ReactNode } from 'react'
-import { message, publishingLock, RequestError } from './api'
+import { createContext, useContext, useEffect, useReducer, useState, type ReactNode } from 'react'
+import { publishingLock } from './api'
 import {
-  artifactTarget, currentTarget, defaultIntent, delivery, draftGroup, draftKey, editDraft, hintContext, intents, rebindDraft, sourceTarget,
+  artifactTarget, currentTarget, defaultIntent, delivery, draftGroup, draftKey, editDraft, failedDraft, hintContext, intents, rebindDraft, sourceTarget,
   updateDrafts, verdictTarget, type Change, type Draft, type DraftBook, type Intent, type Target,
 } from './drafts'
-import { hintThreads } from './evidence'
+import { hintThreads, stageFiles } from './evidence'
 import { useArtifact, useData, useLive } from './live'
-import { date, documents, excerpt, isStale, paperNames, paperPath, pretty, runPath, stages, two, type Annotation, type Verdict } from './model'
+import { date, documents, excerpt, isStale, outcomeLabel, paperNames, paperPath, pretty, runPath, stages, two, type Annotation, type Verdict } from './model'
 import { display } from './safety'
 import { useReadingPosition, useStudy } from './study'
 import { Failure, Pending, Raw, Select } from './ui'
@@ -47,7 +47,32 @@ function describe(target: Target) {
   return display(part ? `${label} › ${part}` : label)
 }
 
-function SourceReview({ draft, current, apply }: { draft: Draft; current?: Target; apply: (target: Target) => void }) {
+type ReviewProps = { draft: Draft; current?: Target; apply: (target: Target) => void }
+
+function VerdictReview({ draft, current, apply }: ReviewProps) {
+  const { run, refresh } = useStudy()
+  const { stage } = draft.target
+  // Live invalidation keeps the old snapshot mounted during a read. Do not
+  // offer its fingerprint, even if it still looks complete after a 409.
+  const [before, retry] = useState(run)
+  useEffect(() => { refresh() }, [before])
+  if (run === before) return <p role="status">Refreshing stage evidence…</p>
+  const status = `Stage ${two(stage)} · ${stages[stage - 1]} · ${outcomeLabel(run, stage - 1)}`
+  if (!current) return <Failure error={`${status}. Complete evidence required. Your draft is preserved.`} retry={() => retry(run)} />
+  const files = stageFiles(run, stage).map(([path]) => path.split('/').at(-1))
+  return <div className="revision-notice warn">
+    {draft.error ? <Failure error={`${draft.error} Your draft is preserved.`} />
+      : <span role="alert">Review evidence changed. Your draft is preserved.</span>}
+    <p>{status}</p>
+    <details><summary>Updated stage evidence</summary>
+      <p>{display(files.join(' · '))}</p>
+      <pre className="scroll">{display(current.revision_sha256)}</pre>
+    </details>
+    <button className="link" type="button" onClick={() => apply(current)}>Review current revision</button>
+  </div>
+}
+
+function SourceReview({ draft, current, apply }: ReviewProps) {
   const { run, lean, refresh, leanError } = useStudy()
   const [before, review] = useState<{ run: typeof run; lean: typeof lean }>()
   const [path, part] = draft.target.anchor.split('#')
@@ -101,7 +126,8 @@ function useComposer(intent: Intent) {
   const { target, body, decision } = draft
   const stageOnly = intent === 'Hint' && !target.anchor && target.stage === 4
   const current = currentTarget(run, lean, target)
-  const stale = draft.conflict || (!stageOnly && (!current || current.revision_sha256 !== target.revision_sha256))
+  // A live digest change can also invalidate a draft before its first POST.
+  const stale = !stageOnly && (Boolean(draft.conflict) || !current || current.revision_sha256 !== target.revision_sha256)
   const blocked = stale || draft.busy || (intent === 'Hint' && !caps.hint_writes) || (intent === 'Verdict' ? !decision : !body.trim())
   const alternate = preferred && target.anchor !== preferred.target.anchor && draft.keptFor !== draftKey(preferred) ? preferred : undefined
   function apply(next: Target) {
@@ -123,8 +149,7 @@ function useComposer(intent: Intent) {
       else await api.change(`${path}/verdicts`, { stage, fingerprint: revision_sha256, decision, body }, 'verdicts')
       dispatch({ action: 'clear', draft: pending })
     } catch (error) {
-      const conflict = error instanceof RequestError && error.status === 409
-      dispatch({ action: 'settle', draft: { ...pending, busy: false, conflict, error: message(error) } })
+      dispatch({ action: 'settle', draft: failedDraft(pending, error) })
     }
   }
   return { draft, targets, alternate, current, other, select, apply, save, stale, blocked, submit,
@@ -132,7 +157,7 @@ function useComposer(intent: Intent) {
 }
 
 function Composer({ intent }: { intent: Intent }) {
-  const { run, caps } = useStudy()
+  const { run, caps, refresh } = useStudy()
   const form = useComposer(intent)
   const verdict = intent === 'Verdict'
   if (!form) return <p>{verdict ? 'Requires a complete stage 06 or 07.' : 'No source or paper to anchor yet.'}</p>
@@ -155,9 +180,9 @@ function Composer({ intent }: { intent: Intent }) {
       <button type="button" disabled={busy} onClick={() => select(alternate.target)}>Switch anchor</button>
       <button type="button" disabled={busy} onClick={() => save({ ...draft, keptFor: draftKey(alternate) })}>Keep</button>
     </div>}
-    {stale && (verdict ? <div className="warn">Review evidence changed. Your draft is preserved.
-      {current && <button className="link" type="button" onClick={() => form.apply(current)}>Review current revision</button>}
-    </div> : <SourceReview key={draftKey(draft)} draft={draft} current={current} apply={form.apply} />)}
+    {stale && !busy && (verdict
+      ? <VerdictReview key={draftKey(draft)} draft={draft} current={current} apply={form.apply} />
+      : !draft.error && <SourceReview key={draftKey(draft)} draft={draft} current={current} apply={form.apply} />)}
     {verdict && <Select label="Decision" value={draft.decision ?? ''} placeholder="Select verdict" disabled={busy}
       onChange={decision => save({ ...draft, decision, error: undefined })}
       options={['approve', 'needs_revision', 'reject'].map(value => ({ value, label: pretty(value) }))} />}
@@ -170,7 +195,7 @@ function Composer({ intent }: { intent: Intent }) {
       <button className="key" disabled={form.blocked}>{verdict ? 'Record verdict' : hint ? 'Queue hint' : 'Add note'}</button>
       {(draft.body || draft.decision) && <button type="button" disabled={busy} onClick={form.clear}>Clear draft</button>}
     </div>
-    <Failure error={draft.conflict ? undefined : draft.error} />
+    {draft.conflict !== 'verdict' && <Failure error={draft.error} retry={stale ? () => { save({ ...draft, error: undefined }); refresh() } : undefined} />}
     {target.revision_sha256 && <Raw label={stale ? 'Source & provenance' : 'Current revision · Source & provenance'} value={target} />}
   </form>
 }

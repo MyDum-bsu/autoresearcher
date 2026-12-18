@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { artifactTarget, sourceTarget } from './drafts'
+import { artifactTarget, currentTarget, sourceTarget } from './drafts'
 import { stageFiles } from './evidence'
 import { useLive } from './live'
 import { outcome, outcomeLabel, paperNames, receiptPassed, stages, two, type Run } from './model'
@@ -67,9 +67,10 @@ function Collaboration({ stage }: { stage: number }) {
   const path = run.files[report] ? report : stageFiles(run, stage).find(([path]) => !path.endsWith('.lean'))?.[0]
   const target = main ? sourceTarget(lean, main.file, main) : path ? artifactTarget(run, path) : undefined
   const hint = target ?? { stage, anchor: '', revision_sha256: '' }
+  const stale = target !== undefined && !currentTarget(run, lean, target)
   return <div className="row actions">
-    <button className="key" onClick={() => compose('Note', target)}>Add note</button>
-    <button className="key" disabled={!caps.hint_writes} onClick={() => compose('Hint', hint)}>Queue hint</button>
+    <button className="key" disabled={!target || stale} onClick={() => compose('Note', target)}>Add note</button>
+    <button className="key" disabled={!caps.hint_writes || stale} onClick={() => compose('Hint', hint)}>Queue hint</button>
     {!caps.hint_writes && <small>Hint queue is read-only.</small>}
   </div>
 }

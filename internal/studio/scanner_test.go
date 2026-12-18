@@ -85,6 +85,7 @@ func TestPilotOracle(t *testing.T) {
 		equal(t, status, "complete")
 	}
 	equal(t, r.HistoricalComplete, true)
+	equal(t, *r.RefereeStatus, RefereeStatus{"APPROVE", "READY_FOR_ARXIV", true})
 	equal(t, r.Eligible, false)
 	equal(t, r.WavesUsed, 0)
 	equal(t, r.GuardWaves, 0)
@@ -388,13 +389,15 @@ end Proof`
 	}
 }
 
-func (x exampleRun) setReviewVerdict(t *testing.T, file, verdict string) {
+func (x exampleRun) setReview(t *testing.T, file, verdict, text string) {
 	t.Helper()
 	data, err := os.ReadFile(x.path(file))
 	mustOK(t, err)
 	var review pipeline.Review
 	mustOK(t, json.Unmarshal(data, &review))
-	review.Verdict = verdict
+	report := map[string]string{formalFile: formalReport, refereeFile: refereeReport}[file]
+	x.write(t, report, text)
+	review.Verdict, review.ReportSHA256 = verdict, x.digest(t, report)
 	x.json(t, file, review)
 }
 
@@ -405,15 +408,21 @@ func TestRefereeStatusSeparatesVerdictsFromArtifactReadiness(t *testing.T) {
 	x.paper(t)
 	for _, want := range []RefereeStatus{
 		{}, {"APPROVE", "", false}, {"APPROVE", "REQUEST_CHANGES", false},
-		{"REJECT", "APPROVE", false}, {"APPROVE", "READY_FOR_ARXIV", false}, {"APPROVE", "APPROVE", true},
+		{"REJECT", "APPROVE", false}, {"REJECT", "READY_FOR_ARXIV", false}, {"APPROVE", "APPROVE", false},
+		{"APPROVE", "NEEDS_MAJOR_REVISION", false}, {"APPROVE", "NEEDS_MINOR_REVISION", false},
+		{"APPROVE", "READY_FOR_ARXIV", true}, {"APPROVE", "APPROVED_FOR_ARCHIVE", true},
 	} {
-		x.setReviewVerdict(t, formalFile, want.FormalistVerdict)
-		x.setReviewVerdict(t, refereeFile, want.RefereeVerdict)
+		x.setReview(t, formalFile, want.FormalistVerdict, "Verdict: "+want.FormalistVerdict)
+		x.setReview(t, refereeFile, want.RefereeVerdict, "Verdict: "+want.RefereeVerdict)
 		r := scanned(t, s, x.id)
 		equal(t, *r.RefereeStatus, want)
 		equal(t, r.Stages[6], "complete")
 		equal(t, r.HistoricalComplete, true)
 	}
+	x.write(t, defenseFile, "Too short.")
+	equal(t, scanned(t, s, x.id).RefereeStatus.Approved, false)
+	x.write(t, defenseFile, strings.Repeat("a", 200))
+	equal(t, scanned(t, s, x.id).RefereeStatus.Approved, true)
 	x.write(t, refereeReport, "Edited after approval.")
 	r := scanned(t, s, x.id)
 	equal(t, r.Stages[6], "invalid")
@@ -421,12 +430,36 @@ func TestRefereeStatusSeparatesVerdictsFromArtifactReadiness(t *testing.T) {
 	equal(t, r.HistoricalComplete, false)
 }
 
+func TestRefereeStatusRequiresSingleMatchingVerdictInEachBoundReport(t *testing.T) {
+	x := newExample(t)
+	x.paper(t)
+	s := scannerAt(t, x.dir, "")
+	const formal = "Final Verdict: **APPROVE**.\r\n"
+	const siam = "# Review\n\tEditorial verdict : READY_FOR_ARXIV.\n"
+	for _, tc := range []struct {
+		formal, siam string
+		approved     bool
+	}{
+		{formal, siam, true},
+		{"APPROVE", siam, false}, {formal, "READY_FOR_ARXIV", false},
+		{"Verdict: REJECT", siam, false}, {formal, "Verdict: APPROVED_FOR_ARCHIVE", false},
+		{formal + "Verdict: APPROVE", siam, false}, {formal, siam + "Verdict:", false},
+		{formal, siam + "FINAL VERDICT: UNKNOWN", false}, {formal, "Verdict: ready_for_arxiv", false},
+	} {
+		x.setReview(t, formalFile, "APPROVE", tc.formal)
+		x.setReview(t, refereeFile, "READY_FOR_ARXIV", tc.siam)
+		r := scanned(t, s, x.id)
+		equal(t, r.Stages[6], "complete")
+		equal(t, r.RefereeStatus.Approved, tc.approved)
+	}
+}
+
 func TestRefereeStatusInRunListAndDetail(t *testing.T) {
 	a := testAPI(t, true)
 	a.x.paper(t)
-	a.x.setReviewVerdict(t, formalFile, "APPROVE")
-	for _, verdict := range []string{"APPROVE", "REQUEST_CHANGES", "APPROVE, session `private`"} {
-		a.x.setReviewVerdict(t, refereeFile, verdict)
+	a.x.setReview(t, formalFile, "APPROVE", "Verdict: APPROVE")
+	for _, verdict := range []string{"READY_FOR_ARXIV", "APPROVED_FOR_ARCHIVE", "APPROVE", "REQUEST_CHANGES", "READY_FOR_ARXIV, session `private`"} {
+		a.x.setReview(t, refereeFile, verdict, "Verdict: "+verdict)
 		list := a.call(a.advisor, "GET /api/runs", "", 200)
 		noLeak(t, list.Body.Bytes())
 		runs := decodeResponse[struct{ Runs []RunSummary }](t, list).Runs
@@ -434,7 +467,7 @@ func TestRefereeStatusInRunListAndDetail(t *testing.T) {
 		summary := decodeResponse[RunSummary](t, detail)
 		equal(t, *runs[0].RefereeStatus, *summary.RefereeStatus)
 		equal(t, summary.RefereeStatus.FormalistVerdict, "APPROVE")
-		equal(t, summary.RefereeStatus.Approved, verdict == "APPROVE")
+		equal(t, summary.RefereeStatus.Approved, verdict == "READY_FOR_ARXIV" || verdict == "APPROVED_FOR_ARCHIVE")
 		if strings.Contains(verdict, "private") {
 			equal(t, summary.RefereeStatus.RefereeVerdict, "")
 		} else {

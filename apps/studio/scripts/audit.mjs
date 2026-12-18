@@ -92,6 +92,21 @@ async function ready(page) {
   await page.waitForFunction(() => document.querySelector('.connection')?.textContent.startsWith('Connected'))
   assert(connections.get(page) > 0)
 }
+async function approvedReview(page, name, label = 'Referee recommends submission') {
+  const row = runRow(page, name)
+  await row.locator('.dot.verified[aria-label="Verified"]').waitFor()
+  assert.equal(await row.getAttribute('aria-current'), 'true')
+  const stage = rail(page, 7)
+  await stage.locator('.status-mark.approved.lucide-check').waitFor()
+  assert.equal(await stage.getAttribute('title'), '07 Referee · Approved')
+  const green = await page.locator('html').getAttribute('data-preset') === 'dark' ? 'rgb(146, 210, 174)' : 'rgb(35, 96, 72)'
+  assert.equal(await row.locator('.dot').evaluate(el => getComputedStyle(el).backgroundColor), green)
+  assert.equal(await stage.locator('.status-mark').evaluate(el => getComputedStyle(el).color), green)
+  const event = page.locator('.event.approved[data-stage="7"]')
+  await event.locator('.takeaway').getByText(label, { exact: true }).waitFor()
+  assert.equal(await event.locator('.event-state').count(), 0)
+  assert.doesNotMatch(await event.innerText(), /Ready for arXiv|Passed|Approved for publication/i)
+}
 async function signIn(browser, env, role) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1 })
   monitor(page, env.url)
@@ -1039,6 +1054,9 @@ async function revisionRace(page, runs) {
     assert.doesNotMatch(await page.locator('.source').innerText(), /revision B/)
     assert(await button(page, 'Annotate declaration').isDisabled())
     await page.locator('.lean .revision-notice').filter({ hasText: warning }).waitFor()
+    await vertex(page, 'Solution.double_bound_four').press('Enter')
+    for (const name of ['Add note','Send hint…']) assert(await button(page.locator('.node-popover'), name).isDisabled())
+    await page.keyboard.press('Escape')
     await tab(page, 'Notes')
   } finally {
     gate.resolve()
@@ -1092,6 +1110,135 @@ async function revisionRace(page, runs) {
   await runRow(page, 'BSU T-1').click()
   await page.locator('.map').waitFor()
   console.log('Revision protection: delayed index, real annotation + hint 409, reviewed rebinding and exactly one accepted write each passed')
+}
+// Reserve the outgoing UUID under the same authenticated account just before
+// the real write. The rejected request must not enter source review or loop.
+async function hintCollision(page, run, stageOnly) {
+  const path = `${run}/hints`
+  const body = stageOnly ? 'Check the intake boundary.' : 'Check both chambers.'
+  const hint = page.getByLabel('Hint', { exact: true })
+  await hint.fill(body)
+  const reserve = async route => {
+    const request = route.request()
+    if (request.method() === 'POST' && request.postDataJSON().body === body) {
+      const prior = await api(page, path, 'POST', { ...request.postDataJSON(), body: 'A different hint.' })
+      assert.equal(prior.status, 201)
+    }
+    await route.continue()
+  }
+  const queue = async () => {
+    const [reply] = await Promise.all([page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST'
+      && r.request().postDataJSON().body !== 'A different hint.'), click(page, 'Queue hint')])
+    return reply
+  }
+  await page.route(`**${path}`, reserve)
+  expectFailure(page, path, 409)
+  const rejected = await queue()
+  await page.unroute(`**${path}`, reserve)
+  assert.equal(rejected.status(), 409)
+  assert.equal((await rejected.json()).error, 'idempotency_conflict')
+  const original = rejected.request().postDataJSON()
+  const failure = page.locator('.notes form .error[role=alert]')
+  await failure.filter({ hasText: 'This hint identity is already in use.' }).waitFor()
+  assert.equal(await hint.inputValue(), body)
+  assert.equal(await page.locator('.notes .revision-notice').count(), 0)
+  assert(await button(page, 'Queue hint').isEnabled())
+  if (stageOnly) {
+    assert.deepEqual(original.context, { stage: 4 })
+    await hint.fill(`${body} Edited.`)
+    await failure.waitFor({ state: 'detached' })
+  } else assert(original.context.anchor && original.context.revision_sha256)
+  const saved = await queue()
+  assert.equal(saved.status(), 201)
+  const retry = saved.request().postDataJSON()
+  assert.notEqual(retry.idempotency_key, original.idempotency_key)
+  assert.deepEqual(retry.context, original.context)
+  assert.equal(retry.body, stageOnly ? `${body} Edited.` : body)
+  assert.equal((await api(page, path)).body.filter(h => h.body === retry.body).length, 1)
+}
+
+async function rejectVerdict(page, mutate) {
+  const path = `${base}/verdicts`
+  const release = Promise.withResolvers()
+  let changed = false
+  const write = async route => {
+    if (route.request().method() === 'POST') { mutate(); changed = true }
+    await route.continue()
+  }
+  const hold = async route => {
+    if (changed) await release.promise
+    await route.continue()
+  }
+  await page.route(`**${path}`, write)
+  await page.route(`**${base}`, hold)
+  try {
+    expectFailure(page, path, 409)
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'POST'),
+      page.waitForRequest(r => changed && r.method() === 'GET' && r.url().endsWith(base)),
+      click(page, 'Record verdict'),
+    ])
+    assert.equal(response.status(), 409)
+    assert.equal((await response.json()).error, 'integrity_conflict')
+    await page.locator('.notes [role=status]').filter({ hasText: 'Refreshing stage evidence' }).waitFor()
+    assert(await button(page, 'Record verdict').isDisabled())
+    assert.equal(await button(page, 'Review current revision').count(), 0)
+    return response.request().postDataJSON()
+  } finally {
+    release.resolve()
+    await page.unroute(`**${base}`, hold)
+    await page.unroute(`**${path}`, write)
+  }
+}
+async function verdictRecovery(page, runs) {
+  const dir = join(runs, pilotID, '07_referee')
+  const report = join(dir, 'FORMALIST_AUDIT.md')
+  const original = readFileSync(report)
+  await click(page, 'Verdict')
+  await pick(page, 'Review stage', 'Stage 07 · Referee')
+  await pick(page, 'Decision', 'Needs revision')
+  const comments = page.getByLabel('Review comments')
+  await comments.fill('Recheck the updated defense.')
+  const rejected = await rejectVerdict(page, () => appendFileSync(join(dir, 'DEFENSE_RU.md'), '\nUpdated defense.\n'))
+  const notice = page.locator('.notes .revision-notice')
+  await notice.filter({ hasText: 'Stage 07 · Referee · Approved' }).waitFor()
+  await notice.getByText('Updated stage evidence').click()
+  const fingerprint = (await api(page, base)).body.fingerprints[7]
+  assert.notEqual(fingerprint, rejected.fingerprint)
+  await notice.locator('pre').filter({ hasText: fingerprint }).waitFor()
+  await notice.locator('.error[role=alert]').filter({ hasText: 'Artifact conflict' }).waitFor()
+  await capture(page, 'verdict-updated-evidence')
+  assert(await button(page, 'Record verdict').isDisabled())
+  await click(notice, 'Review current revision')
+  assert.equal(await comments.inputValue(), rejected.body)
+  const invalid = await rejectVerdict(page, () => appendFileSync(report, '\nUnbound edit.\n'))
+  assert.deepEqual(invalid, { ...rejected, fingerprint })
+  const failure = page.locator('.notes .error[role=alert]').filter({ hasText: 'Stage 07 · Referee · Integrity conflict' })
+  await failure.waitFor()
+  assert(await button(page, 'Record verdict').isDisabled())
+  assert.equal(await button(page, 'Review current revision').count(), 0)
+  writeFileSync(report, original)
+  await click(failure, 'Retry')
+  await click(notice, 'Review current revision')
+  const [saved] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/verdicts') && r.request().method() === 'POST'), click(page, 'Record verdict')])
+  assert.equal(saved.status(), 201)
+  assert.deepEqual(saved.request().postDataJSON(), invalid)
+  await page.locator('.notes .verdict').filter({ hasText: rejected.body }).waitFor()
+}
+async function draftRecovery(page, runs) {
+  await tab(page, 'Lean')
+  await click(page, 'Annotate declaration')
+  await click(page, 'Hint')
+  await hintCollision(page, base, false)
+  await verdictRecovery(page, runs)
+  await runRow(page, 'BSU T-3').click()
+  await rail(page, 4).click()
+  await click(detail(page), 'Queue hint')
+  await hintCollision(page, '/api/runs/2026-12-bsu-t3-closure-fan', true)
+  await clean(page, 'stage-only hint recovered')
+  await runRow(page, 'BSU T-1').click()
+  await page.locator('.metrics').filter({ hasText: '2 min used' }).waitFor()
+  console.log('Real 409 recovery: rotated hint keys, stage-only edit, delayed verdict refresh, invalid stage and reviewed retry passed')
 }
 async function ownerFlows(owner, advisor, runs) {
   await click(owner, 'Run controls')
@@ -1155,6 +1302,15 @@ async function ownerFlows(owner, advisor, runs) {
   const account = owner.locator('dialog details').filter({ hasText: 'test-advisor' })
   await account.locator('summary').click()
   await account.getByLabel('Disable account').check()
+  // Verify the rebound verdict follows the next real revision on both clients.
+  // Let the file-watch refresh finish before revoking an in-flight session.
+  const rebound = page => page.locator('.event[data-stage="7"] .event-content p').filter({ hasText: 'Verdict: Needs revision' })
+  for (const page of [owner, advisor]) assert.doesNotMatch(await rebound(page).textContent(), /Superseded/)
+  const reads = [owner, advisor].flatMap(page => ['worklog','annotations'].map(endpoint =>
+    page.waitForResponse(r => r.url().endsWith(`${base}/${endpoint}`) && r.ok())))
+  appendFileSync(join(runs, pilotID, '07_referee/DEFENSE_RU.md'), '\nFollow-up revision.\n')
+  await Promise.all(reads)
+  for (const page of [owner, advisor]) await rebound(page).filter({ hasText: 'Superseded' }).waitFor({ state: 'attached' })
   expectFailure(advisor, '/api/auth/me', 401)
   await click(account, 'Update account')
   await button(advisor, 'Sign in').waitFor()
@@ -1293,6 +1449,7 @@ async function inspectOtherRuns(page) {
       await active.waitFor()
       await page.locator('.lean').waitFor()
       assert.match(await active.locator('title').textContent(), /Included in verified solution/)
+      await approvedReview(page, name)
     }
     if (name === 'Quasar GD') await quasar(page)
     await tab(page, 'Paper')
@@ -1326,9 +1483,24 @@ async function inspectOtherRuns(page) {
 async function evidenceChanges(page, runs) {
   const path = join(runs, pilotID, '07_referee/siam_referee_audit.json')
   const report = JSON.parse(readFileSync(path, 'utf8'))
-  for (const [verdict, label] of [['REQUEST_CHANGES','Changes requested'], ['REJECT','Rejected']]) {
-    writeFileSync(path, JSON.stringify({ ...report, verdict }))
-    await page.locator('.event.review[data-stage="7"]').getByText(label, { exact: true }).waitFor()
+  const markdown = join(runs, pilotID, '07_referee/REFEREE_AUDIT.md')
+  const original = readFileSync(markdown, 'utf8')
+  const revise = verdict => {
+    const text = original.replace('Verdict: READY_FOR_ARXIV', `Verdict: ${verdict}`)
+    writeFileSync(markdown, text)
+    writeFileSync(path, JSON.stringify({ ...report, verdict, report_sha256: hash(text) }))
+  }
+  revise('APPROVED_FOR_ARCHIVE')
+  await approvedReview(page, 'BSU T-1', 'Approved for archive')
+  await pick(page, 'Activity filter', 'Needs attention')
+  await page.getByText('Nothing needs attention.').waitFor()
+  for (const [verdict, label] of [
+    ['REQUEST_CHANGES','Changes requested'], ['NEEDS_MAJOR_REVISION','Major revision requested'],
+    ['NEEDS_MINOR_REVISION','Minor revision requested'], ['REJECT','Rejected'], ['APPROVE','Review recorded'],
+  ]) {
+    revise(verdict)
+    await page.locator('.event.review[data-stage="7"] .event-state').filter({ hasText: label }).waitFor()
+    await runRow(page, 'BSU T-1').locator('.dot.review[aria-label="Review"]').waitFor()
     const run = (await api(page, base)).body
     assert.equal(run.stages[6], 'complete')
     assert.equal(run.referee_status.approved, false)
@@ -1336,6 +1508,13 @@ async function evidenceChanges(page, runs) {
     assert.equal(await page.locator('.run-status').innerText(), label)
     assert.equal(await page.locator('.event[data-stage="7"] .status-mark:is(.approved,.complete)').count(), 0)
   }
+  await pick(page, 'Activity filter', 'All')
+  const proof = join(runs, '2026-12-bsu-t3-closure-fan', '04_proof')
+  mkdirSync(proof, { recursive: true })
+  writeFileSync(join(proof, 'run_meta.json'), JSON.stringify({ status: 'budget_exhausted' }))
+  await runRow(page, 'BSU T-3').click()
+  await page.locator('.event.exhausted[data-stage="4"] .event-state').filter({ hasText: 'Budget exhausted' }).waitFor()
+  console.log('Stage 07: bound archive, changes, major/minor revision, rejection, invalid SIAM approval and exception badges passed')
   const tuza = '2026-12-moonshot-tuza-1981'
   writeFileSync(join(runs, tuza, '04_proof/Solution/Presentation.lean'), [
     'def literal : String := "sorry admit"', 'theorem previewGap : 1 = 1 := by',
@@ -1406,9 +1585,10 @@ await withPilot(async env => {
     assert(index.claims.every(c => c.lean_decl === target))
     await owner.locator('.event[data-stage="5"] .takeaway').filter({ hasText: 'Kernel and comparator passed · No proof gaps' }).waitFor()
     assert.equal(await owner.locator('.event .status-mark.complete').count(), 6)
-    assert.equal((await api(owner, base)).body.referee_status.approved, false)
-    await owner.locator('.event.review[data-stage="7"]').getByText('Referee recommends submission').waitFor()
-    assert.equal(await owner.locator('.stage-rail nav button.review').count(), 1)
+    assert.equal((await api(owner, base)).body.referee_status.approved, true)
+    await approvedReview(owner, 'BSU T-1')
+    assert.deepEqual(await owner.locator('.run-row:has(.dot.verified[aria-label="Verified"]) strong').allTextContents(), ['BSU T-1','BSU T-2','Quasar GD'])
+    assert.equal(await owner.locator('.stage-rail nav button.review').count(), 0)
     assert.doesNotMatch(await owner.locator('.event[data-stage="7"]').innerText(), /Ready for arXiv|Passed|Approved/i)
     await resizePanes(owner)
     await matrix(owner, 'owner', 'dark', visuals)
@@ -1425,6 +1605,7 @@ await withPilot(async env => {
     await documents(owner)
     await collaborate(owner, advisor, env.runs)
     await revisionRace(advisor, env.runs)
+    await draftRecovery(advisor, env.runs)
     await ownerFlows(owner, advisor, env.runs)
     await clean(owner, 'logout')
     await clean(advisor, 'session revoked')

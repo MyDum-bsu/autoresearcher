@@ -139,13 +139,16 @@ function StageEvent({ number, filter, threads, verdicts, open, toggle }: {
   const index = number - 1
   const state = outcome(run, index)
   const times = [undefined, run.novelty?.checked_at, run.falsify?.executed_at, undefined, run.audit?.timestamp_utc]
-  const exception = ['invalid', 'partial', 'barrier'].includes(state)
+  const exception = ['invalid', 'partial', 'barrier', 'exhausted', 'review'].includes(state)
+  const badge = exception ? outcomeLabel(run, index) : undefined
+  const takeaway = summary(run, index)
+  const hints = threads.length ? `${threads.length} hint${threads.length === 1 ? '' : 's'}` : ''
   const files = stageFiles(run, number)
   return <details className={`event ${state}`} data-stage={number} open={open}>
     <summary onClick={e => { e.preventDefault(); toggle() }}>
       <StatusMark state={state} /><strong>{stages[index]}</strong>
-      <span className="takeaway">{display(summary(run, index))}{threads.length > 0 && ` · ${threads.length} hint${threads.length === 1 ? '' : 's'}`}</span>
-      {exception && <span className="event-state">{outcomeLabel(run, index)}</span>}
+      <span className="takeaway">{display([takeaway !== badge && takeaway, hints].filter(Boolean).join(' · '))}</span>
+      {badge && <span className={state === 'review' || state === 'exhausted' ? 'event-state warn' : 'event-state'}>{badge}</span>}
       <Timestamp iso={times[index]} /><ChevronDown />
     </summary>
     <div className="event-content">

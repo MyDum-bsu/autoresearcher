@@ -6,15 +6,15 @@ import { contrast as checkContrast } from './visual.mjs'
 import katex from 'katex'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { isDesktop, RequestError, resizeDirections, windowCommand } from '../src/api.ts'
+import { Client, isDesktop, RequestError, resizeDirections, windowCommand } from '../src/api.ts'
 import { paperMacros, renderMath, statementBody } from '../src/math.ts'
 import { layout, paths, scoped } from '../src/graph.ts'
 import { adjacency, relationship } from '../src/model.ts'
 import { landing, resolveSelection } from '../src/study.ts'
 import { availability, confirmationKey, hintThreads, needsAttention, prerequisites, primaryActivity, referencedResults } from '../src/evidence.ts'
-import { currentTarget, defaultIntent, delivery, draftGroup, draftKey, editDraft, hintContext, rebindDraft, sourceTarget, updateDrafts, verdictTarget } from '../src/drafts.ts'
+import { currentTarget, defaultIntent, delivery, draftGroup, draftKey, editDraft, failedDraft, hintContext, rebindDraft, sourceTarget, updateDrafts, verdictTarget } from '../src/drafts.ts'
 import { markdownBlocks, texOutline } from '../src/outline.ts'
-import { code, currentSource, excerpt, gaps, isStale, nodeEvidence, outcome, outcomeLabel, progress, related, restartMessage, sourcePath, stageNumber, status, verified } from '../src/model.ts'
+import { code, currentSource, excerpt, gaps, isStale, nodeEvidence, outcome, outcomeLabel, progress, related, restartMessage, reviewLabel, sourcePath, stageNumber, status, verified } from '../src/model.ts'
 import { display, inlineParts, mathOptions, proxyBase, serverOrigin } from '../src/safety.ts'
 import { accents, contrasts, defaults, planes, presets, readPreferences, tokens } from '../src/theme.ts'
 import { hash, leak, pdfHash, pilotID, target, withPilot } from './pilot.mjs'
@@ -129,12 +129,25 @@ test('approval is never inferred from artifact completeness, a recommendation or
     [{ approved: false, referee_verdict: 'READY_FOR_ARXIV' }, 'Referee recommends submission'],
     [{ approved: false, formalist_verdict: 'REJECT', referee_verdict: 'APPROVE' }, 'Rejected'],
     [{ approved: false, referee_verdict: 'REQUEST_CHANGES' }, 'Changes requested'],
+    [{ approved: false, referee_verdict: 'NEEDS_MAJOR_REVISION' }, 'Major revision requested'],
+    [{ approved: false, referee_verdict: 'NEEDS_MINOR_REVISION' }, 'Minor revision requested'],
+    [{ approved: false, formalist_verdict: 'APPROVE', referee_verdict: 'APPROVE' }, 'Review recorded'],
+    [{ approved: false, formalist_verdict: 'REJECT', referee_verdict: 'READY_FOR_ARXIV' }, 'Rejected'],
+    [{ approved: false, formalist_verdict: 'APPROVE', referee_verdict: 'APPROVED_FOR_ARCHIVE' }, 'Review recorded'],
   ]) {
     const sample = { ...run, referee_status }
     assert.equal(outcome(sample, 6), 'review')
     assert.equal(outcomeLabel(sample, 6), label)
     assert.doesNotMatch(progress(sample), /Passed|Approved|7\/7/)
     assert.equal(status(sample), 'Review')
+    assert.equal(needsAttention(sample, 7), true)
+  }
+  for (const [verdict, label] of [['READY_FOR_ARXIV','Referee recommends submission'], ['APPROVED_FOR_ARCHIVE','Approved for archive']]) {
+    const sample = { ...run, referee_status: { approved: true, formalist_verdict: 'APPROVE', referee_verdict: verdict } }
+    assert.equal(reviewLabel(sample.referee_status), label)
+    assert.equal(outcome(sample, 6), 'approved')
+    assert.equal(status(sample), 'Verified')
+    assert.equal(needsAttention(sample, 7), false)
   }
   const approved = { ...run, referee_status: { approved: true } }
   assert.equal(outcomeLabel(approved, 6), 'Approved')
@@ -228,6 +241,71 @@ test('sign-in failures distinguish invalid credentials from retryable limits wit
   assert.match(new RequestError(429, 'login_rate_limited', '287').message, /Too many.+287 s/)
   assert.match(new RequestError(503, 'auth_busy', '2').message, /busy.+2 s/)
   assert.doesNotMatch(new RequestError(500, 'private detail', 'not a duration').message, /private|duration/)
+})
+
+test('HTTP 409 preserves the server code without reflecting malformed or unknown errors', async t => {
+  const client = new Client('', {}, assert.fail, assert.fail)
+  const responses = ['stale_revision','idempotency_conflict','runs_readonly','integrity_conflict','unknown_code',undefined,null,42]
+  let body
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { status: 409 }))
+  for (const value of responses) {
+    body = JSON.stringify({ error: value })
+    await assert.rejects(client.get('/runs'), error => {
+      assert(error instanceof RequestError)
+      assert.equal(error.status, 409)
+      assert.equal(error.code, typeof value === 'string' ? value : '')
+      assert.doesNotMatch(error.message, /unknown_code/)
+      return true
+    })
+  }
+  body = 'not JSON'
+  await assert.rejects(client.get('/runs'), { status: 409, code: '' })
+})
+
+test('only a stale file revision enters source review; collisions rotate keys, uncertain retries keep them', () => {
+  const file = { stage: 4, anchor: '04_proof/Solution/F.lean', revision_sha256: 'old' }
+  const stage = { stage: 4, anchor: '', revision_sha256: '' }
+  for (const target of [file, stage]) {
+    const draft = { runId: 'run', intent: 'Hint', target, body: 'Try induction.', busy: true, idempotencyKey: 'pending' }
+    for (const code of ['idempotency_conflict','runs_readonly','integrity_conflict','']) {
+      const failed = failedDraft(draft, new RequestError(409, code))
+      assert.equal(failed.busy, false)
+      assert.equal(failed.body, draft.body)
+      assert(!failed.conflict && failed.error)
+      assert.doesNotMatch(failed.error, /Source changed/)
+      assert.equal(failed.idempotencyKey, code === 'idempotency_conflict' ? undefined : 'pending')
+      assert(!editDraft(failed, 'Edited').error)
+    }
+    assert.equal(failedDraft(draft, new Error()).idempotencyKey, 'pending')
+    assert(!failedDraft(draft, { status: 409, code: 'stale_revision' }).conflict)
+    const stale = failedDraft(draft, new RequestError(409, 'stale_revision'))
+    if (target === file) {
+      assert.equal(stale.conflict, 'source')
+      assert.equal(editDraft(stale, 'Edited').conflict, 'source')
+    } else {
+      assert(!stale.conflict && stale.error)
+      assert.doesNotMatch(stale.error, /Source changed/)
+      assert(!editDraft(stale, 'Edited').error)
+    }
+  }
+})
+
+test('verdict conflicts require fresh, complete stage evidence and an explicit rebind', () => {
+  const run = { stages: Array(7).fill('complete'), fingerprints: { 7: 'old' } }
+  const draft = { runId: 'run', intent: 'Verdict', target: verdictTarget(run, 7), decision: 'approve', body: 'Checked' }
+  run.fingerprints[7] = 'new'
+  for (const code of ['stale_revision','integrity_conflict']) {
+    const failed = failedDraft(draft, new RequestError(409, code))
+    assert.equal(failed.conflict, 'verdict')
+    assert.equal(editDraft(failed, 'Edited').conflict, 'verdict')
+    assert.equal(failed.target.revision_sha256, 'old')
+    const revised = rebindDraft(failed, currentTarget(run, {}, failed.target))
+    assert(!revised.conflict && !revised.error)
+    assert.equal(revised.target.revision_sha256, 'new')
+    assert.equal(revised.decision, 'approve')
+  }
+  run.stages[6] = 'invalid'
+  assert.equal(currentTarget(run, {}, draft.target), undefined)
 })
 
 test('desktop connections accept only a server origin and an isolated loopback capability', () => {
@@ -432,6 +510,7 @@ test('live scanner: all pilot bindings, BSU T-1 20/54/3, Wave 1 and physical lin
   const list = (await get('')).runs
   assert.deepEqual(list.map(code), ['BSU T-1','BSU T-2','BSU T-3','Tuza 1981','Quasar GD'])
   assert.deepEqual(list.slice(0,4).map(stageNumber), [7,7,3,4])
+  assert.deepEqual(list.filter(r => status(r) === 'Verified').map(code), ['BSU T-1','BSU T-2','Quasar GD'])
   for (const item of list) {
     const run = await get(`/${item.id}`)
     const index = await get(`/${item.id}/lean`)
@@ -445,7 +524,12 @@ test('live scanner: all pilot bindings, BSU T-1 20/54/3, Wave 1 and physical lin
     if (run.stages[6] === 'complete') {
       assert(run.formalist && run.referee)
       assert.deepEqual(run.referee_status, item.referee_status)
-      assert.equal(run.referee_status.approved, run.formalist.verdict === 'APPROVE' && run.referee.verdict === 'APPROVE')
+      assert.equal(run.formalist.verdict, 'APPROVE')
+      assert.equal(run.referee.verdict, 'READY_FOR_ARXIV')
+      assert.equal(run.referee_status.approved, true)
+      assert.equal(outcome(run, 6), 'approved')
+      assert.equal(needsAttention(run, 7), false)
+      assert.equal(reviewLabel(run.referee_status), 'Referee recommends submission')
     }
     const initial = landing(run)
     const { node } = resolveSelection(run, index, initial.selection)

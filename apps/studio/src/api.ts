@@ -53,11 +53,13 @@ const errors: Record<string, string> = {
   body_too_large: 'This submission exceeds the size limit.',
 }
 export class RequestError extends Error {
-  status: number
-  constructor(status: number, code: string, retry?: string | null) {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code = '', retry?: string | null) {
     const hint = retry && /^\d+$/.test(retry) ? ` Try again in ${retry} s.` : ''
-    super((errors[code] ?? `Request failed (${status}). Please retry.`) + hint)
+    super((Object.hasOwn(errors, code) ? errors[code] : `Request failed (${status}). Please retry.`) + hint)
     this.status = status
+    this.code = code
   }
 }
 export const message = (error: unknown) => error instanceof RequestError ? error.message : 'Connection failed. Check the server and retry.'
@@ -68,7 +70,8 @@ async function request(base: string, path: string, options: RequestInit = {}) {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    throw new RequestError(response.status, body?.error, response.headers.get('Retry-After'))
+    const code = typeof body?.error === 'string' ? body.error : ''
+    throw new RequestError(response.status, code, response.headers.get('Retry-After'))
   }
   return response
 }

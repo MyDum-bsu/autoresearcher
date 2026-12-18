@@ -92,12 +92,14 @@ export type Outcome = keyof typeof stageLabel
 
 // Review artifacts can be complete without either reviewer endorsing the result.
 export function reviewLabel(review?: RefereeStatus) {
-  if (review?.approved === true) return 'Approved'
   const verdicts = [review?.formalist_verdict, review?.referee_verdict]
   if (verdicts.some(v => v === 'REJECT' || v === 'REJECTED')) return 'Rejected'
+  if (verdicts.includes('NEEDS_MAJOR_REVISION')) return 'Major revision requested'
+  if (verdicts.includes('NEEDS_MINOR_REVISION')) return 'Minor revision requested'
   if (verdicts.some(v => v === 'REQUEST_CHANGES' || v === 'NEEDS_REVISION' || v === 'CHANGES_REQUESTED')) return 'Changes requested'
   if (review?.referee_verdict === 'READY_FOR_ARXIV') return 'Referee recommends submission'
-  return 'Review recorded'
+  if (review?.approved !== true) return 'Review recorded'
+  return review.referee_verdict === 'APPROVED_FOR_ARCHIVE' ? 'Approved for archive' : 'Approved'
 }
 // The scanner groups a documented obstruction and an exhausted budget under
 // one artifact state. Only the detail payload can distinguish them.
@@ -130,8 +132,7 @@ export function progress(run: StageSnapshot) {
   if (run.running === true) return 'Computation active'
   if (run.stages[2] === 'partial' && run.falsify === null) return 'Falsification receipt missing'
   if (at('partial')) return `${at('partial')} incomplete`
-  const review = reviewLabel(run.referee_status)
-  if (outcome(run, 6) === 'review' && review !== 'Referee recommends submission') return review
+  if (outcome(run, 6) === 'review') return reviewLabel(run.referee_status)
   if (run.historical_complete) return 'Kernel verified'
   if (run.stages[2] === 'complete' && run.stages[3] === 'missing') return 'Awaiting proof · Admitted'
   return at('missing') ? `Awaiting ${at('missing')}` : `${completed(run)}/${stages.length} stages complete`
