@@ -607,7 +607,12 @@ func (r *snapshot) buildBindings() bool {
 func (r *snapshot) bindPaperFiles(pdfHash, texHash, htmlFile, htmlHash string) bool {
 	pdf := r.bound(6, pdfFile, pdfHash)
 	tex := r.bound(6, texFile, texHash)
-	html := htmlHash == "" || r.bound(6, htmlFile, htmlHash)
+	html := false
+	if htmlHash == "" {
+		r.invalid(6, buildFile)
+	} else {
+		html = r.bound(6, htmlFile, htmlHash)
+	}
 	if pdf && !bytes.HasPrefix(r.raw[pdfFile], []byte("%PDF-")) {
 		r.invalid(6, pdfFile)
 		return false

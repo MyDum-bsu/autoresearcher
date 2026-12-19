@@ -256,10 +256,16 @@ func TestScannerPaperBuildBindings(t *testing.T) {
 			x.json(t, buildFile, meta)
 			invalid(buildFile)
 
+			savedHTML := string(clean.raw[tc.html])
+			savedHash := meta[tc.htmlField]
 			meta["schema_version"], meta[tc.htmlField] = tc.schema, ""
 			mustOK(t, os.Remove(x.path(tc.html)))
 			x.json(t, buildFile, meta)
-			equal(t, scanned(t, s, x.id).Stages[5], "complete")
+			invalid(buildFile)
+
+			// Restore the bound HTML so the PDF header check is tested in isolation.
+			x.write(t, tc.html, savedHTML)
+			meta[tc.htmlField] = savedHash
 			// A matching digest alone cannot turn arbitrary bytes into a PDF.
 			x.write(t, pdfFile, "not a PDF")
 			meta["paper_pdf_sha256"] = x.digest(t, pdfFile)
