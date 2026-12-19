@@ -2,7 +2,9 @@ package studio
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +13,10 @@ import (
 	"time"
 
 	"autoresearcher/internal/admission"
+	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
 	"autoresearcher/internal/pipeline"
+	"autoresearcher/internal/tablecheck"
 	"autoresearcher/internal/v6/verifier"
 )
 
@@ -108,21 +113,108 @@ func TestAdapterCapabilitiesAndConfiguration(t *testing.T) {
 	}
 }
 
-// Offline, signed Stage 1–3 fixture with the pipeline's real proof/receipt
-// layout. Stage 6 must be checked by pipeline.Check, not the Studio scanner.
-func completePaperFixture(t *testing.T, x exampleRun) {
+func (x exampleRun) paperProof(t *testing.T) paper.ProofProfile {
 	t.Helper()
-	x.paper(t)
+	x.proof(t)
 	x.json(t, metaFile, pipeline.RunMeta{Status: "proved", WallMinutes: 1, ProverFamily: x.signed.P.ProverFamily})
-	x.json(t, auditFile, verifier.Receipt{SchemaVersion: "ar-v6.audit.v1", Status: "verified", SandboxBackend: "bwrap-unshare-net", SandboxEnforced: true,
+	receipt := verifier.Receipt{SchemaVersion: "ar-v6.audit.v1", Status: "verified", SandboxBackend: "bwrap-unshare-net", SandboxEnforced: true,
 		ComparatorPass: true, LeancheckerPass: true, LeanVersion: "Lean 4", ChallengePath: admission.ChallengePath, ChallengeSHA256: x.signed.P.ChallengeSHA256,
 		TargetDecl: exampleTarget, ChallengeDecl: "Example.square", ResolvedGoalDecl: "Example.square", ResolvedProofDecl: exampleTarget,
-		SolutionFiles: []verifier.FileDigest{{Path: "Solution/Core/Main.lean", SHA256: x.digest(t, mainSolution), LOC: 5}}, Axioms: []string{}, TimestampUTC: time.Now().UTC().Format(time.RFC3339)})
+		SolutionFiles: []verifier.FileDigest{{Path: "Solution/Core/Main.lean", SHA256: x.digest(t, mainSolution), LOC: 5}}, Axioms: []string{}, TimestampUTC: time.Now().UTC().Format(time.RFC3339)}
+	x.json(t, auditFile, receipt)
+	root, err := os.OpenRoot(x.path(""))
+	mustOK(t, err)
+	defer root.Close()
+	profile, err := paper.AnalyzeProof(root, receipt)
+	mustOK(t, err)
+	return profile
+}
+
+// Only the ephemeral router and C0 keys belong in this test's external trust root.
+func (x exampleRun) paperSigner(t *testing.T) func(novelty.V3Domain, any) []byte {
+	t.Helper()
+	trust := filepath.Dir(x.policy)
+	mustOK(t, os.Chmod(trust, 0700))
+	mustOK(t, os.Mkdir(filepath.Join(trust, "keys"), 0700))
+	for role, name := range map[string]string{"sweep": "sweep", "redteam-openai": "openai"} {
+		key := base64.StdEncoding.EncodeToString(x.signed.K.Priv[name])
+		mustOK(t, os.WriteFile(filepath.Join(trust, "keys", role+".ed25519"), []byte(key+"\n"), 0600))
+	}
+	return func(domain novelty.V3Domain, payload any) []byte {
+		t.Helper()
+		sig, err := novelty.SignV3(trust, x.signed.K.P, domain, payload)
+		mustOK(t, err)
+		return sig
+	}
+}
+
+func paperDefense(profile paper.ProofProfile) string {
+	var text strings.Builder
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&text, "## %d. Раздел защиты\n%s\n", i, strings.Repeat("Формула квадрата суммы верна для всех натуральных чисел, включая нуль. ", 3))
+		if i == 2 {
+			fmt.Fprintf(&text, "Цель `%s`, проверка %s.\n", profile.TargetDecl, profile.AuditReceiptSHA256)
+		}
+	}
+	text.WriteString("Вопрос 1: Как? Ответ: Раскрываем скобки.\nВопрос 2: Для кого? Ответ: Для всех натуральных чисел.\nВопрос 3: Нуль включён? Ответ: Да.\n")
+	return text.String()
+}
+
+// Seal a single passing C0 attempt. Stage 6 is checked by pipeline.Check,
+// not by the Studio scanner or an archival replay.
+func completePaperFixture(t *testing.T, x exampleRun) {
+	t.Helper()
+	const (
+		profileFile = "06_paper/proof_profile.json"
+		modeFile    = "06_paper/mode_decision.json"
+		refsFile    = "06_paper/references.bib"
+		pageFile    = "06_paper/pages/page-01.png"
+	)
+	profile := x.paperProof(t)
+	sign := x.paperSigner(t)
+	mode := paper.ModeDecision{
+		SchemaVersion: paper.ModeDecisionSchema, VenueProfile: "formal-math", ProofProfileSHA256: x.json(t, profileFile, profile),
+		Family: "openai", Model: "gpt-6.3-astra-persistent", SessionID: "router", Mode: paper.FullProof,
+		Rationale: "The expansion fits in the main text.", ProofAllocation: paper.ProofAllocation{MainText: []string{profile.ResolvedProofDecl}},
+	}
+	x.json(t, modeFile, paper.ModeDecisionEnvelope{Decision: mode, Signature: sign(novelty.V3ModeDecision, mode)})
+	x.write(t, texFile, `\begin{theorem}\label{thm:1}The square identity holds.\end{theorem}`)
 	x.write(t, pdfFile, "%PDF-1.7\n"+strings.Repeat("x", 1025)+"\n%%EOF\n")
-	x.write(t, explorerFile, x.signed.P.ChallengeSHA256)
-	x.json(t, claimsFile, pipeline.ClaimMap{SchemaVersion: "ar.claim_map.v1", Claims: []pipeline.Claim{{PaperClaimID: "main", TeXLabel: "thm:1", LeanDecl: exampleTarget, AuditReceiptSHA256: x.digest(t, auditFile)}}})
-	x.json(t, buildFile, pipeline.BuildMeta{SchemaVersion: "ar.paper_build.v1", PaperTeXSHA256: x.digest(t, texFile), PaperPDFSHA256: x.digest(t, pdfFile), ExplorerHTMLSHA256: x.digest(t, explorerFile), TableChecks: []pipeline.TableCheck{}})
-	x.bindReviews(t)
+	x.write(t, pageFile, "\x89PNG\r\n\x1a\n-page-1")
+	x.write(t, refsFile, "@article{square,title={Square identity},doi={10.1234/square}}\n")
+	x.write(t, defenseFile, paperDefense(profile))
+	const draft = `<script>const data = {"challenge_sha256":%q,"audit_receipt_sha256":%q,"audit_status":"pending_pc","statement_audit_sha256":""};</script>`
+	x.write(t, draftHTMLFile, fmt.Sprintf(draft, profile.ChallengeSHA256, profile.AuditReceiptSHA256))
+	claim := pipeline.Claim{PaperClaimID: "main", TeXLabel: "thm:1", LeanDecl: exampleTarget, AuditReceiptSHA256: profile.AuditReceiptSHA256}
+	x.json(t, claimsFile, pipeline.ClaimMap{SchemaVersion: "ar.claim_map.v1", Claims: []pipeline.Claim{claim}})
+
+	inputs := map[string]string{}
+	for _, name := range []string{auditFile, texFile, admission.ExtractsPath, claimsFile, modeFile, profileFile, refsFile, defenseFile} {
+		inputs[name] = x.digest(t, name)
+	}
+	meta := paper.BuildMetaV2{
+		SchemaVersion: paper.BuildMetaV2Schema, VenueProfile: mode.VenueProfile, ProofProfileSHA256: inputs[profileFile], ModeDecisionSHA256: inputs[modeFile],
+		PaperTeXSHA256: inputs[texFile], PaperPDFSHA256: x.digest(t, pdfFile), ExplorerDraftSHA256: x.digest(t, draftHTMLFile),
+		ClaimMapSHA256: inputs[claimsFile], DefenseRUSHA256: inputs[defenseFile], ReferencesBibSHA256: inputs[refsFile], SourceExtractsSHA256: inputs[admission.ExtractsPath],
+		TableMetricsSHA256: x.json(t, tablesFile, tablecheck.Metrics{Version: "ar.metrics.v1"}),
+	}
+	meta.BibVerificationSHA256 = x.json(t, "06_paper/bib_verification.json", paper.BibVerification{
+		SchemaVersion: paper.BibVerificationSchema, PaperTeXSHA256: meta.PaperTeXSHA256, ReferencesBibSHA256: meta.ReferencesBibSHA256,
+		SourceExtractsSHA256: meta.SourceExtractsSHA256, Entries: map[string]paper.BibEntryResult{
+			"square": {BibKey: "square", CanonicalID: "doi:10.1234/square", Title: "Square identity", Verified: true},
+		},
+	})
+	pages := []paper.PageRender{{Page: 1, Path: pageFile, SHA256: x.digest(t, pageFile)}}
+	meta.PDFVisualLintSHA256 = x.json(t, "06_paper/pdf_visual_lint.json", paper.PDFVisualLint{
+		SchemaVersion: paper.PDFVisualLintSchema, PaperTeXSHA256: meta.PaperTeXSHA256, PaperPDFSHA256: meta.PaperPDFSHA256, PageCount: len(pages), Pages: pages,
+	})
+	attempt := paper.Contour0AttemptReceipt{SchemaVersion: paper.Contour0AttemptSchema, RunID: x.id, Round: 1, Attempt: 1, InputSHA256: inputs, Status: paper.C0Pass}
+	attempt.Signature = sign(novelty.V3Contour0Receipt, attempt)
+	receipt := paper.Contour0Receipt{
+		SchemaVersion: paper.Contour0ReceiptSchema, RunID: x.id, Round: 1, C0Status: paper.C0Pass, SecretRedactionChecked: true, Pages: pages,
+		C0AttemptSHA256: x.json(t, "07_referee/rounds/r1/c0_attempt_1.json", attempt), BuildMetaSHA256: x.json(t, buildFile, meta),
+	}
+	x.json(t, "06_paper/contour0_receipt.json", paper.Contour0Envelope{Receipt: receipt, Signature: sign(novelty.V3Contour0Receipt, receipt)})
 }
 
 func TestPaperRequiresStageSixCheck(t *testing.T) {
@@ -135,6 +227,8 @@ func TestPaperRequiresStageSixCheck(t *testing.T) {
 	report, err := pipeline.Check(t.Context(), pipeline.CheckOptions{RunDir: l.RunDir, PolicyPath: x.policy, ThroughStage: 6})
 	mustOK(t, err)
 	equal(t, report.Status, "PASS")
+	equal(t, report.Mode, "live")
+	equal(t, report.ThroughStage, 6)
 	mustOK(t, a.Start(t.Context(), l))
 	recordedArgs(t, "--run-dir", l.RunDir, "--no-external-publish")
 	x.write(t, pdfFile, "%PDF-bad")

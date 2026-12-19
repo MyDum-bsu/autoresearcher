@@ -16,6 +16,7 @@ import (
 	"autoresearcher/internal/admission"
 	"autoresearcher/internal/admission/testdata/runfixture"
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
 	"autoresearcher/internal/pipeline"
 	"autoresearcher/internal/v6/verifier"
 )
@@ -75,6 +76,9 @@ func TestPilotOracle(t *testing.T) {
 		r := scanned(t, s, id)
 		if !r.IntegrityOK {
 			t.Fatalf("%s: %+v", id, r.Issues)
+		}
+		if r.Files[buildFile] != "" {
+			equal(t, r.Stages[5], "complete")
 		}
 		data, err := json.Marshal(projection([]any{r, r.lean, r.milestones()}))
 		mustOK(t, err)
@@ -142,11 +146,12 @@ func (x exampleRun) write(t *testing.T, name, body string) {
 	mustOK(t, os.MkdirAll(filepath.Dir(path), 0700))
 	mustOK(t, os.WriteFile(path, []byte(body), 0600))
 }
-func (x exampleRun) json(t *testing.T, name string, v any) {
+func (x exampleRun) json(t *testing.T, name string, v any) string {
 	t.Helper()
 	data, err := novelty.Canonical(v)
 	mustOK(t, err)
 	x.write(t, name, string(data))
+	return sha(data)
 }
 func (x exampleRun) digest(t *testing.T, name string) string {
 	t.Helper()
@@ -192,7 +197,10 @@ func (x exampleRun) paper(t *testing.T) {
 	x.json(t, claimsFile, claims)
 	x.write(t, tablesFile, `{"tables":[],"scalars":[]}`)
 	x.write(t, explorerFile, "fixture")
-	x.json(t, buildFile, pipeline.BuildMeta{PaperPDFSHA256: x.digest(t, pdfFile), PaperTeXSHA256: x.digest(t, texFile), ExplorerHTMLSHA256: x.digest(t, explorerFile)})
+	x.json(t, buildFile, pipeline.BuildMeta{
+		SchemaVersion: "ar.paper_build.v1", PaperPDFSHA256: x.digest(t, pdfFile),
+		PaperTeXSHA256: x.digest(t, texFile), ExplorerHTMLSHA256: x.digest(t, explorerFile),
+	})
 	x.write(t, formalReport, "Formal, session `private-locator`\nAPPROVE\n")
 	x.write(t, refereeReport, "Reviewed by HC-SPACE on cloud-hub /home/other/host\n")
 	x.write(t, defenseFile, strings.Repeat("Доказательство. ", 20)+" ssh bb cloud-worker")
@@ -204,6 +212,60 @@ func (x exampleRun) bindReviews(t *testing.T) {
 	b := pipeline.Bindings{PaperPDFSHA256: x.digest(t, pdfFile), PaperTeXSHA256: x.digest(t, texFile), ClaimMapSHA256: x.digest(t, claimsFile), AuditReceiptSHA256: x.digest(t, auditFile)}
 	for receipt, report := range map[string]string{formalFile: formalReport, refereeFile: refereeReport} {
 		x.json(t, receipt, pipeline.Review{Bindings: b, ReportSHA256: x.digest(t, report), SessionID: "private-locator"})
+	}
+}
+
+func TestScannerPaperBuildBindings(t *testing.T) {
+	for _, tc := range []struct{ schema, html, htmlField string }{
+		{"ar.paper_build.v1", explorerFile, "explorer_html_sha256"},
+		{paper.BuildMetaV2Schema, draftHTMLFile, "explorer_draft_sha256"},
+	} {
+		t.Run(tc.schema, func(t *testing.T) {
+			x := newExample(t)
+			if tc.schema == paper.BuildMetaV2Schema {
+				completePaperFixture(t, x)
+				x.write(t, explorerFile, "separate Stage 7 explorer")
+			} else {
+				x.paper(t)
+			}
+			s := scannerAt(t, x.dir, x.policy)
+			clean := scanned(t, s, x.id)
+			equal(t, clean.Stages[5], "complete")
+			equal(t, clean.IntegrityOK, true)
+			invalid := func(name string) {
+				t.Helper()
+				r := scanned(t, s, x.id)
+				equal(t, r.Stages[5], "invalid")
+				equal(t, r.bad[name], true)
+			}
+			for _, name := range []string{pdfFile, texFile, tc.html} {
+				original := string(clean.raw[name])
+				x.write(t, name, original+" ")
+				invalid(name)
+				x.write(t, name, original)
+			}
+
+			var meta map[string]any
+			mustOK(t, json.Unmarshal(clean.raw[buildFile], &meta))
+			equal[any](t, meta["schema_version"], tc.schema)
+			meta["unexpected"] = true
+			x.json(t, buildFile, meta)
+			invalid(buildFile)
+			delete(meta, "unexpected")
+			meta["schema_version"] = "ar.paper_build.v99"
+			x.json(t, buildFile, meta)
+			invalid(buildFile)
+
+			meta["schema_version"], meta[tc.htmlField] = tc.schema, ""
+			mustOK(t, os.Remove(x.path(tc.html)))
+			x.json(t, buildFile, meta)
+			equal(t, scanned(t, s, x.id).Stages[5], "complete")
+			// A matching digest alone cannot turn arbitrary bytes into a PDF.
+			x.write(t, pdfFile, "not a PDF")
+			meta["paper_pdf_sha256"] = x.digest(t, pdfFile)
+			x.json(t, buildFile, meta)
+			invalid(pdfFile)
+		})
 	}
 }
 

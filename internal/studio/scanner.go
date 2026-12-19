@@ -22,6 +22,7 @@ import (
 
 	"autoresearcher/internal/admission"
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
 	"autoresearcher/internal/pipeline"
 	"autoresearcher/internal/v6/verifier"
 )
@@ -37,6 +38,7 @@ const (
 	texFile       = "06_paper/paper.tex"
 	pdfFile       = "06_paper/paper.pdf"
 	explorerFile  = "06_paper/explorer/index.html"
+	draftHTMLFile = "06_paper/explorer/draft.html"
 	claimsFile    = "06_paper/claim_map.json"
 	tablesFile    = "06_paper/table_metrics.json"
 	formalFile    = "07_referee/formalist_audit.json"
@@ -57,7 +59,7 @@ var (
 		{admission.ProblemPath, admission.ChallengePath}, {admission.ClearancePath},
 		{admission.ScriptPath, admission.ReceiptPath, admission.ScorecardPath},
 		{guardFile, metaFile, waveFile, barrierFile}, {auditFile},
-		{buildFile, pdfFile, texFile, claimsFile, tablesFile, explorerFile},
+		{buildFile, pdfFile, texFile, claimsFile, tablesFile, explorerFile, draftHTMLFile},
 		{formalFile, formalReport, refereeFile, refereeReport, defenseFile},
 	}
 )
@@ -353,7 +355,7 @@ func (r *snapshot) set(stage int, status string) {
 }
 
 func artifactLimit(name string) int64 {
-	if name == pdfFile || name == explorerFile {
+	if name == pdfFile || name == explorerFile || name == draftHTMLFile {
 		return 128 << 20
 	}
 	return 32 << 20
@@ -585,19 +587,32 @@ func (r *snapshot) index() {
 }
 
 func (r *snapshot) buildBindings() bool {
-	var build pipeline.BuildMeta
-	if !r.decode(6, buildFile, &build) {
+	raw, ok := r.raw[buildFile]
+	if !ok {
 		return false
 	}
-	pdf := r.bound(6, pdfFile, build.PaperPDFSHA256)
-	tex := r.bound(6, texFile, build.PaperTeXSHA256)
-	if build.ExplorerHTMLSHA256 != "" && !r.bound(6, explorerFile, build.ExplorerHTMLSHA256) {
+	var legacy pipeline.BuildMeta
+	if novelty.Decode(raw, &legacy) == nil && legacy.SchemaVersion == "ar.paper_build.v1" {
+		return r.bindPaperFiles(legacy.PaperPDFSHA256, legacy.PaperTeXSHA256, explorerFile, legacy.ExplorerHTMLSHA256)
+	}
+	var build paper.BuildMetaV2
+	if novelty.Decode(raw, &build) != nil || build.SchemaVersion != paper.BuildMetaV2Schema {
+		r.invalid(6, buildFile)
 		return false
 	}
+	// V2 seals the draft at Stage 6. Stage 7 can replace index.html independently.
+	return r.bindPaperFiles(build.PaperPDFSHA256, build.PaperTeXSHA256, draftHTMLFile, build.ExplorerDraftSHA256)
+}
+
+func (r *snapshot) bindPaperFiles(pdfHash, texHash, htmlFile, htmlHash string) bool {
+	pdf := r.bound(6, pdfFile, pdfHash)
+	tex := r.bound(6, texFile, texHash)
+	html := htmlHash == "" || r.bound(6, htmlFile, htmlHash)
 	if pdf && !bytes.HasPrefix(r.raw[pdfFile], []byte("%PDF-")) {
 		r.invalid(6, pdfFile)
+		return false
 	}
-	return pdf && tex
+	return pdf && tex && html
 }
 
 func (r *snapshot) paper() {
