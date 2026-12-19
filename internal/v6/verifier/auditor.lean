@@ -38,6 +38,16 @@ def exprAlphaEq : Expr → Expr → Bool
   | .proj s1 i1 e1, .proj s2 i2 e2 => s1 == s2 && i1 == i2 && exprAlphaEq e1 e2
   | _, _ => false
 
+/-- Lean 4.35 emits a partial compiler helper even for total recursive definitions.
+    A real `partial def` has an opaque parent, not a safe definition. -/
+def isBenignCompilerUnsafeRec (env : Environment) (modIdx : ModuleIdx) (n : Name) : Bool := Id.run do
+  let .str parent "_unsafe_rec" := n | return false
+  unless env.getModuleIdxFor? parent == some modIdx do return false
+  let some (.defnInfo di) := env.find? parent | return false
+  let some (.defnInfo hi) := env.find? n | return false
+  return di.safety == .safe && hi.safety == .partial &&
+    hi.levelParams == di.levelParams && exprAlphaEq hi.type di.type
+
 /-- Peel outer `forallE` binders and return `(binders, returnType)`. -/
 def peelForallBindersAux (acc : Array (Name × Expr × BinderInfo)) :
     Expr → Array (Name × Expr × BinderInfo) × Expr
@@ -333,17 +343,19 @@ def runAudit (cli : CliArgs) : IO UInt32 := do
 
   for idx in allLocalMods do
     for n in env.header.moduleData[idx.toNat]!.constNames do
-      worklist := worklist.push n
-      let ns := n.toString
-      if ns.endsWith "._unsafe_rec" then
-        return ← reject "FORBIDDEN_CONSTRUCT" s!"partial_unsafe_rec:{n}"
+      -- Compiler helpers are not closure roots. Step 5 still rejects any reachable helper.
+      let benignHelper := isBenignCompilerUnsafeRec env idx n
+      if !benignHelper then
+        worklist := worklist.push n
+        if n.toString.endsWith "._unsafe_rec" then
+          return ← reject "FORBIDDEN_CONSTRUCT" s!"partial_unsafe_rec:{n}"
       match env.find? n with
       | some (.axiomInfo _) =>
         return ← reject "UNAPPROVED_AXIOM" s!"local_axiom:{n}"
       | some ci =>
         if ci.isUnsafe then
           return ← reject "FORBIDDEN_CONSTRUCT" s!"unsafe:{n}"
-        if ci.isPartial then
+        if !benignHelper && ci.isPartial then
           return ← reject "FORBIDDEN_CONSTRUCT" s!"partial:{n}"
       | none => pure ()
       if Lean.isExtern env n then

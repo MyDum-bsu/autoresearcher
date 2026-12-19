@@ -59,6 +59,11 @@ Subcommands:
   admit          Evaluate intake, novelty and signed falsification for proof admission
   trust-init     Provision external signing keys, policy and Herdr review runners
   proof-run      Launch a live admitted proof with active wall, wave and stall limits
+  paper-run      Draft, check and sequentially referee a verified proof (internal only)
+  paper-override-sign Sign one eligible owner exception for a pending paper decision
+  proof-profile  Inspect the verified Lean declaration and tactic inventory
+  bib-verify     Check manuscript citations and bibliography against live registries
+  pdf-lint       Compile and inspect manuscript layout in an isolated workspace
   pipeline-check Check research handoffs through stage 1..7 (live or read-only archival)
   verify         Zero-drift Mathlib 4 Lean verifier (Challenge.lean + Solution/ + leanchecker)
   repair         APOLLO cheap-first tactic repair cascade
@@ -104,24 +109,29 @@ type runConfig struct {
 type commandHandler func(context.Context, []string, runConfig) (int, error)
 
 var subcommands = map[string]commandHandler{
-	"version":        func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
-	"novelty-check":  cmdNoveltyCheck,
-	"novelty-doctor": cmdNoveltyDoctor,
-	"falsify-run":    cmdFalsifyRun,
-	"admit":          cmdAdmit,
-	"trust-init":     cmdTrustInit,
-	"proof-run":      cmdProofRun,
-	"pipeline-check": cmdPipelineCheck,
-	"verify":         cmdVerify,
-	"repair":         cmdRepair,
-	"compress":       cmdCompress,
-	"track":          func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTrack(args, cfg) },
-	"telemetry":      cmdTelemetry,
-	"stats":          func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdStats(args, cfg) },
-	"table-check":    func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTableCheck(args, cfg) },
-	"explore":        func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdExplore(args, cfg) },
-	"publish":        cmdPublish,
-	"loop":           cmdLoop,
+	"version":             func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdVersion(args, cfg) },
+	"novelty-check":       cmdNoveltyCheck,
+	"novelty-doctor":      cmdNoveltyDoctor,
+	"falsify-run":         cmdFalsifyRun,
+	"admit":               cmdAdmit,
+	"trust-init":          cmdTrustInit,
+	"proof-run":           cmdProofRun,
+	"paper-run":           cmdPaperRun,
+	"paper-override-sign": cmdPaperOverrideSign,
+	"proof-profile":       paperDiagnostic("proof-profile"),
+	"bib-verify":          paperDiagnostic("bib-verify"),
+	"pdf-lint":            paperDiagnostic("pdf-lint"),
+	"pipeline-check":      cmdPipelineCheck,
+	"verify":              cmdVerify,
+	"repair":              cmdRepair,
+	"compress":            cmdCompress,
+	"track":               func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTrack(args, cfg) },
+	"telemetry":           cmdTelemetry,
+	"stats":               func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdStats(args, cfg) },
+	"table-check":         func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdTableCheck(args, cfg) },
+	"explore":             func(_ context.Context, args []string, cfg runConfig) (int, error) { return cmdExplore(args, cfg) },
+	"publish":             cmdPublish,
+	"loop":                cmdLoop,
 }
 
 // Run executes the unified CLI and writes any operational errors to stderr.

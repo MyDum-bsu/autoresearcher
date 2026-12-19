@@ -289,19 +289,59 @@ func cmdExplore(args []string, cfg runConfig) (int, error) {
 	fs := flag.NewFlagSet("explore", flag.ContinueOnError)
 	fs.SetOutput(cfg.stderr)
 	dir := fs.String("dir", "", "paper or discovery directory")
+	run := fs.String("run-dir", "", "verified research run (relative outputs stay inside the run)")
+	audit := fs.String("statement-audit", "", "explicit run-relative statement audit JSON")
 	dest := fs.String("out", "", "HTML file or directory")
 	showcase := fs.String("showcase", "", "optional local chart and editorial metadata")
 	_ = fs.Bool("offline", false, "disable network and compute")
 	if err := fs.Parse(args); err != nil {
 		return 1, err
 	}
-	if *dir == "" || *dest == "" || fs.NArg() != 0 {
-		return 1, errors.New("explore requires --dir and --out")
+	if (*dir == "") == (*run == "") || *dest == "" || fs.NArg() != 0 || *run != "" && *showcase != "" || *dir != "" && *audit != "" {
+		return 1, errors.New("explore requires --out and either --dir [--showcase] or --run-dir [--statement-audit]")
 	}
-	path, err := explorer.Generate(*dir, *dest, *showcase)
+	var path string
+	var err error
+	if *run != "" {
+		if err := exploreDestination(*run, *dest); err != nil {
+			return 1, err
+		}
+		path, err = explorer.GenerateRun(*run, *dest, *audit)
+	} else {
+		path, err = explorer.Generate(*dir, *dest, *showcase)
+	}
 	if err != nil {
 		return 1, err
 	}
 	fmt.Fprintln(cfg.stdout, path)
 	return 0, nil
+}
+
+// A diagnostic export is not a paper-run transition. Never replace a
+// sealed viewer or add a file to a historical snapshot through this CLI.
+func exploreDestination(run, out string) error {
+	abs, err := filepath.Abs(run)
+	if err != nil {
+		return err
+	}
+	if filepath.IsAbs(out) {
+		out, err = filepath.Rel(abs, out)
+		if err != nil || !filepath.IsLocal(out) {
+			return err // explicit external exports are supported by GenerateRun
+		}
+	}
+	out = filepath.Clean(out)
+	stage, _, _ := strings.Cut(out, "/")
+	switch stage {
+	case "01_intake", "02_novelty", "03_falsify", "04_proof", "05_verify", "07_referee":
+		return errors.New("explore cannot write to a frozen research stage")
+	}
+	if out == "06_paper/explorer/draft.html" || out == "06_paper/explorer/index.html" {
+		for _, name := range []string{"06_paper/build_meta.json", "06_paper/.paper_run.lock"} {
+			if _, err := os.Lstat(filepath.Join(abs, name)); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("paper-run manages this viewer; choose a separate --out")
+			}
+		}
+	}
+	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"autoresearcher/internal/admission"
 	"autoresearcher/internal/explorer"
 	"autoresearcher/internal/novelty"
+	"autoresearcher/internal/paper"
 	"autoresearcher/internal/v6/verifier"
 )
 
@@ -171,8 +172,35 @@ func (r *run) audit() error {
 	if err != nil || novelty.Decode(data, &rec) != nil {
 		return errors.New("invalid verifier receipt")
 	}
+	if err := r.verifyReceipt(rec); err != nil {
+		return err
+	}
 	r.bindings.AuditReceiptSHA256 = digest(data)
-	return r.verifyReceipt(rec)
+	r.receipt = rec
+	return nil
+}
+
+// Stage 6 only. The verifier can finish a proof before a receipt exists on
+// disk; never make Stage 5 success depend on the manuscript source parser.
+func (r *run) inventoryProof() error {
+	profile, err := paper.AnalyzeProof(r.root, r.receipt)
+	if err != nil {
+		return fmt.Errorf("proof profile: %w", err)
+	}
+	if profile.AuditReceiptSHA256 != r.bindings.AuditReceiptSHA256 {
+		return errors.New("audit receipt changed after verification")
+	}
+	r.profile = profile
+	r.spans = make(map[string]paper.LeanDecl, len(profile.Declarations))
+	r.decls = map[string]bool{r.problem.TargetDecl: true} // verified short target alias
+	for _, decl := range profile.Declarations {
+		r.decls[decl.Name] = true
+		r.spans[decl.Name] = decl
+	}
+	// Like the explorer, resolve a short target to its verified Solution,
+	// even if the Challenge contains a bare definition of the same name.
+	r.spans[r.problem.TargetDecl] = r.spans[profile.ResolvedProofDecl]
+	return nil
 }
 
 // An implicit challenge declaration is filled with the resolved name by

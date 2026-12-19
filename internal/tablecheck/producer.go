@@ -46,6 +46,27 @@ type Scalar struct {
 	Rule
 }
 
+// The registry is closed: no runtime registration and no drafter parameters.
+func builtin(name string) func() Metrics {
+	switch name {
+	case "star-convex":
+		return StarConvex
+	case "bsu-t1-noisy-adr":
+		return BSUT1NoisyADR
+	}
+	return nil
+}
+
+func IsBuiltinProducer(name string) bool { return builtin(name) != nil }
+
+// BuiltinMetrics always returns a fresh computation, not a mutable cache.
+func BuiltinMetrics(name string) (Metrics, bool) {
+	if f := builtin(name); f != nil {
+		return f(), true
+	}
+	return Metrics{}, false
+}
+
 func f(i int) *big.Float             { return new(big.Float).SetPrec(256).SetInt64(int64(i)) }
 func add(a, b *big.Float) *big.Float { return f(0).Add(a, b) }
 func sub(a, b *big.Float) *big.Float { return f(0).Sub(a, b) }

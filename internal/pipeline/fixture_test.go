@@ -111,7 +111,16 @@ func proofFixture(t testing.TB) *runfixture.Run {
 	return r
 }
 
-func complete(t testing.TB) *runfixture.Run {
+// Legacy fixtures exercise the original v1 checks only through authenticated
+// archive replay. Never set the archival bit directly, even in a test.
+func checkedArchiveProof(t testing.TB, f *runfixture.Run) *run {
+	t.Helper()
+	r := checkedProof(t, f)
+	must(t, r.clearance(t.Context(), archive(t, f, f.P.TargetDecl)))
+	return r
+}
+
+func legacyComplete(t testing.TB) *runfixture.Run {
 	t.Helper()
 	r := proofFixture(t)
 	admit(t, r)

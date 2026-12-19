@@ -1,6 +1,8 @@
 package novelty
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,6 +87,42 @@ func TestCredentialEncodedVariants(t *testing.T) {
 		if !c.contains(variant) {
 			t.Fatal("encoded credential not recognized")
 		}
+	}
+}
+
+func TestReadOnlyRegistryCredentials(t *testing.T) {
+	t.Setenv(openAlexEnv, "ambient-key")
+	path := writeTest(t, "credentials.env", "OPENALEX_API_KEY=abc/def==\nGITHUB_READONLY_TOKEN=other-token\n", 0600)
+	c, err := LoadRegistryCredentials(path)
+	if err != nil || c.OpenAlexKey() != "abc/def==" || c.ContainsSecret("ambient-key") {
+		t.Fatal("wrong credential source", err)
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rendered := range []string{fmt.Sprint(c), fmt.Sprintf("%#v", c), string(raw)} {
+		if c.ContainsSecret(rendered) {
+			t.Fatal("credential material exposed by formatting or JSON")
+		}
+	}
+	for _, text := range []string{`abc/def==`, `abc%2fdef%3D%3d`, `abc\/def==`, `abc\u002fdef==`,
+		`abc\u002Fdef%3d=`, `50%: abc%252Fdef==`, `{"url":"%6fther-token"}`, `oth\u0065r-token`} {
+		if !c.ContainsSecret(text) {
+			t.Errorf("missed encoded test value %q", text)
+		}
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRegistryCredentials(path); err == nil {
+		t.Fatal("accepted non-0600 file")
+	}
+	if _, err := LoadRegistryCredentials("../../go.mod"); err == nil {
+		t.Fatal("accepted workspace file")
+	}
+	if c.OpenAlexKey() != "abc/def==" {
+		t.Fatal("snapshot changed")
 	}
 }
 

@@ -20,10 +20,10 @@ import (
 
 func TestAcyclicHandoffs(t *testing.T) {
 	t.Parallel()
-	r := complete(t)
+	r := v3Fixture(t, roundCase{})
 	runCheck(t, r, 7, 0, "")
 	// Check the exact frontier: a bad artifact matters only at its handoff.
-	for _, path := range []string{formalistPath, buildPath, auditPath, guardPath} {
+	for _, path := range []string{decisionPath, buildPath, auditPath, guardPath} {
 		r.Put(t, path, nil)
 	}
 	runCheck(t, r, 3, 0, "")
@@ -61,7 +61,7 @@ func TestHoldsAndForgedAdmission(t *testing.T) {
 
 func TestArchiveIsNotAdmission(t *testing.T) {
 	t.Parallel()
-	r := complete(t)
+	r := legacyComplete(t)
 	before := load(t, r.Path(admission.ScorecardPath))
 	valid := archive(t, r, r.P.TargetDecl)
 	var env novelty.ArchiveEnvelope
@@ -283,8 +283,8 @@ func checkedProof(t testing.TB, f *runfixture.Run) *run {
 
 func TestNoAliases(t *testing.T) {
 	t.Parallel()
-	f := complete(t)
-	r := checkedProof(t, f)
+	f := legacyComplete(t)
+	r := checkedArchiveProof(t, f)
 	must(t, r.audit())
 	must(t, r.paper())
 	for name, check := range map[string]func() error{

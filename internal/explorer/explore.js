@@ -16,11 +16,15 @@
   };
   const pretty = name => name.split(".").pop().replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
   const serial = i => String(i + 1).padStart(2, "0");
+  $("print").onclick = () => window.print();
+  if (data.audit_status) {
+    runExplorer();
+    return;
+  }
   const proofs = data.Proofs;
   const heading = p => data.labels?.[p.Name] || pretty(p.Name);
   const files = proofs.flatMap(p => p.Files);
   $("title").textContent = document.title = data.title;
-  $("print").onclick = () => window.print();
   $("counts").textContent = [
     proofs.length + (proofs.length === 1 ? " theorem" : " theorems"),
     files.length + (files.length === 1 ? " module" : " modules"),
@@ -108,9 +112,10 @@
     $("proof").setAttribute("aria-pressed",!goal);
     $("goal").setAttribute("aria-pressed",goal);
     $("location").textContent = goal ? "Challenge.lean" : node().File+" · line "+node().Line;
-    const code = $("code");
+    showCode($("code"), goal ? current.Goal : node().Source);
+  }
+  function showCode(code, text) {
     code.replaceChildren();
-    const text = goal ? current.Goal : node().Source;
     for (const part of text.split(/(\b(?:theorem|def|lemma|by|intro|exact|apply|have|refine|obtain|show|simp|rw|using|fun|let|where|constructor)\b)/g).entries()) {
       if (part[0]%2) el("b",part[1],code);
       else code.append(part[1]);
@@ -213,4 +218,268 @@
   $("goal").onclick=()=>source(true);
   const [p,n]=location.hash.slice(1).split(".").map(x=>Number(x)-1);
   choose(proofs[p]?p:0,n);
+
+  function runExplorer() {
+    document.querySelector("main").replaceWith($("run-page").content.cloneNode(true));
+    document.querySelector("footer").firstChild.textContent = "Autoresearcher";
+    document.title = data.resolved_proof_decl + " · Proof DAG";
+    const nodes = new Map(data.declarations.map(d => [d.name, {...d, up:[], down:[], claims:[]}]));
+    const target = nodes.get(data.resolved_proof_decl);
+    const layers = [];
+    let references = 0;
+    for (const d of nodes.values()) {
+      (layers[d.dep_depth] ??= []).push(d);
+      for (const name of d.dependencies) {
+        const prerequisite = nodes.get(name);
+        prerequisite.down.push(d);
+        d.up.push(prerequisite);
+        references++;
+      }
+    }
+    $("run-counts").textContent = `${nodes.size} declarations  /  ${references} references  /  ${layers.length} layers`;
+    reviewStrip();
+    const buttons = new Map();
+    $("claim-count").textContent = data.claims.length + (data.claims.length === 1 ? " claim" : " claims");
+    for (const c of data.claims) {
+      const d = nodes.get(c.lean_decl);
+      d.claims.push(c);
+      const button = el("button", "", $("claims"));
+      el("code", c.tex_label, button);
+      if (c.audit) chip(button, c.audit.verdict, c.audit.verdict === "PASS");
+      el("small", c.lean_decl, button);
+      button.onclick = () => select(d, c);
+      buttons.set(c, button);
+    }
+    const highlight = proofDAG(layers, select);
+    function select(d, claim = d.claims[0]) {
+      highlight(d);
+      for (const [c, button] of buttons) button.setAttribute("aria-pressed", c === claim);
+      if (claim) reveal($("claims"), buttons.get(claim));
+      statement(claim);
+      $("target").disabled = d === target && claim === target.claims[0];
+      $("declaration").textContent = d.name;
+      $("visibility").textContent = d.visibility + " " + d.kind;
+      $("run-location").textContent = `${d.file}:${d.line_start}-${d.line_end}`;
+      showCode($("run-code"), d.source);
+      $("recursion").textContent = d.recursive_dependencies.length ?
+        "Recursive references outside the DAG: " + d.recursive_dependencies.join(", ") : "";
+    }
+    $("target").onclick = () => select(target);
+    select(target);
+  }
+
+  // Scroll only the local viewport, not the whole page or the other inspector.
+  function reveal(view, item) {
+    const bounds = view.getBoundingClientRect(), rect = item.getBoundingClientRect();
+    if (rect.left < bounds.left || rect.right > bounds.right)
+      view.scrollLeft += rect.left - bounds.left + (rect.width - bounds.width) / 2;
+    if (rect.top < bounds.top || rect.bottom > bounds.bottom)
+      view.scrollTop += rect.top - bounds.top + (rect.height - bounds.height) / 2;
+  }
+
+  function chip(parent, text, pass) {
+    el("span", text, parent).className = "chip " + (pass === undefined ? "" : pass ? "pass" : "fail");
+  }
+  function reviewStrip() {
+    const hashes = $("digests");
+    function binding(file, hash) {
+      el("dt", file, hashes);
+      el("dd", hash, hashes);
+    }
+    binding("Challenge.lean", data.challenge_sha256);
+    binding("audit-receipt.json", data.audit_receipt_sha256);
+    const strip = $("citation-strip"), counts = data.citation_summary;
+    chip($("run-review"), data.audit_status);
+    if (!counts) {
+      strip.append(" · awaiting review");
+      el("p", "The draft does not include a statement audit.", $("citation-list"));
+      return;
+    }
+    binding("statement_audit.json", data.statement_audit_sha256);
+    chip($("run-review"), data.verdict, data.verdict === "APPROVE" || data.verdict === "PASS");
+    const citations = data.citation_semantics || [];
+    strip.append(` · ${counts.verified}/${citations.length} verified`);
+    for (const kind of ["misattributed", "unsupported"]) {
+      if (counts[kind]) chip(strip, counts[kind] + " " + kind, false);
+    }
+    if (!citations.length) el("p", "No citation occurrences in this review.", $("citation-list"));
+    for (const c of citations) {
+      const item = el("article", "", $("citation-list"));
+      el("strong", `${c.bib_key} · paper.tex:${c.tex_line} · ${c.citation_role}`, item);
+      chip(item, c.semantic_status, c.semantic_status === "verified");
+      el("p", c.claimed_fact, item);
+      if (c.evidence_quote) el("q", c.evidence_quote, item);
+      if (c.source_pdf_sha256) el("small", `Page ${c.physical_page} · ${c.source_pdf_sha256}`, item);
+    }
+  }
+
+  function statement(c) {
+    const box = $("statement");
+    box.replaceChildren();
+    if (!c) {
+      el("p", "No paper claim is mapped to this declaration.", box);
+      return;
+    }
+    el("h3", [c.environment, c.tex_label].filter(Boolean).join(" · "), box);
+    mathText(el("p", "", box), c.latex);
+    const raw = el("details", "", box);
+    el("summary", "LaTeX source", raw);
+    el("code", c.latex, raw);
+    const a = c.audit, checks = el("div", "", box);
+    checks.className = "checks";
+    if (!a) {
+      chip(checks, data.citation_summary ? "No audit entry" : data.audit_status);
+      return;
+    }
+    chip(checks, a.verdict, a.verdict === "PASS");
+    chip(checks, a.vacuousness_check, a.vacuousness_check === "non_vacuous");
+    const matches = el("div", "", checks);
+    for (const key of ["hypotheses", "quantifiers", "constants"]) {
+      const match = a[key + "_match"];
+      chip(matches, (match ? "✓ " : "× ") + key, match);
+    }
+    if (a.vacuousness_witness) el("p", "Witness: " + a.vacuousness_witness, box);
+    if (a.notes) el("p", "Review notes: " + a.notes, box);
+  }
+
+  // Never interpret prose as HTML. Render only paired math delimiters, with a
+  // literal source fallback for unsupported macros or incomplete expressions.
+  function mathText(parent, text) {
+    const pairs = new Map([["$", "$"], ["$$", "$$"], ["\\(", "\\)"], ["\\[", "\\]"]]);
+    const tokens = /\\[\\$()[\]]|\$\$?|\\(?:begin|end)\{(?:align|equation|gather)\*?\}/g;
+    let start = 0, body = 0, end = "", display = false;
+    for (const {0: token, index} of text.matchAll(tokens)) {
+      if (!end) {
+        const env = token.startsWith("\\begin");
+        end = env ? token.replace("begin", "end") : pairs.get(token);
+        if (!end) continue;
+        parent.append(text.slice(start, index));
+        start = index;
+        body = env ? index : index + token.length;
+        display = env || token === "$$" || token === "\\[";
+      } else if (token === end) {
+        const after = index + token.length, span = el("span", "", parent);
+        try {
+          katex.render(text.slice(body, body === start ? after : index), span,
+            {output:"mathml", displayMode:display, trust:false, strict:"error", maxExpand:500, maxSize:8, throwOnError:true});
+        } catch {
+          span.textContent = text.slice(start, after);
+        }
+        start = after;
+        end = "";
+      }
+    }
+    parent.append(text.slice(start));
+  }
+
+  function proofDAG(layers, select) {
+    const all = layers.flat(), narrow = matchMedia("(max-width: 600px)");
+    let edges = drawLayers(layers, select, narrow.matches), selected;
+    narrow.onchange = () => {
+      edges = drawLayers(layers, select, narrow.matches);
+      if (selected) highlight(selected);
+    };
+    return highlight;
+
+    function highlight(focus) {
+      selected = focus;
+      const up = cone(focus, "up"), down = cone(focus, "down");
+      for (const d of all) {
+        d.vertex.setAttribute("aria-pressed", d === focus);
+        d.vertex.classList.toggle("upstream", d !== focus && up.has(d));
+        d.vertex.classList.toggle("downstream", d !== focus && down.has(d));
+      }
+      for (const {from, to, path} of edges) {
+        path.classList.toggle("upstream", up.has(from) && up.has(to));
+        path.classList.toggle("downstream", down.has(from) && down.has(to));
+      }
+      $("cone").replaceChildren();
+      el("span", (up.size - 1) + " upstream", $("cone")).className = "upstream";
+      el("span", (down.size - 1) + " downstream", $("cone")).className = "downstream";
+      reveal($("dag-window"), focus.vertex);
+    }
+  }
+
+  function drawLayers(layers, select, vertical) {
+    const plot = $("proof-dag"), width = vertical || layers.length > 4 ? 156 : 174;
+    const size = vertical ? 58 : width, row = vertical ? width + 14 : 80;
+    const rows = layers.reduce((max, layer) => Math.max(max, layer.length), 1);
+    const across = rows * row + 48, along = layers.length * (size + 46) - 10;
+    const [w, h] = vertical ? [across, along] : [along, across];
+    plot.replaceChildren();
+    plot.setAttribute("width", w);
+    plot.style.minWidth = .85 * w + "px";
+    plot.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    // Work along the dependency axis. On phones transpose the paths, not the text.
+    const paths = svg(plot, "g", vertical ? {transform:"matrix(0 1 1 0 0 0)"} : {});
+    const edges = [];
+    layers.forEach((layer, i) => layer.forEach((d, j) => {
+      d.x = 18 + i * (size + 46);
+      d.y = across / 2 + row * (j - (layer.length - 1) / 2);
+      for (const from of d.up) {
+        const path = edgePath(from, d, size, across);
+        edges.push({from, to:d, path:svg(paths, "path", {d:path, class:"dag-edge"})});
+      }
+      const x = vertical ? d.y - width / 2 : d.x, y = vertical ? d.x + 29 : d.y;
+      d.vertex = dagVertex(plot, d, width, select);
+      d.vertex.setAttribute("transform", `translate(${x} ${y})`);
+    }));
+    return edges;
+  }
+
+  function cone(start, direction) {
+    const seen = new Set([start]);
+    for (const d of seen) for (const next of d[direction]) seen.add(next);
+    return seen;
+  }
+  function edgePath(from, to, width, height) {
+    const x = from.x + width, y = from.y, u = to.x - 3, v = to.y;
+    let path = `M${x} ${y}`;
+    if (to.dep_depth === from.dep_depth + 1) {
+      path += ` C${x+24} ${y} ${u-24} ${v} ${u} ${v}`;
+    } else {
+      // Route long references outside the intervening layers, not through nodes.
+      const lane = 10 + 5 * ((from.dep_depth + to.dep_depth) % 4);
+      const bend = y + v <= height ? lane : height - lane;
+      path += ` C${x+32} ${y} ${x+12} ${bend} ${x+42} ${bend} H${u-42} C${u-12} ${bend} ${u-32} ${v} ${u} ${v}`;
+    }
+    return path + ` m-6 -4 l6 4 -6 4`;
+  }
+  function auditBadge(g, claims, width) {
+    // A passing claim must not mask a failed or unaudited sibling.
+    let label = "PASS", state = "pass";
+    if (claims.some(c => c.audit && c.audit.verdict !== "PASS")) {
+      label = claims.some(c => c.audit?.verdict === "FATAL") ? "FATAL" : "Review";
+      state = "fail";
+    } else if (claims.some(c => !c.audit)) {
+      label = data.audit_status === "pending_pc" ? "Pending" : "Missing";
+      state = "pending";
+    }
+    g.setAttribute("aria-description", "Statement audit: " + label);
+    const badge = svg(g, "g", {class:"audit-badge " + state, transform:`translate(${width-64} -23)`});
+    svg(badge, "rect", {width:56, height:18, rx:3});
+    svg(badge, "text", {x:28, y:13, "text-anchor":"middle"}, label);
+  }
+  function dagVertex(plot, d, width, select) {
+    const g = svg(plot, "g", {class:"dag-node", role:"button", tabindex:0, "aria-label":d.name});
+    svg(g, "title", {}, `${d.name} · ${d.file}:${d.line_start}-${d.line_end}`);
+    svg(g, "rect", {x:0, y:-29, width, height:58, rx:4});
+    const target = d.name === data.resolved_proof_decl;
+    const prefix = d.claims.length || d.visibility === "public" ? "" : d.visibility + " ";
+    svg(g, "text", {x:12, y:-10, class:"kind"}, target ? "Target" : prefix + d.kind);
+    if (d.claims.length) auditBadge(g, d.claims, width);
+    const limit = Math.floor((width - 24) / 8);
+    const short = d.name.length <= limit ? d.name : d.name.split(".").pop();
+    const letters = Array.from(short);
+    const caption = letters.length <= limit ? short : letters.slice(0, limit - 1).join("") + "…";
+    svg(g, "text", {x:12, y:14}, caption);
+    g.onclick = () => select(d);
+    g.onkeydown = event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select(d);
+      }
+    };
+    return g;
+  }
 })();

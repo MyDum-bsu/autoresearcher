@@ -173,6 +173,58 @@ func (s *Sweeper) loadCredentials() (credentials, error) {
 	return c, nil
 }
 
+// RegistryCredentials is a read-only snapshot. No ambient environment values
+// are consulted, and no other registry's key is exposed to the paper verifier.
+type RegistryCredentials struct{ snapshot credentials }
+
+func LoadRegistryCredentials(envPath string) (RegistryCredentials, error) {
+	c, err := (&Sweeper{CredentialsEnv: envPath}).loadCredentials()
+	return RegistryCredentials{snapshot: c}, err
+}
+
+func (RegistryCredentials) String() string        { return "[registry credentials]" }
+func (RegistryCredentials) GoString() string      { return "[registry credentials]" }
+func (c RegistryCredentials) OpenAlexKey() string { return c.snapshot.values[openAlexEnv] }
+
+var jsonEscape = regexp.MustCompile(`\\(?:u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|[/\\])`)
+
+// ContainsSecret also checks JSON escapes embedded inside a larger document
+// (even URL fields not retained in the public record). Decode mixed encodings
+// without requiring that the surrounding prose itself be valid JSON or a URL.
+func (c RegistryCredentials) ContainsSecret(text string) bool {
+	if len(c.snapshot.redact) == 0 {
+		return false
+	}
+	for range 4 {
+		if c.snapshot.contains(text) {
+			return true
+		}
+		before := text
+		if strings.Contains(text, `\`) {
+			text = jsonEscape.ReplaceAllStringFunc(text, func(s string) string {
+				var decoded string
+				if json.Unmarshal([]byte(`"`+s+`"`), &decoded) != nil {
+					return s
+				}
+				return decoded
+			})
+			if c.snapshot.matches(text) {
+				return true
+			}
+		}
+		if strings.Contains(text, "%") {
+			text = percentByte.ReplaceAllStringFunc(text, func(s string) string {
+				decoded, _ := url.PathUnescape(s)
+				return decoded
+			})
+		}
+		if text == before {
+			return false
+		}
+	}
+	return c.snapshot.contains(text)
+}
+
 // ValidateCredentials checks supplied files without retaining key material.
 func (s *Sweeper) ValidateCredentials() error {
 	_, err := s.loadCredentials()
